@@ -1,0 +1,7 @@
+# pp-bank's reviewers: Hongwei, Kenneth, Leo.
+*                                    @yhw1630 @gzdemon77 @leofreiheit
+
+# Narrower owners (the last matching line wins).
+# CI, and what the build pulls in.
+.github/                             @yhw1630
+CMakeLists.txt                       @yhw1630
