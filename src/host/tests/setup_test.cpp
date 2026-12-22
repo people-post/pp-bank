@@ -262,6 +262,16 @@ TEST(DataFolderTest, TheBankOpensAndKeepsItsJournal) {
     EXPECT_EQ(described.value().getString("period_s"), "100");
     EXPECT_EQ(described.value().getString("cap"), "5000");
   }
+  // The chain, not the journal, names the ledger account's key: a lost ledger seed is made again (and checked against
+  // the series when the binding starts), the others are not.
+  std::string ledgerSeed;
+  {
+    std::filesystem::remove(dir / "keys" / "ledger.seed");
+    auto folder = DataFolder::open(dir.string());
+    ASSERT_TRUE(folder) << folder.error().message;
+    ledgerSeed = folder.value()->seeds().ledger;
+    EXPECT_EQ(ledgerSeed.size(), 32u);
+  }
   // A journal names the keys: a lost seed is refused, not made again.
   std::filesystem::remove(dir / "keys" / "account.seed");
   auto folder = DataFolder::open(dir.string());

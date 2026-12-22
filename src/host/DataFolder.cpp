@@ -136,9 +136,15 @@ Roe<std::unique_ptr<DataFolder>> DataFolder::open(const std::string& dir) {
   if (!journalExists) {
     return journalExists.error();
   }
-  for (auto [name, out] : {std::pair<const char*, std::string*>{"transport", &folder->seeds_.transport},
-                           {"receipt", &folder->seeds_.receipt},
-                           {"account", &folder->seeds_.account}}) {
+  struct SeedFile {
+    const char* name;
+    std::string* out;
+    /** The journal names its key, so once the journal exists the seed is restored, never made again. */
+    bool journalNamesIt;
+  };
+  for (auto [name, out, journalNamesIt] :
+       {SeedFile{"transport", &folder->seeds_.transport, true}, SeedFile{"receipt", &folder->seeds_.receipt, true},
+        SeedFile{"account", &folder->seeds_.account, true}, SeedFile{"ledger", &folder->seeds_.ledger, false}}) {
     const fs::path path = fs::path(dir) / "keys" / (std::string(name) + ".seed");
     auto seed = readSeed(path);
     if (!seed) {
@@ -148,7 +154,7 @@ Roe<std::unique_ptr<DataFolder>> DataFolder::open(const std::string& dir) {
       *out = std::move(*seed.value());
       continue;
     }
-    if (journalExists.value()) {
+    if (journalExists.value() && journalNamesIt) {
       return Error(path.string() + " is missing, and the journal names its key: restore it");
     }
     auto made = makeSeedFile(path.string());

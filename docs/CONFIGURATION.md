@@ -66,12 +66,14 @@ A value that isn't what its variable takes stops the start, as a bad file does.
 | `keys/transport.seed` | The transport identity's seed (hex): its PeerId is the bank's audience, which every call is signed for. |
 | `keys/receipt.seed` | The receipt key's seed, fixed for its bond's life (rotating it is a new series, vault and bond). |
 | `keys/account.seed` | The bank's own account's seed: the key and chain state of the leaf its fees go to. |
+| `keys/ledger.seed` | The bank's ledger account's seed: it signs the commitments, payouts, answers and rent, and moves no reserves (they are in the vault). The chain names its key as the series' owner, so a lost one is made again and the bank then refuses to bind to a series it doesn't own: restore it. |
 | `journal.sqlite` | The journal, written before each answer; the bank rebuilds from it at each start. |
 
 The folder is the owner's alone (0700): the journal holds every account's balance and history. The seeds are made on
 the first start, owner-only, and never over an existing file. Once the journal exists a missing seed stops the start
 rather than being made again: the journal's accounts and receipts name the old keys, so restore the file from a
-backup. A seed others can read stops the start too (`chmod 600` it), as does a path the system can't check. Back up
+backup. The ledger seed is the exception: the chain names its key, so it is made again, and the bank refuses to bind
+to a series another key owns until the old one is restored. A seed others can read stops the start too (`chmod 600` it), as does a path the system can't check. Back up
 `keys/` once, and the journal as it grows.
 
 On Windows these modes set no ACL: give the data folder an ACL that admits only the account the bank runs as.

@@ -15,7 +15,7 @@ class OsDirLock;
 
 namespace pp::bank::host {
 
-/** The bank's three seeds, 32 bytes each (projects/host DESIGN § 2). */
+/** The bank's four seeds, 32 bytes each (projects/host DESIGN § 2, projects/ledger DESIGN § 2). */
 struct BankSeeds {
   /** The transport identity: its PeerId is the audience every call is signed for. */
   std::string transport;
@@ -23,13 +23,19 @@ struct BankSeeds {
   std::string receipt;
   /** The bank's own account: its key and its leaf's chain state (contract accountKeySeed, accountState). */
   std::string account;
+  /**
+   * The bank's ledger account (its commitments, payouts, answers and rent): it moves no reserves, which are in the
+   * vault. The chain names its key (the series' owner), not the journal, so it is made when missing even once the
+   * journal exists, and the binding checks it against the series at start.
+   */
+  std::string ledger;
 };
 
 /**
  * The bank's data folder, the owner's alone: `pp-bank.lock` (held while the process runs, so a second one on the same
  * folder exits), `keys/<name>.seed` (hex, owner-only) and `journal.sqlite`. A missing seed is made on first start; once
- * the journal exists a missing seed is refused, never made again, since the journal's receipts and accounts name the
- * old one. A seed others can read is refused (POSIX), and a path the system can't check is an error, never "missing".
+ * the journal exists a missing seed it names (transport, receipt, account) is refused, never made again, since the
+ * journal's receipts and accounts name the old one. A seed others can read is refused (POSIX), and a path the system can't check is an error, never "missing".
  */
 class DataFolder {
 public:

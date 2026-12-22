@@ -14,7 +14,7 @@ like a node for one purpose (BA014): the engine's bank behind CALLS' two binding
 | `BankNode` | The bank's mesh peer (BA014): pp-cpp-mesh's host as a serving node with no mesh service and `punch_introducer` off, so it carries no one else's traffic. Its key is the transport seed's, so its PeerId is the audience; the Amp binding serves on it, and the mesh's operator metrics join `/metrics`, the bank's protocol counted as `bank`. |
 | `Host` | The pieces started together, in order (the data folder and its lock, the bank, the teller and ticker, HTTP, the mesh peer with the Amp binding, the status page), stopped in reverse; a piece that fails stops those before it. `pp-bank`'s main (`src/app`) loads the settings, starts a `Host` and stops it on SIGINT or SIGTERM. |
 | `HostConfig` | The binary's settings: one JSON file, then the environment over it; an unknown key is refused ([docs/CONFIGURATION.md](../../docs/CONFIGURATION.md)). |
-| `DataFolder` | The data folder: its lock (one process per folder), the three seeds (transport, receipt, the bank's own account; made on the first start, never again once the journal exists), the journal. `openBank` makes the bank from it and the settings. |
+| `DataFolder` | The data folder: its lock (one process per folder), the four seeds (transport, receipt, the bank's own account, made on the first start and never again once the journal exists; and the ledger account's, which the chain names, made when missing), the journal. `openBank` makes the bank from it and the settings. |
 | `AmpBinding` | `/pp/rpc/bank/1.0.0` on pp-cpp-amp's request/reply server: one channel per call, `{ "call", "request" }` in, the answer out, then the close. It serves only on a node whose PeerId is the bank's audience, and runs the calls on a thread of its own, never on the node's io lane. |
 
 ## 2. Rules
@@ -35,5 +35,5 @@ like a node for one purpose (BA014): the engine's bank behind CALLS' two binding
 - **Certificate reload:** the PEM files are read at the start; a renewed certificate takes a restart (pp::http's
   `update_certs_pem` could take it live).
 - **`watch`:** a held Amp stream; the bank answers `unsupported` until it has one.
-- **Secrets in memory:** the three seeds and the receipt secret key stay in plain strings for the process's life; they
+- **Secrets in memory:** the four seeds and the receipt secret key stay in plain strings for the process's life; they
   are not yet held in locked, wiped memory.
