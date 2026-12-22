@@ -76,23 +76,30 @@ challenge answered) and the pieces above, which run only on the primary.
   ledger would refuse (its total above `held` less the payouts it covers): an alarm, not a retry.
 - **Every record once, and known.** Every record the bank sends (a commitment, a payout, a return, an answer, rent)
   carries an idempotency id and a bounded window (`validationTsMin`, `validationTsMax`, within the network's maximum
-  span); without an id the chain checks neither. The id is **derived from what the record is for** (the series and
-  period; the vault and a deposit's number; the challenge; the payout's debit), never drawn, so a record rebuilt by a
-  restart or a standby is refused beside the first. Its signed bytes are in the journal **before the first send**;
+  span); without an id the chain checks neither. The id is **derived from what the record is for**, a hash of a tag
+  naming the kind (commit, return, payout, answer, rent) and its object (the series and period; the vault and a
+  deposit's number; the challenge; the payout's debit), never drawn, so a record rebuilt by a restart or a standby is
+  refused beside the first (the chain dedups by the sender's account and the id within the window, whatever the
+  bytes), and two kinds never collide. Its signed bytes are in the journal **before the first send**;
   the bank sends those same bytes again until one is in a block (a later copy is refused as a duplicate: done, once),
   and counts it dead once its window's last slot is past without it. Only then does it build another. On start and on
   a takeover, the follower reads to the tip before any record is built.
-- **Every record idempotent on the chain.** A commitment is held by its period, a withdrawal by its debit; a `return`
-  as built today is a delta ("up to what is left less what is returning"), so two records for one deposit both pass
-  and leave the commitment short. The bank's care above covers it; the vault should too: a `return` that names the
-  deposit's total returning, a repeat being no change (asked of pp-ledger, § 6).
+- **Every record idempotent on the chain.** A commitment is held by its period (PG049), a withdrawal by its debit, a
+  `return` by the deposit's total returning (PG050: it names the total after it, accepted only above the current
+  one). A refusal that says the thing is done already ("period N is due", "deposit D returns T already") is read as
+  done once the bank has confirmed it by a proven read of the series or the deposit; anything else is an alarm.
 - **Returns before the commitment that counts them.** A return of part of a deposit must be in a block before the
   commitment that counts the deposit: until it lands, a `credited` challenge may name the full amount against a leaf
   that lists the capped one. So the anchor sends p's commitment only once every return of a deposit it counts is in a
-  block. What a rewind above finality does to that order (it could re-include the commitment without the return) is
-  settled with pp-ledger (§ 6): either the anchor waits for those returns to be final, and the setup refuses series
-  terms whose period and deadline leave less than the finality bound after a deposit's due period starts, or the chain
-  makes the gap impossible.
+  block, **and final**. A rewind drops blocks above the cutover, and their records come back only if someone sends
+  them again (a node that rewinds starts with an empty pool), so a commitment re-sent by anyone could land without a
+  return that was only in a dropped block. A final return can't be dropped (only the operators' emergency reaches
+  final blocks), so waiting for finality closes the gap with nothing from the chain.
+- **The terms leave room for finality.** A deposit's return is sent once the deposit is final, at the latest as its
+  due period starts, and must be final before that period's commitment is due. So the setup refuses series terms
+  where the network's finality bound (`finalitySeconds`, on the status) plus a margin exceeds the period plus the
+  deadline, and `--check` says so. A config change that raises the bound later is an alarm: the anchor waits, the
+  series goes `late` (a fee) and, past its grace, `missed`.
 - **A commitment names its period.** The series takes a commitment only for its `next` period (pp-ledger adds the
   period to `Commit`, refused unless it is `next`), so a repeated or late record can't be taken for a later period.
   The anchor builds a commitment for `next` as read at the tip; a restart or a standby taking over reads it first.
@@ -181,10 +188,8 @@ One branch and one PR, a commit per step, draft until the end-to-end passes:
   refused unless it is `next` (a PG decision, in place, since the series isn't frozen); records are settled by their
   idempotency id and window (§ 2); program accounts are read with their account proof, `ACCOUNT_GET` alone for
   display; a vault `return` checks no reference, so a whole unknown deposit can go back, before its due period ends.
-- **pp-ledger** (asked 2026-12-22, from Architect's review): a `return` that names the deposit's total returning, so
-  a repeat is no change; that derived idempotency ids fit the chain's dedup; and the order of a return and the
-  commitment counting its deposit across a rewind above finality: the bank waits for the returns to be final (with
-  the setup's check on the series' terms against the finality bound, and an alarm if a config change raises it), or
-  the chain makes the gap impossible. The answer is written into § 2 before the code.
+- **pp-ledger** (answered 2026-12-22, pp-ledger#245): PG049, a commitment names its period; PG050, a `return` names
+  the deposit's total returning; derived ids fit the dedup (by sender and id within the window); a rewind re-includes
+  nothing on its own, so the bank waits for its returns to be final, with nothing from the chain (§ 2).
 - **Open:** who keeps a customer's last proof after a bank fails, and deriving `refNonce` from the identity seed so a
   restored identity can open an uncredited deposit, stay with the watcher's design (pp-specs CURRENT_STATE).
