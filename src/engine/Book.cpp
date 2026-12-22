@@ -94,6 +94,7 @@ ResultOrError<program::Authorization, Refused> authorized(const OwnedLeaf& leaf,
   if (auth.key != leaf.key() || auth.prevDebited != leaf.debited()) {
     Refused stale = refused(Refusal::StaleDebit, "authorization: not over the leaf now");
     stale.period = leaf.period();
+    stale.amount = leaf.amount();
     stale.debited = leaf.debited();
     stale.lastAuth = leaf.lastAuth();
     return stale;
@@ -290,15 +291,15 @@ ResultOrError<EntryEffect, Refused> Book::decideEntry(const contract::SignedCall
   effect.caller = callerId;
   effect.callHash = callHash(call);
 
-  // The credit's other side: an account here (CALLS names no refusal for a payee the bank doesn't have: `unknown_account`
-  // until it does), never the caller itself (a payment to oneself is a `move`).
+  // The credit's other side: an account here (`unknown_payee`), never the caller itself (a payment to oneself is a
+  // `move`).
   const auto payeeAccount = [&](const AccountId& payee) -> ResultOrError<const Account*, Refused> {
     if (payee == callerId) {
       return refused(Refusal::InvalidRequest, "payee: the caller itself");
     }
     const Account* a = account(payee);
     if (!a) {
-      return refused(Refusal::UnknownAccount, "payee: not here");
+      return refused(Refusal::UnknownPayee, "payee: not here");
     }
     return a;
   };
@@ -331,8 +332,7 @@ ResultOrError<EntryEffect, Refused> Book::decideEntry(const contract::SignedCall
         credited = f->credited;
       } else {
         const auto& r = std::get<contract::RefundFields>(call.fields);
-        // The original: a movement to the caller, its refunds within what it credited (CALLS names no refusal for
-        // either: `invalid_request` until it does).
+        // The original: a movement to the caller, its refunds within what it credited.
         const Movement* original = movement(r.original);
         if (!original || original->payee != callerId) {
           return refused(Refusal::InvalidRequest, "original: not a movement to the caller");
@@ -389,6 +389,7 @@ ResultOrError<EntryEffect, Refused> Book::decideEntry(const contract::SignedCall
       if (leaf.amount() < fee || f.credited != leaf.amount() - fee) {
         Refused stale = refused(Refusal::StaleDebit, "credited: not the leaf's amount less the fee");
         stale.period = p;
+        stale.amount = leaf.amount();
         stale.debited = leaf.debited();
         stale.lastAuth = leaf.lastAuth();
         return stale;

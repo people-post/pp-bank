@@ -112,13 +112,14 @@ struct EntryEffect {
 
 using Effect = std::variant<OpenEffect, EntryEffect>;
 
-/** A refusal, and for `stale_debit` what to sign over: the period, the leaf's `debited` and `lastAuth` now. */
+/** A refusal, and for `stale_debit` what to sign over: the period, the leaf's amount, `debited` and `lastAuth` now. */
 struct Refused : RoeErrorBase {
   Refused() : RoeErrorBase(std::string()) {}
   Refused(contract::Refusal refusal, std::string detail) : RoeErrorBase(std::move(detail)), code(refusal) {}
 
   contract::Refusal code{contract::Refusal::InvalidRequest};
   uint64_t period{0};
+  uint64_t amount{0};
   uint64_t debited{0};
   std::string lastAuth;
 };

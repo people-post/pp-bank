@@ -12,7 +12,7 @@ struct Row {
   int status;
 };
 
-constexpr std::array<Row, 18> TABLE = {{
+constexpr std::array<Row, 19> TABLE = {{
     {Refusal::WrongAudience, "wrong_audience", 401},
     {Refusal::StaleTimestamp, "stale_timestamp", 401},
     {Refusal::BadSignature, "bad_signature", 401},
@@ -21,6 +21,7 @@ constexpr std::array<Row, 18> TABLE = {{
     {Refusal::InvalidRequest, "invalid_request", 400},
     {Refusal::NotRegistered, "not_registered", 403},
     {Refusal::UnknownAccount, "unknown_account", 404},
+    {Refusal::UnknownPayee, "unknown_payee", 404},
     {Refusal::Insufficient, "insufficient", 409},
     {Refusal::OverCap, "over_cap", 409},
     {Refusal::StaleDebit, "stale_debit", 409},

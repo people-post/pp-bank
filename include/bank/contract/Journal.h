@@ -55,6 +55,8 @@ struct Leg {
   static ResultOrError<Leg, RoeErrorBase> decode(std::string_view bytes);
   /** A key of 1 to 128 bytes, a 32-byte `last_auth`, amounts at most 2^63 - 1. */
   ResultOrError<void, RoeErrorBase> checkShape() const;
+
+  bool operator==(const Leg&) const = default;
 };
 
 /**
@@ -91,6 +93,8 @@ struct Entry {
    * each 32 bytes; a key and a reference within their sizes.
    */
   ResultOrError<void, RoeErrorBase> checkShape() const;
+
+  bool operator==(const Entry&) const = default;
 };
 
 } // namespace pp::bank::contract
