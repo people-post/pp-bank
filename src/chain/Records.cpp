@@ -99,7 +99,7 @@ Roe<BuiltRecord> buildRecord(const RecordRules& rules, const std::string& genesi
   common.createdAt = nowS;
 
   // The fee is priced on the arguments and the effects, not on its own field: one build to price, one to carry it.
-  auto priced = op::programCall(common, call.account, call.program, call.method, call.args, 0, {}, 0);
+  auto priced = op::programCall(common, call.account, call.program, call.method, call.args, call.amount, {}, 0);
   if (!priced) {
     return RoeErrorBase("the record: " + priced.error().message);
   }
@@ -107,7 +107,8 @@ Roe<BuiltRecord> buildRecord(const RecordRules& rules, const std::string& genesi
   if (!fee) {
     return fee.error();
   }
-  auto built = op::programCall(common, call.account, call.program, call.method, call.args, 0, {}, fee.value());
+  auto built =
+      op::programCall(common, call.account, call.program, call.method, call.args, call.amount, {}, fee.value());
   if (!built) {
     return RoeErrorBase("the record: " + built.error().message);
   }

@@ -25,8 +25,11 @@ struct Commitment {
   bool operator==(const Commitment&) const = default;
 };
 
-/** `commit` of `series` for `c.period`, refused by the chain unless it is the one due (PG049). */
-CallRecord commitCall(uint64_t series, const Commitment& c);
+/**
+ * `commit` of `series` for `c.period`, refused by the chain unless it is the one due (PG049); `pay` is what it pays in
+ * for a late one's fee (the rest comes back).
+ */
+CallRecord commitCall(uint64_t series, const Commitment& c, uint64_t pay = 0);
 
 /** A `commit` call's arguments, read back. */
 Roe<Commitment> commitmentOf(const std::string& args);

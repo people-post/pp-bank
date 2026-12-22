@@ -7,7 +7,7 @@ namespace pp::bank::chain::programs {
 
 namespace series = ledger::program::series;
 
-CallRecord commitCall(uint64_t seriesId, const Commitment& c) {
+CallRecord commitCall(uint64_t seriesId, const Commitment& c, uint64_t pay) {
   series::Commit commit;
   commit.period = c.period;
   commit.root = c.root;
@@ -23,9 +23,11 @@ CallRecord commitCall(uint64_t seriesId, const Commitment& c) {
   call.program = ledger::program::BuiltIn::SERIES;
   call.method = series::M_COMMIT;
   call.args = commit.encode();
+  call.amount = pay;
   // Its effects (pp-ledger WIRE_SCHEMA, the series): the kept commitment in the ring and the state's head (next, final,
-  // floor); the native deltas of the series and the signer; no nested call.
-  call.effectsBytes = effectsBound({{{"ring", series::Kept::BYTES}, {"state", 8 + 1 + 8}}, {}});
+  // floor). A late one paying its fee touches three accounts: the amount to the series, the fee from it to the fee
+  // account, the rest back to the signer; and a fourth as a margin. No nested call.
+  call.effectsBytes = effectsBound({{{"ring", series::Kept::BYTES}, {"state", 8 + 1 + 8}}, {}, {}, {}});
   call.frames = {{ledger::program::BuiltIn::SERIES, series::M_COMMIT}};
   return call;
 }

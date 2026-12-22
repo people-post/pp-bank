@@ -55,6 +55,8 @@ struct CallRecord {
   uint64_t program{0};
   uint16_t method{0};
   std::string args;
+  /** Native tokens the call pays into the account (a late commitment's fee). */
+  uint64_t amount{0};
   /** The packed ProgramEffects' bytes at most (`effectsBound`). */
   size_t effectsBytes{0};
   /** Every frame the call runs, its own first; nested calls after. */

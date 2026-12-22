@@ -11,6 +11,7 @@
 #include "ledger/chain/RecordHandler.h"
 #include "ledger/chain/TxFees.h"
 #include "ledger/common/BinaryPack.hpp"
+#include "ledger/ledger/AccountIds.h"
 #include "ledger/program/BuiltIn.h"
 #include "ledger/program/Series.h"
 #include "ledger/program/Vault.h"
@@ -143,12 +144,13 @@ TEST(RecordsTest, ACommitmentIsBuiltForItsPeriodAndReadBack) {
   const auto rules = recordRulesOf(genesisOf(configWith(3600, RETURN_COST))).value();
   const LedgerSigner by = signer();
   const Commitment c{4, std::string(32, '\x7e'), 12'345, 3, 17, false, 6};
-  auto built = buildRecord(rules, std::string(32, '\x01'), by, commitCall(SERIES_ID, c), NOW_S);
+  auto built = buildRecord(rules, std::string(32, '\x01'), by, commitCall(SERIES_ID, c, 250), NOW_S);
   ASSERT_TRUE(built) << built.error().message;
 
   const Ledger::TxProgramCall tx = callIn(built.value().bytes, by);
   EXPECT_EQ(tx.toWalletId, SERIES_ID);
   EXPECT_EQ(tx.method, ledger::program::series::M_COMMIT);
+  EXPECT_EQ(tx.amount, 250u) << "a late one pays its fee in";
   EXPECT_EQ(commitmentOf(tx.meta).value(), c);
   EXPECT_EQ(tx.idempotentId, engine::recordId(engine::RecordKind::Commit, engine::objectOf(4)));
   auto decoded = ledger::program::series::Commit::decode(tx.meta);
@@ -171,6 +173,28 @@ TEST(RecordsTest, AReturnsEffectsFitItsBound) {
   effects.accounts.push_back(v);
   EXPECT_LE(ledger::utl::binaryPack(effects).size(), returnCall(VAULT_ID, DepositReturn{3, 400}).effectsBytes);
   EXPECT_GT(returnCall(VAULT_ID, DepositReturn{3, 400}).effectsBytes, 64u + 65u + 25u);
+}
+
+TEST(RecordsTest, ALateCommitsEffectsFitItsBound) {
+  // A late commitment paying its fee (pp-ledger Series.cpp): the amount from the signer to the series, the fee from it
+  // to the fee account, the rest back; the ring and the state's head written.
+  namespace series = ledger::program::series;
+  Ledger::ProgramEffects effects;
+  Ledger::ProgramEffects::Account s;
+  s.id = 1'000'000'000;
+  s.deltas[0] = 0;
+  s.held = 5'000'000'000'000;
+  s.writes = {{"ring", 1'000 * series::Kept::BYTES, std::string(series::Kept::BYTES, '\x11')},
+              {"state", 0, std::string(17, '\x22')}};
+  Ledger::ProgramEffects::Account fee;
+  fee.id = ledger::AccountIds::ID_FEE;
+  fee.deltas[0] = 1'000'000'000;
+  Ledger::ProgramEffects::Account signer;
+  signer.id = 1'000'123;
+  signer.deltas[0] = -1'000'000'000;
+  effects.accounts = {s, fee, signer};
+  const Commitment c{4, std::string(32, '\x7e'), 12'345, 3, 17, false, 6};
+  EXPECT_LE(ledger::utl::binaryPack(effects).size(), commitCall(SERIES_ID, c).effectsBytes);
 }
 
 TEST(RecordsTest, AdaptersRefuseOtherBytes) {
