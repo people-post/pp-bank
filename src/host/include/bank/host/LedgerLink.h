@@ -6,6 +6,7 @@
 
 #include "bank/chain/Anchor.h"
 #include "bank/chain/Binding.h"
+#include "bank/chain/Payouts.h"
 #include "bank/chain/Returns.h"
 
 #include "common/Error.h"
@@ -35,9 +36,9 @@ struct LedgerState {
   std::string lastError;
   /** The bank's ledger account, the series' owner, once read and its key checked; 0 before. */
   uint64_t ledgerAccount{0};
-  /** What the returns and the anchor wait for (the series not made yet, a period not closed); empty when nothing. */
+  /** What the records wait for (the series not made yet, a period not closed, a commitment); empty when nothing. */
   std::string waits;
-  /** The bank's records not in a block yet: returns and commitments, sent again each step. */
+  /** The bank's records not in a block yet: returns, commitments, withdrawals and payments, sent again each step. */
   size_t recordsPending{0};
   /** Sends the chain refused, and the last one's reason: an alarm (a fee the ledger account can't pay). */
   uint64_t refused{0};
@@ -56,7 +57,7 @@ struct LedgerKey {
 /**
  * Phase 3's link to the chain (projects/host DESIGN § 1, § 2): pp-ledger's client on the bank's mesh peer, its one
  * peer the operator's relay, under the checks of `ClientChainView`; the deposits' `Binding`, then, with the ledger key,
- * the `Returns` and the `Anchor`, stepped on a thread of its own. Each step plans from the book and applies to it
+ * the `Returns`, the `Anchor` and the `Payouts`, stepped on a thread of its own. Each step plans from the book and applies to it
  * through the teller, and reads the chain, builds and sends between, holding nothing, so a call never waits on the
  * relay.
  */
@@ -102,6 +103,7 @@ private:
   /** Made once the series' owner is read and its key is the bank's. */
   std::unique_ptr<chain::Returns> returns_;
   std::unique_ptr<chain::Anchor> anchor_;
+  std::unique_ptr<chain::Payouts> payouts_;
   mutable std::mutex mutex_;
   LedgerState state_;
   /** Last, so it stops first. */

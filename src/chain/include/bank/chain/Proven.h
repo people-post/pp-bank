@@ -7,12 +7,18 @@
 
 #include <cstdint>
 #include <optional>
+#include <string>
+#include <utility>
 
 /** What the bank reads from a proven account's attachment (projects/ledger DESIGN § 2). */
 namespace pp::bank::chain {
 
 /** The program account a proven account is: none when it isn't there; an error when it is another kind of account. */
 Roe<std::optional<ledger::ProgramAccount>> programOf(const ProvenAccount& account);
+
+/** Account `id` proven and the program account it is, of `program`: an error when it is not there or another. */
+Roe<std::pair<ProvenAccount, ledger::ProgramAccount>> programAt(ChainView& chain, uint64_t id, uint64_t program,
+                                                                const std::string& what);
 
 /**
  * The finality distance in slots, `ceil(finalitySeconds / slotDuration)` as pp-ledger's series counts it, from the

@@ -104,6 +104,7 @@ LedgerLink::LedgerLink(Teller& teller, chain::ChainView& chain, std::string rela
 LedgerLink::~LedgerLink() {
   // The stepper first, so no step runs on the binding or the client as they go.
   stepper_.reset();
+  payouts_.reset();
   anchor_.reset();
   returns_.reset();
   binding_.reset();
@@ -201,6 +202,7 @@ LedgerLink::Records LedgerLink::stepRecords() {
     const chain::LedgerSigner& signer = *read.value().signer;
     returns_ = std::make_unique<chain::Returns>(chain_, vault, signer, key_->genesisHash);
     anchor_ = std::make_unique<chain::Anchor>(chain_, series, signer, key_->genesisHash);
+    payouts_ = std::make_unique<chain::Payouts>(chain_, vault, signer, key_->genesisHash);
     std::lock_guard lock(mutex_);
     state_.ledgerAccount = signer.account;
   }
@@ -266,6 +268,33 @@ LedgerLink::Records LedgerLink::stepRecords() {
   if (built.value().commitment) {
     ledgerLog().info << "the ledger: period " << built.value().commitment->period << "'s commitment built, total "
                      << built.value().commitment->total;
+  }
+
+  // The payouts last: a withdrawal waits for the commitment that covers it.
+  const auto [payoutsPlan, payoutsNowMs] = teller_.withBank(
+      [](engine::Bank& bank, int64_t nowMs) { return std::make_pair(chain::Payouts::plan(bank.book()), nowMs); });
+  auto payoutsRead = payouts_->read(payoutsPlan, payoutsNowMs / 1000);
+  if (!payoutsRead) {
+    out.failed = payoutsRead.error().message;
+    countPending();
+    return out;
+  }
+  if (!payoutsRead.value().stop.empty()) {
+    out.stop = payoutsRead.value().stop;
+    return out;
+  }
+  if (out.waits.empty()) {
+    out.waits = payoutsRead.value().waits;
+  }
+  auto payoutsToSend =
+      teller_.withBank([&](engine::Bank& bank, int64_t) { return chain::Payouts::apply(bank, payoutsRead.value()); });
+  if (!payoutsToSend) {
+    out.failed = payoutsToSend.error().message;
+    countPending();
+    return out;
+  }
+  for (const chain::SendResult& sent : payouts_->send(payoutsToSend.value())) {
+    out.sent.push_back(sent);
   }
   countPending();
   return out;

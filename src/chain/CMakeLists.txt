@@ -8,6 +8,7 @@ add_library(pp_bank_chain STATIC
   LinkedRun.cpp
   Proven.cpp
   Records.cpp
+  Payouts.cpp
   Returns.cpp
   programs/Series.cpp
   programs/Vault.cpp)

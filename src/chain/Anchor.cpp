@@ -21,27 +21,6 @@ using engine::RecordKind;
 using engine::SettledEffect;
 using ledger::program::BuiltIn;
 
-namespace {
-
-/** Account `id` as program `program`, proven. */
-Roe<std::pair<ProvenAccount, ledger::ProgramAccount>> programAt(ChainView& chain, uint64_t id, uint64_t program,
-                                                                const std::string& what) {
-  auto proven = chain.account(id);
-  if (!proven) {
-    return proven.error();
-  }
-  auto account = programOf(proven.value());
-  if (!account) {
-    return RoeErrorBase(what + " " + std::to_string(id) + ": " + account.error().message);
-  }
-  if (!account.value() || account.value()->program != program) {
-    return RoeErrorBase(what + " " + std::to_string(id) + " is not there");
-  }
-  return std::make_pair(std::move(proven.value()), std::move(*account.value()));
-}
-
-} // namespace
-
 Anchor::Anchor(ChainView& chain, uint64_t seriesId, LedgerSigner signer, std::string genesisHash)
     : chain_(chain), series_(seriesId), signer_(std::move(signer)), genesisHash_(std::move(genesisHash)) {}
 

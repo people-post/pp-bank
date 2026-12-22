@@ -6,6 +6,7 @@
 
 #include "bank/chain/ChainView.h"
 
+#include "crypto/MlDsa.h"
 #include "ledger/chain/Types.h"
 #include "ledger/program/Bond.h"
 #include "ledger/program/BuiltIn.h"
@@ -113,7 +114,7 @@ inline ProvenAccount genesisWith(uint64_t slotDuration, uint64_t finalitySeconds
   // What a record needs (Records.h): the network, a window, fees by size.
   meta.config.networkId = "testnet";
   meta.config.maxValidationTimespanSeconds = 3600;
-  meta.config.maxCustomMetaSize = 4096;
+  meta.config.maxCustomMetaSize = 1 << 20; // a new network's default: a withdrawal carries two signatures and a key
   meta.config.minFeeCoefficients = {1, 1, 1};
   if (pending) {
     meta.hasPending = true;
@@ -127,43 +128,67 @@ inline ProvenAccount genesisWith(uint64_t slotDuration, uint64_t finalitySeconds
   return account;
 }
 
-/** A vault as proven at `slot`, its storage as pp-ledger's WIRE_SCHEMA lays it out (§ Programs: the vault). */
-inline ProvenAccount vaultWith(const std::vector<ledger::program::vault::Deposit>& deposits, uint64_t slot,
-                               uint32_t kept = 16, uint64_t held = 0) {
+/** The test book's series (the engine tests' `SERIES`), its bond, and its owner: the bank's ledger account. */
+constexpr uint64_t TEST_SERIES = 7;
+constexpr uint64_t BOND = 11;
+constexpr uint64_t LEDGER_ACCOUNT = 1'000'123;
+
+/** A vault as the tests make it: its deposits and payouts, numbered from 0, proven at `slot`. */
+struct VaultSpec {
+  std::vector<ledger::program::vault::Deposit> deposits;
+  uint64_t slot{0};
+  uint32_t kept{16};
+  uint64_t held{0};
+  std::vector<ledger::program::vault::Payout> payouts;
+  ledger::program::vault::Phase phase{ledger::program::vault::Phase::Open};
+};
+
+/** The vault, its storage as pp-ledger's WIRE_SCHEMA lays it out (§ Programs: the vault). */
+inline ProvenAccount vaultOf(const VaultSpec& spec) {
   namespace vault = ledger::program::vault;
   vault::Terms terms;
-  terms.owner = 3;
-  terms.series = 4;
-  terms.bond = 5;
+  terms.owner = LEDGER_ACCOUNT;
+  terms.series = TEST_SERIES;
+  terms.bond = BOND;
   terms.seriesTerms = std::string(32, 's');
-  terms.depositsKept = kept;
-  terms.payoutsKept = kept;
+  terms.depositsKept = spec.kept;
+  terms.payoutsKept = spec.kept;
   terms.minDeposit = 100;
   vault::State state;
-  state.deposits = deposits.size();
+  state.deposits = spec.deposits.size();
+  state.payouts = spec.payouts.size();
+  state.phase = spec.phase;
   ledger::ProgramAccount account;
   account.program = ledger::program::BuiltIn::VAULT;
   account.terms = terms.encode();
   account.capacity = 1 << 20;
-  account.held = held;
+  account.held = spec.held;
   account.storage["state"] = state.encode();
-  std::string ring(static_cast<size_t>(kept) * vault::Deposit::BYTES, '\0');
-  for (size_t n = 0; n < deposits.size(); ++n) {
-    ring.replace((n % kept) * vault::Deposit::BYTES, vault::Deposit::BYTES, deposits[n].encode());
+  std::string deposits(static_cast<size_t>(spec.kept) * vault::Deposit::BYTES, '\0');
+  for (size_t n = 0; n < spec.deposits.size(); ++n) {
+    deposits.replace((n % spec.kept) * vault::Deposit::BYTES, vault::Deposit::BYTES, spec.deposits[n].encode());
   }
-  account.storage["deposits"] = ring;
+  account.storage["deposits"] = deposits;
+  if (!spec.payouts.empty()) {
+    std::string payouts(static_cast<size_t>(spec.kept) * vault::Payout::BYTES, '\0');
+    for (size_t n = 0; n < spec.payouts.size(); ++n) {
+      payouts.replace((n % spec.kept) * vault::Payout::BYTES, vault::Payout::BYTES, spec.payouts[n].encode());
+    }
+    account.storage["payouts"] = payouts;
+  }
   ProvenAccount proven;
-  proven.block = slot;
-  proven.slot = slot;
+  proven.block = spec.slot;
+  proven.slot = spec.slot;
   proven.wallet = ledger::Wallet{};
   proven.attachment = account.ltsToString();
   return proven;
 }
 
-/** The bond the test series names. */
-constexpr uint64_t BOND = 11;
-/** The test series' owner: the bank's ledger account. */
-constexpr uint64_t LEDGER_ACCOUNT = 1'000'123;
+/** A vault with `deposits` and no payouts. */
+inline ProvenAccount vaultWith(const std::vector<ledger::program::vault::Deposit>& deposits, uint64_t slot,
+                               uint32_t kept = 16, uint64_t held = 0) {
+  return vaultOf(VaultSpec{deposits, slot, kept, held, {}, ledger::program::vault::Phase::Open});
+}
 
 /** The test book's series: periods of 100 slots, a bond and the vault; on time far into the future unless set. */
 inline ledger::program::series::Terms seriesTerms(uint64_t vaultId, uint64_t deadlineSlots = 1'000'000) {
@@ -205,13 +230,30 @@ inline ProvenAccount seriesWith(const ledger::program::series::Terms& terms, uin
   return proven;
 }
 
-/** An open bond as proven, holding `held`. */
-inline ProvenAccount bondWith(uint64_t held) {
+/** An open bond as proven, holding `held`: its check window, and the periods with a timely challenge open. */
+inline ProvenAccount bondWith(uint64_t held, uint64_t checkWindowSlots = 0, const std::vector<uint64_t>& timely = {}) {
+  namespace bond = ledger::program::bond;
+  auto key = crypto::MlDsa::GenerateKeyPairFromSeed(crypto::ByteVector(32, 0x77));
+  bond::Terms terms;
+  terms.owner = LEDGER_ACCOUNT;
+  terms.series = TEST_SERIES;
+  terms.keys = {std::string(key->public_key.begin(), key->public_key.end())};
+  terms.checkWindowSlots = checkWindowSlots;
+  terms.seriesTerms = std::string(32, 's');
+  terms.timelyPeriods = 8;
   ledger::ProgramAccount account;
   account.program = ledger::program::BuiltIn::BOND;
-  account.capacity = 1 << 10;
+  account.terms = terms.encode();
+  account.capacity = 1 << 12;
   account.held = held;
-  account.storage["state"] = ledger::program::bond::State{}.encode();
+  account.storage["state"] = bond::State{}.encode();
+  if (!timely.empty()) {
+    auto open = bond::Timely::read(account, terms.timelyPeriods).value();
+    for (const uint64_t period : timely) {
+      open.open(period);
+    }
+    account.storage["timely"] = open.encode();
+  }
   ProvenAccount proven;
   proven.wallet = ledger::Wallet{};
   proven.attachment = account.ltsToString();

@@ -17,6 +17,22 @@ Roe<std::optional<ledger::ProgramAccount>> programOf(const ProvenAccount& accoun
   return std::optional<ledger::ProgramAccount>(std::move(program));
 }
 
+Roe<std::pair<ProvenAccount, ledger::ProgramAccount>> programAt(ChainView& chain, uint64_t id, uint64_t program,
+                                                                const std::string& what) {
+  auto proven = chain.account(id);
+  if (!proven) {
+    return proven.error();
+  }
+  auto account = programOf(proven.value());
+  if (!account) {
+    return RoeErrorBase(what + " " + std::to_string(id) + ": " + account.error().message);
+  }
+  if (!account.value() || account.value()->program != program) {
+    return RoeErrorBase(what + " " + std::to_string(id) + " is not there");
+  }
+  return std::make_pair(std::move(proven.value()), std::move(*account.value()));
+}
+
 Roe<Finality> finalityOf(const ProvenAccount& genesis) {
   if (!genesis.wallet) {
     return RoeErrorBase("no genesis account");

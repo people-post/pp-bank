@@ -4,6 +4,7 @@ add_executable(pp_bank_chain_test
   deposits_test.cpp
   follower_test.cpp
   linked_run_test.cpp
+  payouts_test.cpp
   proven_test.cpp
   records_test.cpp
   returns_test.cpp)
