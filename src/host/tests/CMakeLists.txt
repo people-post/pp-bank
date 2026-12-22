@@ -5,6 +5,6 @@ add_executable(pp_bank_host_test
 target_include_directories(pp_bank_host_test PRIVATE "${PROJECT_SOURCE_DIR}/src/engine/tests")
 target_link_libraries(pp_bank_host_test PRIVATE GTest::gtest GTest::gtest_main pp_bank_host pp::http)
 pp_bank_apply_warnings(pp_bank_host_test)
-# The calls' vector cases, kept here until pp-specs takes them (calls_vectors_test.cpp).
-target_compile_definitions(pp_bank_host_test PRIVATE PP_BANK_CALLS_PATH="${CMAKE_CURRENT_SOURCE_DIR}/bank_calls.json")
+# The calls' vector cases: pp-specs' bank_vectors.json at the pinned tag, its `calls` and `call_refused`.
+target_compile_definitions(pp_bank_host_test PRIVATE PP_BANK_CALLS_PATH="${PP_SPECS_VECTORS_DIR}/bank_vectors.json")
 gtest_discover_tests(pp_bank_host_test DISCOVERY_TIMEOUT 60)
