@@ -254,12 +254,18 @@ TEST(CloseGateTest, AClosedPeriodKeepsItsLeavesBroughtToIt) {
     total += leaf.amount();
   }
   EXPECT_EQ(total, 400u);
+  // The deposit's credit, one leg: one statement, at `seq · 16`, the last the period covers.
+  ASSERT_EQ(zero->statements.size(), 1u);
+  EXPECT_EQ(zero->statements[0].sequence, book.headSeq() * 16);
+  EXPECT_EQ(zero->lastSequence, book.headSeq() * 16);
 
   // Period 1 closes with nothing changed in it: the same leaves, brought to it; period 0's stay as they were.
   book.apply(book.decideClose(1, 200, IN_2).value());
   const auto one = book.closedPeriod(1);
   ASSERT_NE(one, nullptr);
   ASSERT_EQ(one->leaves.size(), 2u);
+  EXPECT_TRUE(one->statements.empty()) << "a period's own statements only";
+  EXPECT_EQ(one->lastSequence, zero->lastSequence) << "it signed none: the one before's";
   for (const OwnedLeaf& leaf : one->leaves) {
     EXPECT_EQ(leaf.period(), 1u);
   }

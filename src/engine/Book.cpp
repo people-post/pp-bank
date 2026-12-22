@@ -722,7 +722,8 @@ ResultOrError<DepositEffect, Refused> Book::decideSeen(const SeenDeposit& d, int
 ClosedPeriod Book::takePeriod(uint64_t p) const {
   ClosedPeriod out;
   out.period = p;
-  out.lastSequence = headSeq_;
+  out.lastSequence = lastStatement_;
+  out.statements = statements_;
   const auto take = [&](const OwnedLeaf& leaf) {
     if (leaf.period() > p) {
       out.fault = "a leaf had moved to period " + std::to_string(leaf.period()) + " when period " + std::to_string(p) +
@@ -811,6 +812,7 @@ void Book::apply(const Effect& effect) {
     lastClosed_ = close->period;
     closed_[close->period] = close->deposits;
     closedPeriods_[close->period] = std::make_shared<const ClosedPeriod>(takePeriod(close->period));
+    statements_.clear();
     // The most a series keeps (pp-ledger series::Params::MAX_KEPT): older trees are no longer asked of.
     while (closedPeriods_.size() > 1024) {
       closedPeriods_.erase(closedPeriods_.begin());
@@ -880,6 +882,10 @@ void Book::apply(const Effect& effect) {
     OwnedLeaf& leaf = leafOf(leg.leaf);
     leaf.bringTo(e.period);
     leaf.apply(leg.leg, entryHash, leg.creditId);
+    if (const auto sequence = contract::legSequence(seq, i)) {
+      statements_.push_back(ClosedPeriod::Statement{*sequence, contract::legContentHash(leg.leg, entryHash)});
+      lastStatement_ = *sequence;
+    }
     if (i == 0 && e.moveState) {
       // The old leaf is lowered to nothing and stays to its period's end; the account's leaf is the fresh one.
       Account& a = accounts_.at(leg.leaf.account);

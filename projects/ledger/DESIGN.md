@@ -116,11 +116,12 @@ challenge answered) and the pieces above, which run only on the primary.
 - **The anchor, step by step.** Period p's tree is taken when the book closes p: the close gate holds back every entry
   of p + 1 until then, so no leaf has moved past p (one that has is a stop). The book keeps, for each closed period,
   every leaf open at its end brought to p (each account's, a zero-amount one too; each hold's while it holds money or
-  changed in p; the bank's own; and one an account moved away from in p) with the last statement sequence p covers. It
-  comes from the effects alone, so a restart or a standby has the same, and it is kept for the newest 1024 closed
-  periods, the most a series keeps. A step reads the series proven, then its vault and its bond (an open one; the
-  chain checks all three again when it runs the commitment, so these reads only keep the bank from sending one it
-  would refuse, and find the stops), plans under the bank's lock, builds holding none, and:
+  changed in p; the bank's own; and one an account moved away from in p), every receipt statement signed since the close
+  before (its sequence `seq · 16 + i` and its content hash), and the last statement sequence p covers (the one before's
+  when it signed none). It comes from the effects alone, so a restart or a standby has the same, and it is kept for the
+  newest 1024 closed periods, the most a series keeps. A step reads the series proven, then its vault and its bond (an
+  open one; the chain checks all three again when it runs the commitment, so these reads only keep the bank from sending
+  one it would refuse, and find the stops), plans under the bank's lock, builds holding none, and:
   1. settles the commitments pending by the series, once final: proven with `next` past one's period and the bank's
      root kept for it, it is in a block at the height kept; another root, or none kept to check, is a stop (§ 3, case
      5); a block that starts after its window with `next` still at its period, it is dead. One still pending and not
@@ -130,8 +131,10 @@ challenge answered) and the pieces above, which run only on the primary.
      what the vault asks for n, or above what it recorded, is a stop; waits, an alarm, while the series, its bond or
      its vault can't pay its rent from the read's slot through the windows n's commitment needs (`livesThrough` the
      grace of n + 1, finality and the bond's check window, under each config in force), as the series checks it;
-  3. builds n's tree (pp-ledger's `Tree::build`, the leaves by key); deeper than the network lets a settlement split
-     under a bond (PG042, the least of the configs in force), or a leaf whose credits make no list, is a stop;
+  3. builds n's tree (pp-ledger's `Tree::build`, the leaves by key): a statement leaf for each statement (the ledger's
+     statement key, the statement's content hash, amount none: what answers an `included` challenge, FORMATS § 6), then
+     the balance leaves; deeper than the network lets a settlement split under a bond (PG042, the least of the configs
+     in force), or a leaf whose credits make no list, is a stop;
   4. checks the cover: the total within the vault's `held` less what it owes (`vault::owed`), as the series checks it;
      short is a stop, an alarm, never a retry;
   5. builds the commitment (the root, the total, the depth, the last sequence, `deposits` the count the close took,
@@ -281,3 +284,7 @@ One branch and one PR, a commit per step, draft until the end-to-end passes:
   nothing on its own, so the bank waits for its returns to be final, with nothing from the chain (§ 2).
 - **Open:** who keeps a customer's last proof after a bank fails, and deriving `refNonce` from the identity seed so a
   restored identity can open an uncredited deposit, stay with the watcher's design (pp-specs CURRENT_STATE).
+- **Settled (pp-specs #123, 2026-12-22):** a period's tree holds a statement leaf per receipt statement, so an
+  `included` challenge has a leaf to answer it; the vector cases follow from pp-bank's contract tests.
+- **Open:** the closed periods keep their statements in memory, a leg's sequence and hash each (40 bytes); a bank with
+  millions of legs a period would rebuild a period's from the journal when a challenge asks, rather than keep them.

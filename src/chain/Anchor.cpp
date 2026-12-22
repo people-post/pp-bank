@@ -2,6 +2,8 @@
 
 #include "bank/chain/Proven.h"
 
+#include "bank/contract/Receipt.h"
+
 #include "ledger/chain/TxFees.h"
 #include "ledger/ledger/AccountIds.h"
 #include "ledger/program/Bond.h"
@@ -21,6 +23,18 @@ namespace distribution = ledger::program::distribution;
 using engine::RecordKind;
 using engine::SettledEffect;
 using ledger::program::BuiltIn;
+
+std::vector<ledger::program::Leaf> statementLeaves(const engine::ClosedPeriod& period) {
+  std::vector<ledger::program::Leaf> out;
+  out.reserve(period.statements.size());
+  for (const engine::ClosedPeriod::Statement& s : period.statements) {
+    out.push_back(ledger::program::Leaf{ledger::program::Leaf::statementKey(contract::STATEMENT_DOMAIN, s.sequence),
+                                        s.contentHash, 0});
+  }
+  std::sort(out.begin(), out.end(),
+            [](const ledger::program::Leaf& a, const ledger::program::Leaf& b) { return a.key < b.key; });
+  return out;
+}
 
 namespace {
 
@@ -281,8 +295,9 @@ Roe<AnchorBuilt> Anchor::build(const AnchorRead& read, const AnchorPlan& plan, i
   }
   const engine::ClosedPeriod& period = *plan.period;
   const std::string what = "period " + std::to_string(period.period);
-  std::vector<ledger::program::Leaf> leaves;
-  leaves.reserve(period.leaves.size());
+  std::vector<ledger::program::Leaf> leaves = statementLeaves(period);
+  leaves.reserve(leaves.size() + period.leaves.size());
+  // The balance leaves' keys (0x02, 0x03) all sort after the statement leaves' (0x01).
   for (const engine::OwnedLeaf& leaf : period.leaves) {
     std::string content = leaf.contentHash();
     if (content.empty()) {

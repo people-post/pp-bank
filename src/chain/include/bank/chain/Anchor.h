@@ -8,6 +8,7 @@
 #include "bank/engine/Bank.h"
 
 #include "ledger/program/Series.h"
+#include "ledger/program/Tree.h"
 
 #include <cstdint>
 #include <memory>
@@ -75,6 +76,12 @@ struct AnchorBuilt {
  * same bytes. A commitment settles by the series: in a block once it moved past the period with the bank's root; a
  * stop with another root; dead once the series is proven at a block that starts after its window without it.
  */
+/**
+ * A closed period's receipt statements as its tree's leaves (pp-specs contracts/bank FORMATS § 6): the ledger's statement
+ * leaf of each, amount none, by key. An `included` challenge is answered by one's path.
+ */
+std::vector<ledger::program::Leaf> statementLeaves(const engine::ClosedPeriod& period);
+
 class Anchor {
 public:
   Anchor(ChainView& chain, uint64_t series, LedgerSigner signer, std::string genesisHash);

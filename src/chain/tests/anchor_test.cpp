@@ -149,15 +149,32 @@ TEST_F(AnchorTest, AClosedPeriodIsCommittedJournaledThenSentAgainAsTheSameBytes)
   // The root is the tree over the period's leaves as the book took them at its close.
   const auto period = bank->book().closedPeriod(0);
   ASSERT_NE(period, nullptr);
+  // A statement leaf for each receipt statement of the period, then the balance leaves (FORMATS § 6).
   std::vector<ledger::program::Leaf> leaves;
+  ASSERT_FALSE(period->statements.empty());
+  for (const auto& s : period->statements) {
+    leaves.push_back({ledger::program::Leaf::statementKey("pp-bank:balance", s.sequence), s.contentHash, 0});
+  }
+  std::sort(leaves.begin(), leaves.end(), [](const auto& a, const auto& b) { return a.key < b.key; });
+  const auto built = statementLeaves(*period);
+  ASSERT_EQ(built.size(), leaves.size());
+  for (size_t i = 0; i < leaves.size(); ++i) {
+    EXPECT_EQ(built[i].key, leaves[i].key);
+    EXPECT_EQ(built[i].contentHash, leaves[i].contentHash);
+    EXPECT_EQ(built[i].amount, 0u);
+  }
   for (const OwnedLeaf& leaf : period->leaves) {
     leaves.push_back({leaf.key(), leaf.contentHash(), leaf.amount()});
   }
   auto tree = ledger::program::Tree::build(leaves);
-  ASSERT_TRUE(tree);
+  ASSERT_TRUE(tree) << tree.error().message;
   EXPECT_EQ(c.root, tree.value().root().hash);
+  EXPECT_EQ(c.total, 700u) << "statement leaves hold nothing";
   EXPECT_EQ(c.depth, tree.value().depth());
+  // The last statement signed, its sequence `seq · 16 + i`: Alice's deposit credit, one leg.
   EXPECT_EQ(c.lastSequence, period->lastSequence);
+  EXPECT_EQ(period->lastSequence, bank->book().headSeq() * 16);
+  EXPECT_EQ(period->statements.back().sequence, period->lastSequence);
 
   ASSERT_EQ(first.sent.size(), 1u);
   EXPECT_EQ(programs::commitmentIn(first.sent[0]).value(), c);

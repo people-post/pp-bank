@@ -210,10 +210,21 @@ struct CloseEffect {
  * the next.
  */
 struct ClosedPeriod {
+  /** One receipt statement of the period: its tree leaf is the ledger's statement leaf, amount none (FORMATS § 6). */
+  struct Statement {
+    uint64_t sequence{0};
+    std::string contentHash;
+
+    bool operator==(const Statement&) const = default;
+  };
+
   uint64_t period{0};
+  /** The last receipt statement's sequence (`seq · 16 + i`) it covers: the one before's when it signed none. */
   uint64_t lastSequence{0};
   /** By key. */
   std::vector<OwnedLeaf> leaves;
+  /** Every statement signed since the period before's close, by sequence. */
+  std::vector<Statement> statements;
   /** Not empty when a leaf had moved past the period at its close: no tree can be built, a stop. */
   std::string fault;
 };
@@ -462,6 +473,9 @@ private:
   std::map<std::string, std::vector<uint64_t>> entriesOf_;
   uint64_t headSeq_{0};
   std::string headHash_;
+  /** The statements signed since the last close, and the last statement's sequence. */
+  std::vector<ClosedPeriod::Statement> statements_;
+  uint64_t lastStatement_{0};
   std::map<std::string, DepositRef> refs_;
   /** Raw Account ID → its references, in the order handed out. */
   std::map<std::string, std::vector<std::string>> refsOf_;
