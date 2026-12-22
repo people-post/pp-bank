@@ -248,8 +248,27 @@ struct WithdrawnEffect {
   bool operator==(const WithdrawnEffect&) const = default;
 };
 
+/**
+ * The follower read the final blocks up to `height` (`hash`): the challenges the series' bond opened in them
+ * (projects/ledger DESIGN § 2, "Answers, step by step"). The book holds each until it ends.
+ */
+struct FollowedEffect {
+  uint64_t height{0};
+  std::string hash;
+  std::vector<uint64_t> challenges;
+
+  bool operator==(const FollowedEffect&) const = default;
+};
+
+/** Challenge `account` is no longer open: answered, or settled after a slash. */
+struct ChallengeEndedEffect {
+  uint64_t account{0};
+
+  bool operator==(const ChallengeEndedEffect&) const = default;
+};
+
 using Effect = std::variant<OpenEffect, EntryEffect, RecordEffect, SettledEffect, RefEffect, DepositEffect, CloseEffect,
-                            WithdrawnEffect>;
+                            WithdrawnEffect, FollowedEffect, ChallengeEndedEffect>;
 
 /** A deposit reference the bank keeps: only its account can open it, so a deposit is credited by it. */
 struct DepositRef {
@@ -344,6 +363,10 @@ public:
   const OwnedLeaf& bankLeaf() const { return bankLeaf_; }
   const Movement* movement(uint64_t seq) const;
   const std::vector<OwedPayout>& owedPayouts() const { return owed_; }
+  /** The last final block the follower read; none before its first step. */
+  const std::optional<std::pair<uint64_t, std::string>>& followed() const { return followed_; }
+  /** The challenges of the bank's bond still open, by account. */
+  const std::set<uint64_t>& challenges() const { return challenges_; }
   /** Withdrawal `seq` → the vault's payout number, once the vault holds it. */
   const std::map<uint64_t, uint64_t>& withdrawn() const { return withdrawn_; }
   /** The journal's last `seq` (0 before the first) and its hash (zeros before the first). */
@@ -438,6 +461,10 @@ public:
   /** Record `id`, pending, settled. */
   /** Withdrawal `seq`, owed, held by the vault as payout `payout`. */
   ResultOrError<WithdrawnEffect, RoeErrorBase> decideWithdrawn(uint64_t seq, uint64_t payout) const;
+  /** The follower's step from the position the book holds to `height`; refused unless it moves on. */
+  ResultOrError<FollowedEffect, RoeErrorBase> decideFollowed(uint64_t height, std::string hash,
+                                                             std::vector<uint64_t> challenges) const;
+  ResultOrError<ChallengeEndedEffect, RoeErrorBase> decideChallengeEnded(uint64_t account) const;
   ResultOrError<SettledEffect, RoeErrorBase> decideSettled(uint64_t id, SettledEffect::Outcome outcome,
                                                            uint64_t height) const;
 
@@ -476,6 +503,8 @@ private:
   /** The statements signed since the last close, and the last statement's sequence. */
   std::vector<ClosedPeriod::Statement> statements_;
   uint64_t lastStatement_{0};
+  std::optional<std::pair<uint64_t, std::string>> followed_;
+  std::set<uint64_t> challenges_;
   std::map<std::string, DepositRef> refs_;
   /** Raw Account ID → its references, in the order handed out. */
   std::map<std::string, std::vector<std::string>> refsOf_;

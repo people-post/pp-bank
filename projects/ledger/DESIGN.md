@@ -196,6 +196,36 @@ challenge answered) and the pieces above, which run only on the primary.
 - **Payouts are idempotent by their authorization.** A withdrawal's payout is the vault's for one authorization; the
   bank proposes it until the vault holds it, and records `Paid` or the destination's refusal (it stays owed until the
   owner redirects it).
+- **Answers, step by step.** The follower reads the final blocks after the position the book holds (block 0 and the
+  genesis hash at first, until the setup journals the block that made the bond), a bounded run a step, and picks out
+  the challenges the series' bond opened; the new position and those challenges are one effect, so a restart reads on
+  from there and none is missed or seen twice. The book holds each challenge until it ends. A step then plans from the
+  book (the open challenges, the pending answers, the closed periods), reads each open challenge proven (its terms: the
+  kind, the opening, the commitment it copied, the period of its statement, the deadline; its status), builds holding
+  none, and:
+  1. a challenge no longer open ends: answered (by anyone) or settled (slashed for); a pending answer of the bank's
+     for it settles in a block or dead accordingly. Both once the read's block is final, like every settle;
+  2. an open one is answered from the closed period of the commitment it copied: the bank rebuilds that period's
+     tree and checks it is the committed one (root, total, depth), else it can't answer;
+  3. the answer, by kind (pp-ledger WIRE_SCHEMA § the challenge's `answer`):
+     - `included`: the statement's leaf (the ledger's statement key, its content hash) and its path (form 1);
+     - `holds` of an owned leaf: the leaf the chain gives in that period (the statement's key, or with a target the
+       last of `chainKeys` from the target's state and ids), opened (amount, `debited`, `lastAuth`, `creditedBefore`,
+       its credit list opened one level, `content`) with its path (form 3); when its `debited` is past the
+       statement's, the owner's say: the authorization the leaf applied last (journaled with its debit), its key
+       (the account's; for a hold, whichever party's verifies it) and the salt and ids of the leaf it named;
+     - `credited` and `deposit`: the payee's leaf in that period (by the purpose's ids, or the deposit's account),
+       opened, its path, and the credit's path in its list (the authorization's credit id, or the deposit's), the
+       amount listed (form 4);
+     - `holds` of a service's own leaf: a small bank has none, so it can't answer;
+  4. the bank checks its answer against the opening as the chain will (the leaf rebuilds, the paths reach the
+     commitment, the sum rule, the owner's test) and sends none that fails; then it builds the `answer` record (its
+     id from the challenge's account), journals it and sends it, again each step until settled, dead past its window
+     and built again while the deadline allows;
+  5. what it can't answer (its tree not the committed one, a leaf or a credit it doesn't hold, an answer that fails
+     its own check) it leaves unanswered and raises at once, with the challenge's account and why; an open challenge
+     still unanswered at half its window (from the slot it opened in, its deadline less the network's answer window)
+     raises an alarm, and one past its deadline is slashable.
 - **Answer early, and say when it can't.** A challenge is answered as soon as it is final, well inside its answer
   window. One the bank can't answer from its own journal (a forged receipt, a debit it has no authorization for) is
   left unanswered on purpose and raised to the operator: answering falsely is not possible, and the challenge is right.

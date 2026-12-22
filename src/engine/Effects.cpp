@@ -23,6 +23,10 @@ constexpr uint8_t KIND_CLOSE = 7;
 /** An entry, each debit leg with the authorization it applied. */
 constexpr uint8_t KIND_ENTRY = 8;
 constexpr uint8_t KIND_WITHDRAWN = 9;
+constexpr uint8_t KIND_FOLLOWED = 10;
+constexpr uint8_t KIND_CHALLENGE_ENDED = 11;
+/** The most challenges one follower step journals: a step reads a bounded run of blocks. */
+constexpr uint64_t MAX_CHALLENGES = 1 << 16;
 /** Every field the effects hold is far below this. */
 constexpr uint64_t MAX_FIELD = uint64_t{1} << 20;
 
@@ -63,6 +67,20 @@ std::string encodeEffect(const Effect& effect) {
   }
   if (const auto* withdrawn = std::get_if<WithdrawnEffect>(&effect)) {
     w.u8(KIND_WITHDRAWN).u64(withdrawn->seq).u64(withdrawn->payout);
+    return w.take();
+  }
+  if (const auto* followed = std::get_if<FollowedEffect>(&effect)) {
+    w.u8(KIND_FOLLOWED)
+        .u64(followed->height)
+        .lenBytes(followed->hash)
+        .u32(static_cast<uint32_t>(followed->challenges.size()));
+    for (const uint64_t account : followed->challenges) {
+      w.u64(account);
+    }
+    return w.take();
+  }
+  if (const auto* ended = std::get_if<ChallengeEndedEffect>(&effect)) {
+    w.u8(KIND_CHALLENGE_ENDED).u64(ended->account);
     return w.take();
   }
   if (const auto* close = std::get_if<CloseEffect>(&effect)) {
@@ -160,6 +178,29 @@ ResultOrError<Effect, RoeErrorBase> decodeEffect(std::string_view bytes) {
       return refused("not a withdrawal held");
     }
     return Effect(WithdrawnEffect{seq, payout});
+  }
+  if (kind == KIND_FOLLOWED) {
+    FollowedEffect followed;
+    followed.height = r.u64();
+    followed.hash = r.lenBytes(MAX_FIELD);
+    const uint32_t count = r.u32();
+    if (count > MAX_CHALLENGES) {
+      return refused("not a follower's step");
+    }
+    for (uint32_t i = 0; i < count && r.ok(); ++i) {
+      followed.challenges.push_back(r.u64());
+    }
+    if (!r.done() || followed.hash.empty()) {
+      return refused("not a follower's step");
+    }
+    return Effect(std::move(followed));
+  }
+  if (kind == KIND_CHALLENGE_ENDED) {
+    const auto account = r.u64();
+    if (!r.done()) {
+      return refused("not a challenge ended");
+    }
+    return Effect(ChallengeEndedEffect{account});
   }
   if (kind == KIND_CLOSE) {
     const auto period = r.u64();

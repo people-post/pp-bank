@@ -100,6 +100,16 @@ TEST(Effects, AWithdrawalHeldRoundTrips) {
   EXPECT_FALSE(decodeEffect(encodeEffect(Effect(WithdrawnEffect{0, 3})))) << "no entry 0";
 }
 
+TEST(Effects, AFollowerStepAndAnEndedChallengeRoundTrip) {
+  const Effect step(FollowedEffect{40, std::string(32, '\x07'), {91, 92}});
+  EXPECT_EQ(decodeEffect(encodeEffect(step)).value(), step);
+  const Effect quiet(FollowedEffect{41, std::string(32, '\x08'), {}});
+  EXPECT_EQ(decodeEffect(encodeEffect(quiet)).value(), quiet);
+  EXPECT_FALSE(decodeEffect(encodeEffect(Effect(FollowedEffect{42, "", {}})))) << "a step names its block";
+  const Effect ended(ChallengeEndedEffect{91});
+  EXPECT_EQ(decodeEffect(encodeEffect(ended)).value(), ended);
+}
+
 TEST(Journal, AppendsReadsAndReplays) {
   auto journal = Journal::open(":memory:");
   ASSERT_TRUE(journal) << journal.error().message;

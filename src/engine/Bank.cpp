@@ -330,6 +330,31 @@ ResultOrError<WithdrawnEffect, RoeErrorBase> Bank::withdrawn(uint64_t seq, uint6
   return decided.value();
 }
 
+ResultOrError<FollowedEffect, RoeErrorBase> Bank::followed(uint64_t height, std::string hash,
+                                                           std::vector<uint64_t> challenges) {
+  auto decided = book_.decideFollowed(height, std::move(hash), std::move(challenges));
+  if (!decided) {
+    return decided.error();
+  }
+  if (auto written = journal_->append(decided.value()); !written) {
+    return written.error();
+  }
+  book_.apply(decided.value());
+  return decided.value();
+}
+
+ResultOrError<ChallengeEndedEffect, RoeErrorBase> Bank::challengeEnded(uint64_t account) {
+  auto decided = book_.decideChallengeEnded(account);
+  if (!decided) {
+    return decided.error();
+  }
+  if (auto written = journal_->append(decided.value()); !written) {
+    return written.error();
+  }
+  book_.apply(decided.value());
+  return decided.value();
+}
+
 ResultOrError<SettledEffect, RoeErrorBase> Bank::recordSettled(uint64_t id, SettledEffect::Outcome outcome,
                                                                uint64_t height) {
   auto decided = book_.decideSettled(id, outcome, height);

@@ -798,6 +798,22 @@ ResultOrError<WithdrawnEffect, RoeErrorBase> Book::decideWithdrawn(uint64_t seq,
   return WithdrawnEffect{seq, payout};
 }
 
+ResultOrError<FollowedEffect, RoeErrorBase> Book::decideFollowed(uint64_t height, std::string hash,
+                                                                 std::vector<uint64_t> challenges) const {
+  if ((followed_ && height <= followed_->first) || hash.empty()) {
+    return RoeErrorBase("the follower is at block " + std::to_string(followed_ ? followed_->first : 0) +
+                        "; a step moves on");
+  }
+  return FollowedEffect{height, std::move(hash), std::move(challenges)};
+}
+
+ResultOrError<ChallengeEndedEffect, RoeErrorBase> Book::decideChallengeEnded(uint64_t account) const {
+  if (challenges_.count(account) == 0) {
+    return RoeErrorBase("challenge " + std::to_string(account) + " is not open");
+  }
+  return ChallengeEndedEffect{account};
+}
+
 ResultOrError<SettledEffect, RoeErrorBase> Book::decideSettled(uint64_t id, SettledEffect::Outcome outcome,
                                                                uint64_t height) const {
   if (pending_.count(id) == 0) {
@@ -810,6 +826,15 @@ void Book::apply(const Effect& effect) {
   if (const auto* withdrawn = std::get_if<WithdrawnEffect>(&effect)) {
     std::erase_if(owed_, [&](const OwedPayout& o) { return o.seq == withdrawn->seq; });
     withdrawn_[withdrawn->seq] = withdrawn->payout;
+    return;
+  }
+  if (const auto* followed = std::get_if<FollowedEffect>(&effect)) {
+    followed_ = std::make_pair(followed->height, followed->hash);
+    challenges_.insert(followed->challenges.begin(), followed->challenges.end());
+    return;
+  }
+  if (const auto* ended = std::get_if<ChallengeEndedEffect>(&effect)) {
+    challenges_.erase(ended->account);
     return;
   }
   if (const auto* close = std::get_if<CloseEffect>(&effect)) {

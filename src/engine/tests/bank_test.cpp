@@ -206,6 +206,19 @@ TEST_F(BankTest, ARestartReplaysTheJournal) {
   EXPECT_EQ(first.getArray("entries")->elements.size(), 1u);
 }
 
+TEST_F(BankTest, TheFollowersPositionAndOpenChallengesSurviveARestart) {
+  EXPECT_FALSE(bank->book().followed());
+  ASSERT_TRUE(bank->followed(10, std::string(32, '\x0a'), {91, 92}));
+  EXPECT_FALSE(bank->followed(10, std::string(32, '\x0b'), {})) << "a step moves on";
+  ASSERT_TRUE(bank->challengeEnded(91));
+  EXPECT_FALSE(bank->challengeEnded(91)) << "no longer open";
+  ASSERT_NO_FATAL_FAILURE(reopen());
+  ASSERT_TRUE(bank->book().followed());
+  EXPECT_EQ(bank->book().followed()->first, 10u);
+  EXPECT_EQ(bank->book().followed()->second, std::string(32, '\x0a'));
+  EXPECT_EQ(bank->book().challenges(), (std::set<uint64_t>{92}));
+}
+
 TEST_F(BankTest, AStandbyFollowsAndTakesOver) {
   ASSERT_EQ(send(alice, transfer(100)).status, 200);
   auto journal = Journal::open(":memory:");
