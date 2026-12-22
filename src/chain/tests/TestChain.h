@@ -126,7 +126,7 @@ inline ProvenAccount genesisWith(uint64_t slotDuration, uint64_t finalitySeconds
 
 /** A vault as proven at `slot`, its storage as pp-ledger's WIRE_SCHEMA lays it out (§ Programs: the vault). */
 inline ProvenAccount vaultWith(const std::vector<ledger::program::vault::Deposit>& deposits, uint64_t slot,
-                               uint32_t kept = 16) {
+                               uint32_t kept = 16, uint64_t held = 0) {
   namespace vault = ledger::program::vault;
   vault::Terms terms;
   terms.owner = 3;
@@ -142,6 +142,7 @@ inline ProvenAccount vaultWith(const std::vector<ledger::program::vault::Deposit
   account.program = ledger::program::BuiltIn::VAULT;
   account.terms = terms.encode();
   account.capacity = 1 << 20;
+  account.held = held;
   account.storage["state"] = state.encode();
   std::string ring(static_cast<size_t>(kept) * vault::Deposit::BYTES, '\0');
   for (size_t n = 0; n < deposits.size(); ++n) {

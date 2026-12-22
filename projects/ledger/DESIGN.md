@@ -104,6 +104,29 @@ challenge answered) and the pieces above, which run only on the primary.
   account proves it; with a change pending, the shorter window and the larger fee, so neither config refuses it. The
   records are built with pp-ledger's operation library (`programCall`, `sign`, `signedRecord`), signed by the ledger
   key, and packed as a node takes them; the adapters are the only code that names a program's method or arguments.
+- **The anchor, step by step.** Period p's tree is taken when the book closes p: the close gate holds back every entry
+  of p + 1 until then, so no leaf has moved past p (one that has is a stop). The book keeps, for each closed period,
+  every leaf open at its end brought to p (each account's, a zero-amount one too; each hold's while it holds money or
+  changed in p; the bank's own; and one an account moved away from in p) with the last statement sequence p covers. It
+  comes from the effects alone, so a restart or a standby has the same, and it is kept for the newest 1024 closed
+  periods, the most a series keeps. A step reads the series proven, then its vault and its bond (an open one; the
+  chain checks all three again when it runs the commitment, so these reads only keep the bank from sending one it
+  would refuse, and find the stops), plans under the bank's lock, builds holding none, and:
+  1. settles the commitments pending by the series: proven with `next` past one's period and the bank's root kept for
+     it, it is in a block at that read; another root, or none kept to check, is a stop (§ 3, case 5); a block that
+     starts after its window with `next` still at its period, it is dead. One still pending is sent again, the same
+     bytes, and nothing is built;
+  2. for `next` n, once the book has closed it and the series' periods and vault are the book's (else a stop): waits
+     while a return of a deposit n counts is owed, or in a block above the finalized height; the count the close took
+     below what the vault asks for n, or above what it recorded, is a stop;
+  3. builds n's tree (pp-ledger's `Tree::build`, the leaves by key); deeper than the network lets a settlement split
+     under a bond (PG042, the least of the configs in force), or a leaf whose credits make no list, is a stop;
+  4. checks the cover: the total within the vault's `held` less what it owes (`vault::owed`), as the series checks it;
+     short is a stop, an alarm, never a retry;
+  5. builds the commitment (the root, the total, the depth, the last sequence, `deposits` the count the close took,
+     not final); one whose window reaches past n's deadline pays in the late fee for the whole grace
+     (`series::lateFee` on the bond's `held`; the rest comes back); journals it and sends it. One dead in step 1 is
+     built again in the same step, in a new window.
 - **Every record idempotent on the chain.** A commitment is held by its period (PG049), a withdrawal by its debit, a
   `return` by what the deposit keeps (PG050: it names the deposit's `left − returning` after it, accepted only below
   the current one; that amount, which a `credited` challenge may claim, only a return lowers, so a repeat is refused

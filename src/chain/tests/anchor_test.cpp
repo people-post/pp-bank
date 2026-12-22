@@ -1,0 +1,315 @@
+// The anchor (projects/ledger DESIGN § 2, "The anchor, step by step") over a scripted chain and a real bank: a closed
+// period's tree committed, journaled before the first send and sent again as the same bytes; settled by the series
+// with the bank's root, a stop with another; dead past its window and built again; a late one paying its fee; and
+// what it waits for or stops on.
+
+#include "TestBank.h"
+#include "TestChain.h"
+
+#include "bank/chain/Anchor.h"
+#include "bank/contract/Calls.h"
+
+#include "crypto/MlDsa.h"
+#include "ledger/ledger/AccountIds.h"
+#include "ledger/program/Bond.h"
+#include "ledger/program/Bytes.h"
+#include "ledger/program/Owner.h"
+#include "ledger/program/Tree.h"
+
+#include <gtest/gtest.h>
+
+#include <filesystem>
+
+using namespace pp;
+using namespace pp::bank::chain;
+using namespace pp::bank::chain::test_chain;
+using namespace pp::bank::engine;
+using namespace pp::bank::engine::test_bank;
+namespace series = pp::ledger::program::series;
+namespace vault = pp::ledger::program::vault;
+using pp::bank::contract::DepositRefFields;
+using pp::bank::contract::OpenFields;
+
+namespace {
+
+const std::string AUDIENCE = "12D3KooWBank";
+constexpr uint64_t BOND = 11;
+constexpr uint64_t BOND_HELD = 50'000;
+constexpr int64_t IN_0 = 50'000;
+constexpr int64_t IN_1 = 150'000;
+constexpr int64_t NOW_S = IN_1 / 1000;
+
+LedgerSigner ledgerSigner() {
+  auto pair = crypto::MlDsa::GenerateKeyPairFromSeed(crypto::ByteVector(32, 0x5c));
+  EXPECT_TRUE(pair);
+  return LedgerSigner{1'000'123, std::string(pair->public_key.begin(), pair->public_key.end()),
+                      std::string(pair->secret_key.begin(), pair->secret_key.end())};
+}
+
+/** The test book's series: periods of 100 slots, a bond and the vault; on time far into the future unless set. */
+series::Terms seriesTerms(uint64_t deadlineSlots = 1'000'000) {
+  series::Terms t;
+  t.owner = 1'000'123;
+  t.startSlot = 0;
+  t.periodSlots = 100;
+  t.deadlineSlots = deadlineSlots;
+  t.graceSlots = 50;
+  t.kept = 16;
+  t.domain = "pp-bank";
+  t.bond = BOND;
+  t.lateFee = 100;
+  t.vault = VAULT;
+  return t;
+}
+
+/** A series as proven at `slot`, its storage as pp-ledger's WIRE_SCHEMA lays it out (§ Programs: the series). */
+ProvenAccount seriesWith(const series::Terms& terms, uint64_t next, const std::vector<series::Kept>& kept,
+                         uint64_t slot) {
+  ledger::ProgramAccount account;
+  account.program = ledger::program::BuiltIn::SERIES;
+  account.terms = terms.encode();
+  account.capacity = 1 << 20;
+  ledger::program::Writer state;
+  state.u64(next).u8(0).u64(0);
+  account.storage["state"] = state.take();
+  std::string ring(static_cast<size_t>(terms.kept) * series::Kept::BYTES, '\0');
+  for (const series::Kept& k : kept) {
+    ring.replace((k.period % terms.kept) * series::Kept::BYTES, series::Kept::BYTES, k.encode());
+  }
+  account.storage["ring"] = ring;
+  ProvenAccount proven;
+  proven.block = slot;
+  proven.slot = slot;
+  proven.wallet = ledger::Wallet{};
+  proven.attachment = account.ltsToString();
+  return proven;
+}
+
+ProvenAccount bondWith(uint64_t held) {
+  ledger::ProgramAccount account;
+  account.program = ledger::program::BuiltIn::BOND;
+  account.capacity = 1 << 10;
+  account.held = held;
+  account.storage["state"] = ledger::program::bond::State{}.encode();
+  ProvenAccount proven;
+  proven.wallet = ledger::Wallet{};
+  proven.attachment = account.ltsToString();
+  return proven;
+}
+
+class AnchorTest : public ::testing::Test {
+protected:
+  TestChain chain{1};
+  ScriptedView view{chain};
+  Person receiptKey = person('\x55');
+  Person alice = person('\x21');
+  std::filesystem::path path =
+      std::filesystem::temp_directory_path() /
+      (std::string("pp_bank_anchor_") + ::testing::UnitTest::GetInstance()->current_test_info()->name() + ".sqlite");
+  std::unique_ptr<Bank> bank;
+  Anchor anchor{view, SERIES, ledgerSigner(), std::string(32, '\x01')};
+  series::Terms terms = seriesTerms();
+
+  struct Step {
+    AnchorPlan plan;
+    AnchorBuilt built;
+    std::vector<std::string> sent;
+  };
+
+  void SetUp() override {
+    removeFiles();
+    view.state.finalized = 1000;
+    view.accounts[ledger::AccountIds::ID_GENESIS] = genesisWith(1, 12);
+    view.accounts[BOND] = bondWith(BOND_HELD);
+    auto journal = Journal::open(path.string());
+    ASSERT_TRUE(journal);
+    BankConfig config;
+    config.audience = AUDIENCE;
+    config.receiptPublicKey = receiptKey.publicKey;
+    config.receiptSecretKey = receiptKey.secretKey;
+    config.network = "testnet";
+    auto opened = Bank::open(config, makeBook(SERIES, true), std::move(journal.value()));
+    ASSERT_TRUE(opened) << opened.error().message;
+    bank = std::move(opened.value());
+    ASSERT_EQ(send(alice, OpenFields{std::string(1, '\x01') + alice.publicKey, filled('\x31'), ""}).status, 200);
+    ASSERT_EQ(send(alice, DepositRefFields{filled('\x61')}).status, 200);
+    const std::string ref = ledger::program::owned::depositReference(alice.id.bytes(), filled('\x61'));
+    // Alice's 700 credited in period 0.
+    ASSERT_TRUE(bank->depositSeen(SeenDeposit{0, 900, 10, ref, 700}, IN_0));
+    vaultHolds(1000);
+    seriesAt(0, {}, 140);
+  }
+  void TearDown() override {
+    bank.reset();
+    removeFiles();
+  }
+  void removeFiles() {
+    for (const char* suffix : {"", "-wal", "-shm"}) {
+      std::filesystem::remove(path.string() + suffix);
+    }
+  }
+  Answer send(const Person& who, pp::bank::contract::CallFields fields) {
+    SignedCall c{AUDIENCE, who.id, std::move(fields), IN_0};
+    EXPECT_TRUE(c.sign(who.secretKey));
+    return bank->handle(pp::bank::contract::nameOf(c.call()), c.toJson(), IN_0);
+  }
+  void vaultHolds(uint64_t held, std::vector<vault::Deposit> deposits = {}) {
+    deposits.insert(deposits.begin(), vault::Deposit{900, 700, 0, 10, std::string(32, 'r')});
+    view.accounts[VAULT] = vaultWith(deposits, 140, 16, held);
+  }
+  void seriesAt(uint64_t next, const std::vector<series::Kept>& kept, uint64_t slot) {
+    view.accounts[SERIES] = seriesWith(terms, next, kept, slot);
+  }
+  void closeZero() { ASSERT_TRUE(bank->closePeriod(bank->book().depositsFrom(), 120, IN_1)); }
+  Step step(int64_t nowS = NOW_S) {
+    Step out;
+    auto read = anchor.read();
+    EXPECT_TRUE(read) << read.error().message;
+    if (!read) {
+      return out;
+    }
+    out.plan = Anchor::plan(bank->book(), read.value());
+    auto built = anchor.build(read.value(), out.plan, nowS);
+    EXPECT_TRUE(built) << built.error().message;
+    out.built = built.value();
+    auto toSend = Anchor::apply(*bank, out.plan, out.built);
+    EXPECT_TRUE(toSend) << toSend.error().message;
+    for (const auto& record : toSend.value()) {
+      out.sent.push_back(record.bytes);
+    }
+    anchor.send(toSend.value());
+    return out;
+  }
+  series::Kept keptFor(const programs::Commitment& c, uint64_t height) {
+    return series::Kept{c.period, c.root, c.total, c.depth, c.lastSequence, c.deposits, height, height};
+  }
+};
+
+TEST_F(AnchorTest, AClosedPeriodIsCommittedJournaledThenSentAgainAsTheSameBytes) {
+  auto open = step();
+  EXPECT_EQ(open.plan.waits, "period 0 has not closed");
+  EXPECT_TRUE(open.sent.empty());
+
+  ASSERT_NO_FATAL_FAILURE(closeZero());
+  auto first = step();
+  ASSERT_TRUE(first.plan.stop.empty()) << first.plan.stop;
+  ASSERT_TRUE(first.built.commitment);
+  const programs::Commitment c = *first.built.commitment;
+  EXPECT_EQ(c.period, 0u);
+  EXPECT_EQ(c.total, 700u) << "alice's 700, the bank's leaf empty";
+  EXPECT_EQ(c.deposits, 1u);
+  EXPECT_FALSE(c.final);
+  EXPECT_EQ(first.built.pay, 0u) << "its window ends long before the deadline";
+  // The root is the tree over the period's leaves as the book took them at its close.
+  const auto period = bank->book().closedPeriod(0);
+  ASSERT_NE(period, nullptr);
+  std::vector<ledger::program::Leaf> leaves;
+  for (const OwnedLeaf& leaf : period->leaves) {
+    leaves.push_back({leaf.key(), leaf.contentHash(), leaf.amount()});
+  }
+  auto tree = ledger::program::Tree::build(leaves);
+  ASSERT_TRUE(tree);
+  EXPECT_EQ(c.root, tree.value().root().hash);
+  EXPECT_EQ(c.depth, tree.value().depth());
+  EXPECT_EQ(c.lastSequence, period->lastSequence);
+
+  ASSERT_EQ(first.sent.size(), 1u);
+  EXPECT_EQ(programs::commitmentIn(first.sent[0]).value(), c);
+  ASSERT_EQ(bank->book().pendingRecords().size(), 1u) << "journaled";
+  EXPECT_EQ(bank->book().pendingRecords().begin()->second.id, recordId(RecordKind::Commit, objectOf(0)));
+
+  // Not in a block yet: the same bytes again, nothing built.
+  auto again = step(NOW_S + 30);
+  EXPECT_FALSE(again.built.commitment);
+  EXPECT_EQ(again.sent, first.sent);
+  EXPECT_EQ(view.sent.size(), 2u);
+}
+
+TEST_F(AnchorTest, InABlockWithTheBanksRootItSettles) {
+  ASSERT_NO_FATAL_FAILURE(closeZero());
+  const auto first = step();
+  ASSERT_TRUE(first.built.commitment);
+  seriesAt(1, {keptFor(*first.built.commitment, 160)}, 170);
+  const auto settled = step();
+  ASSERT_EQ(settled.plan.settle.size(), 1u);
+  EXPECT_EQ(settled.plan.settle[0].outcome, SettledEffect::Outcome::Included);
+  EXPECT_EQ(settled.plan.settle[0].height, 160u);
+  EXPECT_TRUE(bank->book().pendingRecords().empty());
+  EXPECT_EQ(settled.plan.waits, "period 1 has not closed");
+  EXPECT_TRUE(settled.sent.empty());
+}
+
+TEST_F(AnchorTest, AnotherRootThanTheBanksIsAStop) {
+  ASSERT_NO_FATAL_FAILURE(closeZero());
+  const auto first = step();
+  ASSERT_TRUE(first.built.commitment);
+  programs::Commitment other = *first.built.commitment;
+  other.root = std::string(32, '\x7e');
+  seriesAt(1, {keptFor(other, 160)}, 170);
+  const auto stopped = step();
+  EXPECT_EQ(stopped.plan.stop, "period 0 was committed with another root than the bank's");
+  EXPECT_EQ(bank->book().pendingRecords().size(), 1u) << "nothing settled";
+  EXPECT_TRUE(stopped.sent.empty());
+}
+
+TEST_F(AnchorTest, DeadPastItsWindowItIsBuiltAgain) {
+  ASSERT_NO_FATAL_FAILURE(closeZero());
+  const auto first = step();
+  ASSERT_EQ(first.sent.size(), 1u);
+  const int64_t until = bank->book().pendingRecords().begin()->second.untilSec;
+  seriesAt(0, {}, static_cast<uint64_t>(until) + 1);
+  const auto rebuilt = step(until + 10);
+  ASSERT_EQ(rebuilt.plan.settle.size(), 1u);
+  EXPECT_EQ(rebuilt.plan.settle[0].outcome, SettledEffect::Outcome::Dead);
+  ASSERT_TRUE(rebuilt.built.commitment);
+  EXPECT_EQ(*rebuilt.built.commitment, *first.built.commitment) << "the same commitment";
+  ASSERT_EQ(rebuilt.sent.size(), 1u);
+  EXPECT_NE(rebuilt.sent[0], first.sent[0]) << "in a new window";
+  EXPECT_GT(bank->book().pendingRecords().begin()->second.untilSec, until);
+}
+
+TEST_F(AnchorTest, OneThatMayLandLatePaysTheFeeForTheWholeGrace) {
+  terms = seriesTerms(20);
+  seriesAt(0, {}, 140);
+  ASSERT_NO_FATAL_FAILURE(closeZero());
+  const auto late = step();
+  ASSERT_TRUE(late.built.commitment);
+  EXPECT_EQ(late.built.pay, series::lateFee(terms, BOND_HELD, terms.graceSlots, 1));
+  EXPECT_GT(late.built.pay, 0u);
+}
+
+TEST_F(AnchorTest, ATotalPastTheVaultsCoverIsAStop) {
+  vaultHolds(600);
+  ASSERT_NO_FATAL_FAILURE(closeZero());
+  const auto short_ = step();
+  EXPECT_EQ(short_.built.stop, "period 0's total of 700 passes the 600 the vault holds for it");
+  EXPECT_TRUE(bank->book().pendingRecords().empty());
+  EXPECT_TRUE(short_.sent.empty());
+}
+
+TEST_F(AnchorTest, ItWaitsForACountedDepositsReturnToBeFinal) {
+  // Deposit 1 under no reference of the bank's: its 300 goes back, and period 0 counts it.
+  ASSERT_TRUE(bank->depositSeen(SeenDeposit{1, 901, 20, std::string(32, 'z'), 300}, IN_0));
+  vaultHolds(1300, {vault::Deposit{901, 300, 0, 20, std::string(32, 'z')}});
+  ASSERT_NO_FATAL_FAILURE(closeZero());
+  EXPECT_EQ(step().plan.waits, "deposit 1's return is not in a block");
+
+  auto record = bank->recordBuilt(RecordKind::Return, objectOf(1), "return", 10'000);
+  ASSERT_TRUE(record);
+  ASSERT_TRUE(bank->recordSettled(record.value().id, SettledEffect::Outcome::Included, 150));
+  view.state.finalized = 149;
+  EXPECT_EQ(step().plan.waits, "deposit 1's return is not final");
+  view.state.finalized = 150;
+  const auto built = step();
+  ASSERT_TRUE(built.built.commitment) << built.plan.stop << built.plan.waits;
+  EXPECT_EQ(built.built.commitment->deposits, 2u);
+}
+
+TEST_F(AnchorTest, ASeriesOfOtherPeriodsIsAStop) {
+  terms.periodSlots = 50;
+  seriesAt(0, {}, 140);
+  ASSERT_NO_FATAL_FAILURE(closeZero());
+  EXPECT_EQ(step().plan.stop, "the series' periods or vault are not the book's");
+}
+
+} // namespace

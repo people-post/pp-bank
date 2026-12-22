@@ -230,4 +230,40 @@ TEST(CloseGateTest, APeriodClosesOnceItsDueDepositsAreIn) {
   EXPECT_EQ(decodeEffect(encodeEffect(effect)).value(), effect);
 }
 
+TEST(CloseGateTest, AClosedPeriodKeepsItsLeavesBroughtToIt) {
+  Book book = makeBook(SERIES, true);
+  const Person alice = person('\x21');
+  book.apply(book.decideOpen(call(alice, OpenFields{std::string(1, '\x01') + alice.publicKey, filled('\x31'), ""}), 0)
+                 .value());
+  auto ref = book.decideRef(alice.id, filled('\x61'));
+  book.apply(*ref.keep);
+  book.apply(book.decideSeen(SeenDeposit{0, 900, 10, ref.reference, 400}, IN_0).value());
+  EXPECT_EQ(book.closedPeriod(0), nullptr) << "not closed";
+  book.apply(book.decideClose(1, 120, IN_1).value());
+
+  const auto zero = book.closedPeriod(0);
+  ASSERT_NE(zero, nullptr);
+  EXPECT_EQ(zero->period, 0u);
+  EXPECT_TRUE(zero->fault.empty());
+  ASSERT_EQ(zero->leaves.size(), 2u) << "alice's and the bank's";
+  EXPECT_LT(zero->leaves[0].key(), zero->leaves[1].key()) << "by key";
+  uint64_t total = 0;
+  for (const OwnedLeaf& leaf : zero->leaves) {
+    EXPECT_EQ(leaf.period(), 0u);
+    EXPECT_FALSE(leaf.contentHash().empty());
+    total += leaf.amount();
+  }
+  EXPECT_EQ(total, 400u);
+
+  // Period 1 closes with nothing changed in it: the same leaves, brought to it; period 0's stay as they were.
+  book.apply(book.decideClose(1, 200, IN_2).value());
+  const auto one = book.closedPeriod(1);
+  ASSERT_NE(one, nullptr);
+  ASSERT_EQ(one->leaves.size(), 2u);
+  for (const OwnedLeaf& leaf : one->leaves) {
+    EXPECT_EQ(leaf.period(), 1u);
+  }
+  EXPECT_EQ(book.closedPeriod(0)->leaves[0].period(), 0u);
+}
+
 } // namespace

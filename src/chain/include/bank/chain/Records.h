@@ -3,6 +3,7 @@
 
 #include "bank/chain/ChainView.h"
 
+#include "bank/engine/Book.h"
 #include "bank/engine/Records.h"
 
 #include "ledger/chain/Types.h"
@@ -88,6 +89,13 @@ struct BuiltRecord {
 /** `call` by `signer`, its window opening a minute before `nowS`. */
 Roe<BuiltRecord> buildRecord(const RecordRules& rules, const std::string& genesisHash, const LedgerSigner& signer,
                              const CallRecord& call, int64_t nowS);
+
+/** A pending record to settle. */
+struct Settle {
+  uint64_t id{0};
+  engine::SettledEffect::Outcome outcome{engine::SettledEffect::Outcome::Included};
+  uint64_t height{0};
+};
 
 } // namespace pp::bank::chain
 

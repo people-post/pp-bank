@@ -20,13 +20,6 @@ struct ReturnsPlan {
   std::map<uint64_t, engine::RecordEffect> pending;
 };
 
-/** A pending record to settle. */
-struct Settle {
-  uint64_t id{0};
-  engine::SettledEffect::Outcome outcome{engine::SettledEffect::Outcome::Included};
-  uint64_t height{0};
-};
-
 /** A return record built for an owed return with none pending: journaled before its first send. */
 struct BuiltReturn {
   uint64_t deposit{0};

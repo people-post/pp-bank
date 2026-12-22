@@ -714,6 +714,45 @@ ResultOrError<DepositEffect, Refused> Book::decideSeen(const SeenDeposit& d, int
   return effect;
 }
 
+ClosedPeriod Book::takePeriod(uint64_t p) const {
+  ClosedPeriod out;
+  out.period = p;
+  out.lastSequence = headSeq_;
+  const auto take = [&](const OwnedLeaf& leaf) {
+    if (leaf.period() > p) {
+      out.fault = "a leaf had moved to period " + std::to_string(leaf.period()) + " when period " + std::to_string(p) +
+                  " closed";
+      return;
+    }
+    OwnedLeaf at = leaf;
+    at.bringTo(p);
+    out.leaves.push_back(std::move(at));
+  };
+  for (const auto& [id, a] : accounts_) {
+    take(a.leaf);
+  }
+  for (const auto& [seq, h] : holds_) {
+    // A hold's leaf is open while it holds money; one emptied in the period is still in its tree, for its debits.
+    if (h.leaf.amount() > 0 || h.leaf.period() == p) {
+      take(h.leaf);
+    }
+  }
+  take(bankLeaf_);
+  for (const OwnedLeaf& leaf : retired_) {
+    if (leaf.period() == p) {
+      take(leaf);
+    }
+  }
+  std::sort(out.leaves.begin(), out.leaves.end(),
+            [](const OwnedLeaf& a, const OwnedLeaf& b) { return a.key() < b.key(); });
+  return out;
+}
+
+std::shared_ptr<const ClosedPeriod> Book::closedPeriod(uint64_t period) const {
+  const auto it = closedPeriods_.find(period);
+  return it == closedPeriods_.end() ? nullptr : it->second;
+}
+
 std::vector<OwedReturn> Book::returnsOwed() const {
   std::vector<OwedReturn> out;
   for (const uint64_t number : owedReturns_) {
@@ -754,6 +793,11 @@ void Book::apply(const Effect& effect) {
   if (const auto* close = std::get_if<CloseEffect>(&effect)) {
     lastClosed_ = close->period;
     closed_[close->period] = close->deposits;
+    closedPeriods_[close->period] = std::make_shared<const ClosedPeriod>(takePeriod(close->period));
+    // The most a series keeps (pp-ledger series::Params::MAX_KEPT): older trees are no longer asked of.
+    while (closedPeriods_.size() > 1024) {
+      closedPeriods_.erase(closedPeriods_.begin());
+    }
     return;
   }
   if (const auto* seen = std::get_if<DepositEffect>(&effect)) {
@@ -792,6 +836,7 @@ void Book::apply(const Effect& effect) {
       if (it->second.kind == RecordKind::Return) {
         if (const auto number = numberOf(it->second.object)) {
           owedReturns_.erase(*number);
+          returnsIncluded_[*number] = settled->height;
         }
       }
     }

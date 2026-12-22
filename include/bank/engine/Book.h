@@ -13,6 +13,7 @@
 
 #include <cstdint>
 #include <map>
+#include <memory>
 #include <set>
 #include <optional>
 #include <string>
@@ -201,6 +202,20 @@ struct CloseEffect {
   bool operator==(const CloseEffect&) const = default;
 };
 
+/**
+ * A closed period as its tree takes it (projects/ledger DESIGN § 2, "The anchor, step by step"): every leaf open at its
+ * end, brought to it, and the last statement sequence it covers. Taken when the book closes it, before any entry of
+ * the next.
+ */
+struct ClosedPeriod {
+  uint64_t period{0};
+  uint64_t lastSequence{0};
+  /** By key. */
+  std::vector<OwnedLeaf> leaves;
+  /** Not empty when a leaf had moved past the period at its close: no tree can be built, a stop. */
+  std::string fault;
+};
+
 /** A deposit's return the bank owes (projects/ledger DESIGN § 2): down to `keep`, what it credited (PG050). */
 struct OwedReturn {
   uint64_t deposit{0};
@@ -312,6 +327,15 @@ public:
   uint64_t depositsFrom() const { return depositsFrom_; }
   /** Deposit `number` as the bank accounted for it, or nothing. */
   const DepositEffect* deposit(uint64_t number) const;
+  /**
+   * Closed period `period` as its tree takes it; none when not closed, or no longer kept (1024 back). Never changed
+   * once taken: the anchor builds its tree holding no lock.
+   */
+  std::shared_ptr<const ClosedPeriod> closedPeriod(uint64_t period) const;
+  /** The last period closed, if any. */
+  std::optional<uint64_t> lastClosed() const { return lastClosed_; }
+  /** Deposit number → the height its return's record was included at. */
+  const std::map<uint64_t, uint64_t>& returnsIncluded() const { return returnsIncluded_; }
   /** The returns owed whose record is not in a block, by deposit number. */
   std::vector<OwedReturn> returnsOwed() const;
   /** The records sent and not yet settled, by id. */
@@ -390,6 +414,8 @@ private:
   std::optional<uint64_t> firstPeriodAfter(uint64_t slot) const;
   contract::Entry nextEntry(contract::EntryKind kind, std::string key, std::string reference, int64_t nowMs) const;
   void finish(EntryEffect& effect) const;
+  /** Period `p`'s leaves as they are at its close. */
+  ClosedPeriod takePeriod(uint64_t p) const;
 
   BookConfig config_;
   Periods periods_;
@@ -417,6 +443,9 @@ private:
   std::map<uint64_t, uint64_t> included_;
   /** The deposits with something to return whose return is not in a block. */
   std::set<uint64_t> owedReturns_;
+  std::map<uint64_t, uint64_t> returnsIncluded_;
+  /** The closed periods' trees' leaves, the newest 1024. */
+  std::map<uint64_t, std::shared_ptr<const ClosedPeriod>> closedPeriods_;
 };
 
 } // namespace pp::bank::engine

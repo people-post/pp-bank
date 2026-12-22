@@ -33,6 +33,8 @@ CallRecord commitCall(uint64_t series, const Commitment& c, uint64_t pay = 0);
 
 /** A `commit` call's arguments, read back. */
 Roe<Commitment> commitmentOf(const std::string& args);
+/** The commitment a packed `commit` record makes, read back. */
+Roe<Commitment> commitmentIn(const std::string& record);
 
 } // namespace pp::bank::chain::programs
 

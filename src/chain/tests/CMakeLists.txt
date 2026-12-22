@@ -1,4 +1,5 @@
 add_executable(pp_bank_chain_test
+  anchor_test.cpp
   binding_test.cpp
   deposits_test.cpp
   follower_test.cpp

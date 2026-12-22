@@ -1,5 +1,7 @@
 #include "bank/chain/programs/Series.h"
 
+#include "ledger/chain/Types.h"
+#include "ledger/common/BinaryPack.hpp"
 #include "ledger/program/BuiltIn.h"
 #include "ledger/program/Series.h"
 
@@ -39,6 +41,22 @@ Roe<Commitment> commitmentOf(const std::string& args) {
   }
   const auto& c = commit.value();
   return Commitment{c.period, c.root, c.total, c.depth, c.lastSequence, c.final, c.deposits};
+}
+
+Roe<Commitment> commitmentIn(const std::string& record) {
+  auto unpacked = ledger::utl::binaryUnpack<ledger::Ledger::Record>(record);
+  if (!unpacked) {
+    return RoeErrorBase("not a record: " + unpacked.error().message);
+  }
+  auto typed = unpacked.value().decode();
+  if (!typed) {
+    return RoeErrorBase("not a record: " + typed.error().message);
+  }
+  const auto* call = std::get_if<ledger::Ledger::TxProgramCall>(&typed.value());
+  if (call == nullptr || call->method != series::M_COMMIT) {
+    return RoeErrorBase("not a commit call");
+  }
+  return commitmentOf(call->meta);
 }
 
 } // namespace pp::bank::chain::programs
