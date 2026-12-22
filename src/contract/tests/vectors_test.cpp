@@ -20,6 +20,8 @@
 
 #include <cstdlib>
 #include <fstream>
+#include <set>
+#include <sstream>
 
 using namespace pp::bank::contract;
 namespace program = pp::ledger::program;
@@ -434,7 +436,96 @@ common::Object makeVectors() {
   return root;
 }
 
+// The published fields that hold a hedged signature: the file's own are checked by verifying them, not compared.
+const std::set<std::string> HEDGED = {"encoded_hex", "statement_hex"};
+
+std::optional<int64_t> numberOf(const common::Value& v) {
+  if (const auto* i = std::get_if<int64_t>(&v)) {
+    return *i;
+  }
+  if (const auto* u = std::get_if<uint64_t>(&v); u && *u <= static_cast<uint64_t>(INT64_MAX)) {
+    return static_cast<int64_t>(*u);
+  }
+  return std::nullopt;
+}
+
+// Every field the generator makes is in the file with the same value, at the same place, hedged ones aside; and the
+// file has nothing the generator doesn't make. `where` names the place for a failure.
+void expectSame(const common::Value& made, const common::Value& published, const std::string& where) {
+  if (const auto* a = common::asObject(made)) {
+    const auto* b = common::asObject(published);
+    ASSERT_TRUE(b) << where << ": not an object";
+    EXPECT_EQ(a->size(), b->size()) << where << ": another set of fields";
+    for (const auto& [key, value] : a->fields()) {
+      if (HEDGED.contains(key)) {
+        EXPECT_TRUE(b->contains(key)) << where << "." << key;
+        continue;
+      }
+      auto slot = b->fields().tryGet(key);
+      ASSERT_TRUE(slot) << where << "." << key << ": missing";
+      expectSame(value, slot->get(), where + "." + key);
+    }
+    return;
+  }
+  if (const auto* a = common::asArray(made)) {
+    const auto* b = common::asArray(published);
+    ASSERT_TRUE(b) << where << ": not an array";
+    ASSERT_EQ(a->elements.size(), b->elements.size()) << where;
+    for (size_t i = 0; i < a->elements.size(); ++i) {
+      expectSame(a->elements[i], b->elements[i], where + "[" + std::to_string(i) + "]");
+    }
+    return;
+  }
+  if (auto n = numberOf(made)) {
+    EXPECT_EQ(n, numberOf(published)) << where;
+    return;
+  }
+  EXPECT_TRUE(common::valueEqual(made, published)) << where;
+}
+
+std::string bytesOfHex(std::string_view hexText) {
+  std::string out;
+  for (size_t i = 0; i + 1 < hexText.size(); i += 2) {
+    out += static_cast<char>(std::stoi(std::string(hexText.substr(i, 2)), nullptr, 16));
+  }
+  return out;
+}
+
 } // namespace
+
+TEST(Vectors, MatchThePublishedFile) {
+  std::ifstream in(PP_BANK_VECTORS_PATH, std::ios::binary);
+  ASSERT_TRUE(in.good()) << PP_BANK_VECTORS_PATH;
+  std::stringstream text;
+  text << in.rdbuf();
+  auto published = common::ParseObject(text.str());
+  ASSERT_TRUE(published);
+  expectSame(common::ObjectValue(makeVectors()), common::ObjectValue(*published), "bank_vectors");
+
+  // The hedged signatures as published: each verifies, over the bytes the file states.
+  const auto* auth = published->getObject("authorization");
+  ASSERT_TRUE(auth);
+  auto decoded = program::Authorization::decode(bytesOfHex(*auth->getString("encoded_hex")));
+  ASSERT_TRUE(decoded);
+  EXPECT_EQ(hex(decoded->signedBytes()), *auth->getString("signed_bytes_hex"));
+  const auto payerKey = keyFrom(accountKeySeed(filled('\x11'), 4242));
+  EXPECT_TRUE(decoded->verify(payerKey.publicKey));
+
+  const auto* receipts = published->getObject("receipts");
+  ASSERT_TRUE(receipts);
+  const auto receiptKey = fromBase64Url(*receipts->getString("receipt_key_b64"));
+  ASSERT_TRUE(receiptKey);
+  const auto* legs = receipts->getArray("legs");
+  ASSERT_TRUE(legs);
+  for (const auto& leg : legs->elements) {
+    const auto* o = common::asObject(leg);
+    ASSERT_TRUE(o);
+    auto statement = program::Statement::decode(bytesOfHex(*o->getString("statement_hex")));
+    ASSERT_TRUE(statement);
+    EXPECT_EQ(hex(statement->signedBytes()), *o->getString("signed_bytes_hex"));
+    EXPECT_TRUE(statement->verify(*receiptKey));
+  }
+}
 
 TEST(Vectors, MadeAndChecked) {
   const auto vectors = makeVectors();

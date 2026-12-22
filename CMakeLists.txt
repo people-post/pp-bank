@@ -49,6 +49,10 @@ if(PP_BANK_BUILD_TESTS)
     include("${_pp_bank_third_party}/cmake/PpThirdPartyGoogletest.cmake")
   endif()
   include(GoogleTest)
+  # pp-specs' frozen vectors at the pinned tag, which the tests read (files only).
+  pp_pin_make_available(pp-specs FILES_ONLY)
+  pp_pin_source_dir(pp-specs _pp_bank_specs)
+  set(PP_SPECS_VECTORS_DIR "${_pp_bank_specs}/vectors")
 endif()
 
 # Test folders come in through one function that asks whether tests are on (CS008).

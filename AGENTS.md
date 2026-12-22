@@ -51,7 +51,9 @@ Linux, Windows and macOS, runs the tests under ASan and UBSan, runs the fuzz tar
 ## Rules here
 
 - **The contract's bytes are pp-specs'.** A change to a format, a size or a verdict is a contract change: it goes to
-  pp-specs `contracts/bank` first. The vectors only grow; a published case never changes.
+  pp-specs `contracts/bank` first. The vectors only grow; a published case never changes. The tests read the file
+  at the pinned pp-specs tag and fail on any difference from what the code makes; a new case lands in pp-specs and
+  its tag before the pin moves.
 - **pp-ledger's formats come from pp-ledger's code.** Never a second encoder of a leaf statement, an owned leaf, a
   credit list, a tree path or an authorization here.
 - **Decoders of outside bytes have fuzz targets** (CS027), and a log line names an account only through `LogId`
