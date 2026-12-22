@@ -32,14 +32,14 @@ phase 3 reads the periods from the ledger instead.
 | Key | What it is | Default |
 |---|---|---|
 | `data_dir` | The data folder (below). Required. | |
-| `network` | The network `describe` names. | `testnet` |
+| `network` | The network `describe` names; not empty. | `testnet` |
 | `http` | CALLS' HTTP binding: `POST <base>/<call>` on `host:port` (port 0: any free one). With `tls_cert` and `tls_key` (PEM files, both or neither) it is HTTPS, with the same bounds on each request; without them plain HTTP, for loopback or behind a front that terminates TLS. The files are read at the start. | `127.0.0.1`, 0, no base, HTTP |
-| `status` | The operator's page (`/healthz`, `/status`, `/metrics`): `bind` as `host:port`, a bare port (loopback) or `off`; `token`, a bearer token every request carries (empty: none). | `127.0.0.1`, any free port |
+| `status` | The operator's page (`/healthz`, `/status`, `/metrics`): `bind` as `host:port`, a bare port (loopback) or `off`; `token`, a bearer token every request carries (empty: none, on loopback only: off loopback a token is required). | `127.0.0.1`, any free port |
 | `mesh` | The bank's mesh peer, where CALLS' Amp binding serves: `udp_port` (0: any free one), `bootstrap_peers` and `advertise_multiaddrs` (ADP multiaddrs), `router_mapping` (map the port on the router when its own address isn't reached), `reachability_probe`. It serves no mesh service and is a punch target only. | port 0, no peers, no mapping, probe on |
 | `tick_ms` | How often the releases signed ahead are applied without a call. | 1000 |
 | `book.series`, `book.vault` | The series' and the vault's ledger account numbers. Required. | |
 | `book.cap`, `book.least_deposit`, `book.fees` | The limits `describe` states (policy, not API); amounts as numbers or decimal text. A call not in `fees` takes none. | 0 |
-| `book.start_slot`, `book.period_slots`, `book.deadline_slots`, `book.grace_slots` | The series' terms, in the network's slots; `period_slots` above 0. | 0 |
+| `book.start_slot`, `book.period_slots`, `book.deadline_slots`, `book.grace_slots` | The series' terms, in the network's slots; `period_slots` above 0. They must equal the series' terms on the ledger exactly: nothing checks them until phase 3 reads them from there, and a difference makes every period wrong. | 0 |
 | `book.genesis_ms`, `book.slot_ms` | Where slot 0 starts (Unix ms) and each slot's length; `slot_ms` above 0. | 0 |
 | `book.provider` | The bank's provider, or empty. | empty |
 
@@ -68,6 +68,13 @@ A value that isn't what its variable takes stops the start, as a bad file does.
 | `keys/account.seed` | The bank's own account's seed: the key and chain state of the leaf its fees go to. |
 | `journal.sqlite` | The journal, written before each answer; the bank rebuilds from it at each start. |
 
-The seeds are made on the first start, owner-only. Once the journal exists a missing seed stops the start rather than
-being made again: the journal's accounts and receipts name the old keys, so restore the file from a backup. Back up
+The folder is the owner's alone (0700): the journal holds every account's balance and history. The seeds are made on
+the first start, owner-only, and never over an existing file. Once the journal exists a missing seed stops the start
+rather than being made again: the journal's accounts and receipts name the old keys, so restore the file from a
+backup. A seed others can read stops the start too (`chmod 600` it), as does a path the system can't check. Back up
 `keys/` once, and the journal as it grows.
+
+On Windows these modes set no ACL: give the data folder an ACL that admits only the account the bank runs as.
+
+Plain HTTP on an address other than loopback is logged as a warning at the start: answers carry balances, so it
+belongs behind a front that terminates TLS, or set `http.tls_cert` and `http.tls_key`.

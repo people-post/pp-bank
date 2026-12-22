@@ -11,6 +11,8 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
+#include <string>
 
 using namespace pp;
 using namespace pp::bank::host;
@@ -154,6 +156,13 @@ TEST(HostConfigTest, ABankNeedsItsSeriesAndPeriods) {
   EXPECT_FALSE(checkHostConfig(c)) << "a certificate without its key";
   c.http.tlsKeyFile = "/etc/pp-bank/key.pem";
   EXPECT_TRUE(checkHostConfig(c));
+  c.network = "";
+  EXPECT_FALSE(checkHostConfig(c)) << "describe names the network";
+  c.network = "testnet";
+  c.status = StatusOptions{"0.0.0.0", 18531, ""};
+  EXPECT_FALSE(checkHostConfig(c)) << "a status page off loopback needs a token";
+  c.status->token = "t";
+  EXPECT_TRUE(checkHostConfig(c));
 }
 
 TEST(HostConfigTest, TheConfigFileIsNamedByFlagOrEnvironment) {
@@ -184,12 +193,54 @@ TEST(DataFolderTest, TheSeedsAreMadeOnceAndKept) {
   std::filesystem::remove_all(dir);
 }
 
+TEST(DataFolderTest, ASeedIsNeverMadeOverAnother) {
+  const auto dir = testDir();
+  std::filesystem::remove_all(dir);
+  std::filesystem::create_directories(dir);
+  const auto file = (dir / "receipt.seed").string();
+  auto made = makeSeedFile(file);
+  ASSERT_TRUE(made) << made.error().message;
+  std::ifstream first(file);
+  const std::string before((std::istreambuf_iterator<char>(first)), std::istreambuf_iterator<char>());
+  first.close();
+  EXPECT_FALSE(makeSeedFile(file)) << "whatever a caller thought, the file is there";
+  std::ifstream second(file);
+  const std::string after((std::istreambuf_iterator<char>(second)), std::istreambuf_iterator<char>());
+  second.close();
+  EXPECT_EQ(before, after);
+  EXPECT_FALSE(std::filesystem::exists(file + ".new")) << "the staged copy goes";
+  std::filesystem::remove_all(dir);
+}
+
+#ifndef _WIN32
+TEST(DataFolderTest, TheFolderIsTheOwnersAndAnOpenSeedIsRefused) {
+  const auto dir = testDir();
+  std::filesystem::remove_all(dir);
+  {
+    auto folder = DataFolder::open(dir.string());
+    ASSERT_TRUE(folder) << folder.error().message;
+  }
+  using std::filesystem::perms;
+  EXPECT_EQ(std::filesystem::status(dir).permissions() & (perms::group_all | perms::others_all), perms::none)
+      << "the journal's folder is the owner's alone";
+  std::filesystem::permissions(dir / "keys" / "receipt.seed", perms::group_read, std::filesystem::perm_options::add);
+  auto folder = DataFolder::open(dir.string());
+  ASSERT_FALSE(folder);
+  EXPECT_NE(folder.error().message.find("chmod 600"), std::string::npos) << folder.error().message;
+  std::filesystem::remove_all(dir);
+}
+#endif
+
 TEST(DataFolderTest, ABadSeedIsRefused) {
   const auto dir = testDir();
   std::filesystem::remove_all(dir);
   std::filesystem::create_directories(dir / "keys");
   std::ofstream(dir / "keys" / "receipt.seed") << "not hex\n";
-  EXPECT_FALSE(DataFolder::open(dir.string()));
+  std::filesystem::permissions(dir / "keys" / "receipt.seed",
+                               std::filesystem::perms::owner_read | std::filesystem::perms::owner_write);
+  auto folder = DataFolder::open(dir.string());
+  ASSERT_FALSE(folder);
+  EXPECT_NE(folder.error().message.find("32-byte seed"), std::string::npos) << folder.error().message;
   std::filesystem::remove_all(dir);
 }
 

@@ -6,6 +6,9 @@
 #include "bank/host/StatusPage.h"
 #include "bank/host/Ticker.h"
 
+#include "common/Logger.h"
+#include "core/product/status/StatusHttpProtocol.h"
+
 namespace pp::bank::host {
 
 // Members are destroyed in reverse: the status page, the node, HTTP, the ticker, the teller, then the folder's lock.
@@ -44,6 +47,11 @@ Roe<std::unique_ptr<Host>> Host::start(const HostConfig& config) {
     return Error("the HTTP binding: " + port.error().message);
   }
   parts->httpPort = port.value();
+  if (config.http.tlsCertFile.empty() && !core::IsLoopbackStatusBindHost(config.http.host)) {
+    // Answers carry balances: off loopback, plain HTTP is right only behind a front that terminates TLS.
+    logging::getLogger("pp-bank").warning << "the calls are plain HTTP on " << config.http.host
+                                          << ": put a TLS front before it, or set http.tls_cert and http.tls_key";
+  }
 
   parts->node = std::make_unique<BankNode>();
   if (auto started = parts->node->start(config.mesh, parts->folder->seeds().transport, *parts->teller); !started) {

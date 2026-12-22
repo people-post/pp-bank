@@ -383,6 +383,12 @@ Roe<void> checkHostConfig(const HostConfig& config) {
   if (!config.http.base.empty() && (config.http.base.front() != '/' || config.http.base.back() == '/')) {
     return Error("config: http.base starts with `/` and doesn't end with one");
   }
+  if (config.network.empty()) {
+    return Error("config: network is empty (describe names it, and every account signs for it)");
+  }
+  if (config.status && !core::IsLoopbackStatusBindHost(config.status->host) && config.status->token.empty()) {
+    return Error("config: a status page off loopback (" + config.status->host + ") needs a token");
+  }
   if (config.http.tlsCertFile.empty() != config.http.tlsKeyFile.empty()) {
     return Error("config: http.tls_cert and http.tls_key go together");
   }

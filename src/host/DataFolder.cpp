@@ -24,13 +24,40 @@ namespace fs = std::filesystem;
 
 constexpr size_t SEED_BYTES = 32;
 
+/** Whether `path` exists; an error when the system can't say (a permission or I/O error is never "missing"). */
+Roe<bool> present(const fs::path& path) {
+  std::error_code ec;
+  const bool exists = fs::exists(path, ec);
+  if (ec) {
+    return Error("can't check " + path.string() + ": " + ec.message());
+  }
+  return exists;
+}
+
 /** The seed in `path` (hex), or nothing when there is no file; an error for a file that isn't one. */
 Roe<std::optional<std::string>> readSeed(const fs::path& path) {
-  std::error_code ec;
-  if (!fs::exists(path, ec)) {
+  auto exists = present(path);
+  if (!exists) {
+    return exists.error();
+  }
+  if (!exists.value()) {
     return std::optional<std::string>();
   }
+#ifndef _WIN32
+  // As ssh does with a private key: a seed others can read (a careless restore) is refused, not used.
+  std::error_code ec;
+  const auto perms = fs::status(path, ec).permissions();
+  if (ec) {
+    return Error("can't check " + path.string() + ": " + ec.message());
+  }
+  if ((perms & (fs::perms::group_all | fs::perms::others_all)) != fs::perms::none) {
+    return Error(path.string() + " is open to others than its owner: chmod 600 it");
+  }
+#endif
   std::ifstream in(path, std::ios::binary);
+  if (!in) {
+    return Error("can't read " + path.string());
+  }
   std::ostringstream text;
   text << in.rdbuf();
   std::string hex = text.str();
@@ -44,15 +71,37 @@ Roe<std::optional<std::string>> readSeed(const fs::path& path) {
   return std::optional<std::string>(std::string(bytes->begin(), bytes->end()));
 }
 
-Roe<std::string> makeSeed(const fs::path& path) {
+} // namespace
+
+Roe<std::string> makeSeedFile(const std::string& file) {
+  const fs::path path(file);
+  auto exists = present(path);
+  if (!exists) {
+    return exists.error();
+  }
+  if (exists.value()) {
+    return Error(file + " exists: a seed is never made over another");
+  }
   crypto::EnsureSodiumInit();
   crypto::ByteVector bytes(SEED_BYTES);
   randombytes_buf(bytes.data(), bytes.size());
-  if (auto written = AtomicFileWrite::Write(path.string(), crypto::BytesToHex(bytes) + "\n"); !written) {
-    return Error("can't write " + path.string() + ": " + written.error().message);
+  // Written whole (owner-only, synced) beside it, then linked to its name: a link never replaces a file, so no path,
+  // even a wrong "missing" above, overwrites a seed.
+  const fs::path staged = fs::path(file + ".new");
+  if (auto written = AtomicFileWrite::Write(staged.string(), crypto::BytesToHex(bytes) + "\n"); !written) {
+    return Error("can't write " + staged.string() + ": " + written.error().message);
+  }
+  std::error_code ec;
+  fs::create_hard_link(staged, path, ec);
+  std::error_code ignored;
+  fs::remove(staged, ignored);
+  if (ec) {
+    return Error("can't make " + file + ": " + ec.message());
   }
   return std::string(bytes.begin(), bytes.end());
 }
+
+namespace {
 
 Roe<crypto::MlDsaKeyPair> keyPairOf(const std::string& seed) {
   return crypto::MlDsa::GenerateKeyPairFromSeed(crypto::ByteVector(seed.begin(), seed.end()));
@@ -68,10 +117,13 @@ Roe<std::unique_ptr<DataFolder>> DataFolder::open(const std::string& dir) {
   if (ec) {
     return Error("the data folder " + dir + ": " + ec.message());
   }
-  // The seeds' folder is the owner's alone (each seed file is too, AtomicFileWrite).
-  fs::permissions(fs::path(dir) / "keys", fs::perms::owner_all, fs::perm_options::replace, ec);
-  if (ec) {
-    return Error("the data folder's keys: " + ec.message());
+  // The folder is the owner's alone: the seeds, and the journal with every account's balance and history (DESIGN
+  // § 3.3), its side files and the lock. On Windows this sets no ACL: docs/CONFIGURATION.md says to set the folder's.
+  for (const auto& folder : {fs::path(dir), fs::path(dir) / "keys"}) {
+    fs::permissions(folder, fs::perms::owner_all, fs::perm_options::replace, ec);
+    if (ec) {
+      return Error("can't make " + folder.string() + " the owner's alone: " + ec.message());
+    }
   }
   auto lock = core::os::OsDirLock::Acquire((fs::path(dir) / "pp-bank.lock").string());
   if (!lock) {
@@ -80,7 +132,10 @@ Roe<std::unique_ptr<DataFolder>> DataFolder::open(const std::string& dir) {
   std::unique_ptr<DataFolder> folder(new DataFolder());
   folder->dir_ = dir;
   folder->lock_ = std::move(lock.value());
-  const bool journalExists = fs::exists(folder->journalPath(), ec);
+  auto journalExists = present(folder->journalPath());
+  if (!journalExists) {
+    return journalExists.error();
+  }
   for (auto [name, out] : {std::pair<const char*, std::string*>{"transport", &folder->seeds_.transport},
                            {"receipt", &folder->seeds_.receipt},
                            {"account", &folder->seeds_.account}}) {
@@ -93,10 +148,10 @@ Roe<std::unique_ptr<DataFolder>> DataFolder::open(const std::string& dir) {
       *out = std::move(*seed.value());
       continue;
     }
-    if (journalExists) {
+    if (journalExists.value()) {
       return Error(path.string() + " is missing, and the journal names its key: restore it");
     }
-    auto made = makeSeed(path);
+    auto made = makeSeedFile(path.string());
     if (!made) {
       return made.error();
     }

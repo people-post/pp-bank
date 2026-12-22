@@ -64,7 +64,10 @@ Roe<HostConfig> parseHostConfig(const std::string& json);
  */
 Roe<void> applyHostEnvironment(HostConfig& config);
 
-/** Whether the settings make a bank: a data folder, a series and a vault, periods and slots above 0. */
+/**
+ * Whether the settings make a bank: a data folder, a network, a series and a vault, periods and slots above 0, TLS
+ * files both or neither, and a token on a status page off loopback.
+ */
 Roe<void> checkHostConfig(const HostConfig& config);
 
 /** The file at `path` (none: the defaults), the environment over it, checked. */

@@ -26,9 +26,10 @@ struct BankSeeds {
 };
 
 /**
- * The bank's data folder: `pp-bank.lock` (held while the process runs, so a second one on the same folder exits),
- * `keys/<name>.seed` (hex, owner-only) and `journal.sqlite`. A missing seed is made on first start; once the journal
- * exists a missing seed is refused, never made again, since the journal's receipts and accounts name the old one.
+ * The bank's data folder, the owner's alone: `pp-bank.lock` (held while the process runs, so a second one on the same
+ * folder exits), `keys/<name>.seed` (hex, owner-only) and `journal.sqlite`. A missing seed is made on first start; once
+ * the journal exists a missing seed is refused, never made again, since the journal's receipts and accounts name the
+ * old one. A seed others can read is refused (POSIX), and a path the system can't check is an error, never "missing".
  */
 class DataFolder {
 public:
@@ -48,6 +49,12 @@ private:
   std::unique_ptr<core::os::OsDirLock> lock_;
   BankSeeds seeds_;
 };
+
+/**
+ * A new random seed in `file` (hex, owner-only), or an error. It never replaces a file: one already there, or one that
+ * can't be checked, is an error, and the seed is linked to its name only once written whole.
+ */
+Roe<std::string> makeSeedFile(const std::string& file);
 
 /** The transport identity's PeerId from its seed: the bank's audience. */
 Roe<std::string> audienceOf(const std::string& transportSeed);
