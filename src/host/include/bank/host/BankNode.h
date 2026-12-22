@@ -8,6 +8,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -53,6 +54,8 @@ public:
   std::string peerId() const;
   /** Where Amp listens (an ADP multiaddr); empty before the start. */
   std::string listenAddress() const;
+  /** The node's Amp, for a client on it (the ledger link); nothing before the start. */
+  std::optional<amp::AmpGuest> ampGuest();
 
 private:
   struct Parts;

@@ -41,6 +41,16 @@ struct BookSettings {
   std::string provider;
 };
 
+/** The chain the bank is bound to (projects/ledger DESIGN § 2: its own relay, pinned). */
+struct LedgerSettings {
+  /** The operator's own relay: its Amp multiaddr, ending in `/p2p/<PeerId>`. */
+  std::string relay;
+  /** The network's genesis hash as the operator pinned it: 64 hex digits. */
+  std::string genesisHash;
+  /** How often the link reads the chain. */
+  std::chrono::milliseconds step{2000};
+};
+
 struct HostConfig {
   /** The data folder: the lock, the keys, the journal. Required. */
   std::string dataDir;
@@ -53,6 +63,8 @@ struct HostConfig {
   /** How often the ticker runs. */
   std::chrono::milliseconds tick{1000};
   BookSettings book;
+  /** The chain; nothing: unbound, as in phase 2 (tests and conformance runs, no deposits). */
+  std::optional<LedgerSettings> ledger;
 };
 
 /** The settings from a file's text, its keys checked; the environment not read. */
@@ -60,17 +72,21 @@ Roe<HostConfig> parseHostConfig(const std::string& json);
 
 /**
  * The environment over `config`: PP_BANK_DATA_DIR, PP_BANK_NETWORK, PP_BANK_HTTP_HOST, PP_BANK_HTTP_PORT,
- * PP_BANK_HTTP_TLS_CERT, PP_BANK_HTTP_TLS_KEY,
- * PP_BANK_STATUS (`host:port`, a bare port for loopback, `off`), PP_BANK_STATUS_TOKEN, PP_BANK_MESH_UDP_PORT. A bad value
- * is refused.
+ * PP_BANK_HTTP_TLS_CERT, PP_BANK_HTTP_TLS_KEY, PP_BANK_STATUS (`host:port`, a bare port for loopback, `off`),
+ * PP_BANK_STATUS_TOKEN, PP_BANK_MESH_UDP_PORT, PP_BANK_LEDGER_RELAY and PP_BANK_LEDGER_GENESIS_HASH (either one binds
+ * the bank to a ledger). A bad value is refused.
  */
 Roe<void> applyHostEnvironment(HostConfig& config);
 
 /**
  * Whether the settings make a bank: a data folder, a network, a series and a vault, periods and slots above 0, TLS
- * files both or neither, and a token on a status page off loopback.
+ * files both or neither, a token on a status page off loopback, and a ledger's relay with its PeerId and a genesis hash
+ * of 32 bytes.
  */
 Roe<void> checkHostConfig(const HostConfig& config);
+
+/** `ledger.genesis_hash` as raw bytes (32). */
+Roe<std::string> genesisHashBytes(const std::string& hex);
 
 /** The file at `path` (none: the defaults), the environment over it, checked. */
 Roe<HostConfig> loadHostConfig(const std::string& path);

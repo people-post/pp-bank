@@ -1,5 +1,7 @@
 #include "bank/host/StatusPage.h"
 
+#include "bank/host/LedgerLink.h"
+
 #include "core/product/AppVersion.h"
 #include "core/product/BuildInfo.h"
 #include "core/product/status/ProcessMetrics.h"
@@ -7,21 +9,51 @@
 
 namespace pp::bank::host {
 
+/** The book's side of the ledger link: where its deposits and periods are. */
+struct BookPlace {
+  uint64_t depositsFrom{0};
+  uint64_t openPeriod{0};
+  bool overdue{false};
+};
+
 struct StatusPage::Server {
   Teller& teller;
+  const LedgerLink* ledger;
   core::StatusHttpServer http;
   ScopedMetricsCollector process;
   ScopedMetricsCollector bank;
   bool started{false};
 
-  explicit Server(Teller& t) : teller(t) {}
+  Server(Teller& t, const LedgerLink* l) : teller(t), ledger(l) {}
+
+  BookPlace bookPlace() {
+    return teller.withBank([](engine::Bank& bank, int64_t nowMs) {
+      const auto& book = bank.book();
+      return BookPlace{book.depositsFrom(), book.firstOpen(), book.overdue(nowMs)};
+    });
+  }
+
+  common::Object ledgerStatus() {
+    const LedgerState state = ledger->state();
+    const BookPlace place = bookPlace();
+    common::Object out;
+    out.set("relay", state.relay);
+    out.set("stop", state.stop);
+    out.set("pending", static_cast<uint64_t>(state.pending));
+    out.set("read_errors", state.readErrors);
+    out.set("last_error", state.lastError);
+    out.set("deposits_from", place.depositsFrom);
+    out.set("open_period", place.openPeriod);
+    out.set("overdue", place.overdue);
+    return out;
+  }
 
   uint64_t journalLast() {
     return teller.withBank([](engine::Bank& bank, int64_t) { return bank.journal().last(); });
   }
 };
 
-StatusPage::StatusPage(Teller& teller) : server_(std::make_unique<Server>(teller)) {}
+StatusPage::StatusPage(Teller& teller, const LedgerLink* ledger) : server_(std::make_unique<Server>(teller, ledger)) {}
 
 StatusPage::~StatusPage() {
   stop();
@@ -39,6 +71,9 @@ Roe<std::string> StatusPage::start(const StatusOptions& options) {
     status.set("build", core::BuildIdentity());
     status.set("audience", server->teller.audience());
     status.set("journal_last", server->journalLast());
+    if (server->ledger != nullptr) {
+      status.set("ledger", server->ledgerStatus());
+    }
     return status;
   };
   auto& registry = MetricsRegistry::Global();
@@ -46,6 +81,16 @@ Roe<std::string> StatusPage::start(const StatusOptions& options) {
   server_->bank = ScopedMetricsCollector(registry, [server = server_.get()](MetricsRegistry& metrics) {
     metrics.Counter("pp_bank_journal_last", "The journal's last position: one per entry written.")
         .Mirror(server->journalLast());
+    if (server->ledger == nullptr) {
+      return;
+    }
+    const LedgerState state = server->ledger->state();
+    metrics.Gauge("pp_bank_ledger_stopped", "1 while the ledger link is stopped for the operator, else 0.")
+        .Set(state.stop.empty() ? 0.0 : 1.0);
+    metrics.Gauge("pp_bank_deposits_pending", "Deposits in the vault not final yet, at the last read.")
+        .Set(static_cast<double>(state.pending));
+    metrics.Counter("pp_bank_ledger_read_errors", "Reads of the chain that failed, each tried again.")
+        .Mirror(state.readErrors);
   });
   core::StatusHttpBind bind;
   bind.host = options.host;

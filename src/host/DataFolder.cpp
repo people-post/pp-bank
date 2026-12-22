@@ -209,6 +209,8 @@ Roe<std::unique_ptr<engine::Bank>> openBank(const HostConfig& config, const Data
       contract::accountState(seeds.account, s.series, 0),
       0,
       s.openRefs};
+  // Bound to a ledger, a period closes only once its deposits are read (projects/ledger DESIGN § 2).
+  book.closesByChain = config.ledger.has_value();
 
   engine::BankConfig bank;
   bank.audience = audience.value();

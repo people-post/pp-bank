@@ -86,6 +86,10 @@ std::string BankNode::peerId() const {
   return parts_->mesh ? parts_->mesh->LocalPeerId() : std::string();
 }
 
+std::optional<amp::AmpGuest> BankNode::ampGuest() {
+  return parts_->mesh ? parts_->mesh->AmpGuest() : std::nullopt;
+}
+
 std::string BankNode::listenAddress() const {
   return parts_->mesh ? parts_->mesh->AmpListenMultiaddr() : std::string();
 }

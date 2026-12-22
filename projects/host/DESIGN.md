@@ -10,12 +10,13 @@ like a node for one purpose (BA014): the engine's bank behind CALLS' two binding
 | `Teller` | Where both bindings hand in their calls: one at a time to the engine's `Bank` (the one writer), at the time the host's clock gives. Phase 3's ledger follower reaches the bank through it too, between calls. |
 | `Ticker` | Ticks the teller on a thread of its own, so the releases signed ahead are applied soon after their period starts even when no call comes. |
 | `HttpBinding` | `POST <base>/<call>`, the request's JSON as the body, the answer's status and JSON back (CALLS § Bindings), on pp-cpp-core's `pp::http` with a bound on each request's size and time. HTTPS on `pp::http`'s TLS server, with the same bounds, when the settings name a certificate and key. |
-| `StatusPage` | The operator's page on pp-cpp-core's status server: `/healthz`, `/status` (the build, the audience, the journal's last position) and `/metrics` (the process's metrics and `pp_bank_journal_last`), loopback unless the operator exposes it, with a bearer token when set. It answers nothing a call would. |
+| `StatusPage` | The operator's page on pp-cpp-core's status server: `/healthz`, `/status` (the build, the audience, the journal's last position; with a ledger, the link's relay, its stop, the deposits pending, the next deposit and the first open period) and `/metrics` (the process's metrics, `pp_bank_journal_last`, and with a ledger `pp_bank_ledger_stopped`, `pp_bank_deposits_pending`, `pp_bank_ledger_read_errors`), loopback unless the operator exposes it, with a bearer token when set. It answers nothing a call would. |
 | `BankNode` | The bank's mesh peer (BA014): pp-cpp-mesh's host as a serving node with no mesh service and `punch_introducer` off, so it carries no one else's traffic. Its key is the transport seed's, so its PeerId is the audience; the Amp binding serves on it, and the mesh's operator metrics join `/metrics`, the bank's protocol counted as `bank`. |
-| `Host` | The pieces started together, in order (the data folder and its lock, the bank, the teller and ticker, HTTP, the mesh peer with the Amp binding, the status page), stopped in reverse; a piece that fails stops those before it. `pp-bank`'s main (`src/app`) loads the settings, starts a `Host` and stops it on SIGINT or SIGTERM. |
+| `Host` | The pieces started together, in order (the data folder and its lock, the bank, the teller and ticker, HTTP, the mesh peer with the Amp binding, the ledger link, the status page), stopped in reverse; a piece that fails stops those before it. `pp-bank`'s main (`src/app`) loads the settings, starts a `Host` and stops it on SIGINT or SIGTERM. |
 | `HostConfig` | The binary's settings: one JSON file, then the environment over it; an unknown key is refused ([docs/CONFIGURATION.md](../../docs/CONFIGURATION.md)). |
 | `DataFolder` | The data folder: its lock (one process per folder), the four seeds (transport, receipt, the bank's own account, made on the first start and never again once the journal exists; and the ledger account's, which the chain names, made when missing), the journal. `openBank` makes the bank from it and the settings. |
 | `AmpBinding` | `/pp/rpc/bank/1.0.0` on pp-cpp-amp's request/reply server: one channel per call, `{ "call", "request" }` in, the answer out, then the close. It serves only on a node whose PeerId is the bank's audience, and runs the calls on a thread of its own, never on the node's io lane. |
+| `LedgerLink` | Phase 3's link to the chain (projects/ledger DESIGN), when the settings name a ledger: pp-ledger's client on the bank's own mesh peer (pp-ledger's `HostedAmpRuntime` over the node's Amp), its one peer the operator's relay; the checked `ClientChainView` on it; and the deposits' `Binding`, stepped on a thread of its own. A stop holds until a restart and shows on `/status`; a failed read is logged, counted and tried again at the next step. Each read waits at most 5 s (10 s for a block or an account): the relay is the operator's own, near. |
 
 ## 2. Rules
 
@@ -27,6 +28,13 @@ like a node for one purpose (BA014): the engine's bank behind CALLS' two binding
 - **The bank answers, the bindings carry.** A binding never checks a call: an unknown name goes to the bank, which
   answers `unsupported`. Only the Amp envelope is the binding's, and one that isn't `{ "call", "request" }` with an
   object for the request answers `invalid_request`.
+- **No chain read under the bank's lock.** A call never waits on the relay. Each step of the ledger link takes what
+  to read from the book through the teller (no I/O), reads the chain holding nothing, and applies the read through
+  the teller again. Only the link moves the book's deposits and periods, so the plan still holds when it applies; an
+  apply whose first deposit is no longer the book's next is refused, a stop.
+- **Bound, or not.** With a ledger in the settings the book closes its periods by the chain (projects/ledger DESIGN
+  § 2: an overdue period waits for a read, entries `busy`). Without one the bank runs as in phase 2, periods by the
+  clock and no deposits: for tests and conformance runs, which hold no money.
 - **No local copies.** The environment overrides and the status server (`/status`, `/metrics`) are pp-cpp-core's
   product capability's, and the mesh's numbers pp-cpp-mesh's; the host takes them at those releases.
 
@@ -35,5 +43,9 @@ like a node for one purpose (BA014): the engine's bank behind CALLS' two binding
 - **Certificate reload:** the PEM files are read at the start; a renewed certificate takes a restart (pp::http's
   `update_certs_pem` could take it live).
 - **`watch`:** a held Amp stream; the bank answers `unsupported` until it has one.
+- **The follower in the host:** its position is journaled with what comes from it, the challenges, and nothing does
+  until the answers (projects/ledger DESIGN § 5, step 5); it joins the ledger link then.
+- **A prompt stop with a read in flight:** pp-ledger's client has no way to drop a read it waits on, so stopping the
+  host waits out the read's timeout (at most about 11 s). An ask of pp-ledger if a stop must be quicker.
 - **Secrets in memory:** the four seeds and the receipt secret key stay in plain strings for the process's life; they
   are not yet held in locked, wiped memory.

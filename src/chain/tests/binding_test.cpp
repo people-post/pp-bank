@@ -82,30 +82,30 @@ protected:
 };
 
 TEST_F(BindingTest, FinalDepositsAreCreditedOnceInOrder) {
-  Binding binding(view, *bank);
+  Binding binding(view, VAULT);
   vaultAt(50, {to(400, 10), to(300, 45)});
-  auto tick = binding.tick(IN_0);
+  auto tick = binding.tick(*bank, IN_0);
   ASSERT_TRUE(tick) << tick.error().message;
   EXPECT_TRUE(tick.value().stop.empty()) << tick.value().stop;
   EXPECT_EQ(tick.value().deposits, 1u);
   ASSERT_EQ(tick.value().pending.size(), 1u) << "45 is 5 slots back";
   EXPECT_EQ(aliceHas(0), 400u);
 
-  auto again = binding.tick(IN_0);
+  auto again = binding.tick(*bank, IN_0);
   ASSERT_TRUE(again);
   EXPECT_EQ(again.value().deposits, 0u) << "once";
   EXPECT_EQ(aliceHas(0), 400u);
 
   vaultAt(60, {to(400, 10), to(300, 45)});
-  ASSERT_EQ(binding.tick(IN_0).value().deposits, 1u);
+  ASSERT_EQ(binding.tick(*bank, IN_0).value().deposits, 1u);
   EXPECT_EQ(aliceHas(0), 700u);
   EXPECT_EQ(bank->book().depositsFrom(), 2u);
 }
 
 TEST_F(BindingTest, APeriodClosesOnceItsDueDepositsAreIn) {
-  Binding binding(view, *bank);
+  Binding binding(view, VAULT);
   vaultAt(150, {to(400, 10), to(300, 95), to(200, 130)});
-  auto tick = binding.tick(IN_1);
+  auto tick = binding.tick(*bank, IN_1);
   ASSERT_TRUE(tick) << tick.error().message;
   EXPECT_EQ(tick.value().deposits, 3u);
   EXPECT_EQ(tick.value().closed, std::optional<uint64_t>(0)) << "none was due before period 0";
@@ -115,24 +115,39 @@ TEST_F(BindingTest, APeriodClosesOnceItsDueDepositsAreIn) {
   // Period 1 closes from a read at or after its start (slot 100): only deposit 0 is due before it (100 - 95 is not
   // past 12), and all three are accounted for, so its commitment counts 3.
   vaultAt(250, {to(400, 10), to(300, 95), to(200, 130)});
-  auto next = binding.tick(IN_2);
+  auto next = binding.tick(*bank, IN_2);
   ASSERT_TRUE(next);
   EXPECT_EQ(next.value().closed, std::optional<uint64_t>(1));
   EXPECT_EQ(bank->book().closedDeposits(1), std::optional<uint64_t>(3));
 }
 
 TEST_F(BindingTest, ADepositReadBackChangedStopsIt) {
-  Binding binding(view, *bank);
+  Binding binding(view, VAULT);
   vaultAt(50, {to(400, 10)});
-  ASSERT_EQ(binding.tick(IN_0).value().deposits, 1u);
+  ASSERT_EQ(binding.tick(*bank, IN_0).value().deposits, 1u);
   vault::Deposit other = to(400, 10);
   other.sender = 901;
   vaultAt(60, {other, to(300, 20)});
-  auto tick = binding.tick(IN_0);
+  auto tick = binding.tick(*bank, IN_0);
   ASSERT_TRUE(tick);
   EXPECT_NE(tick.value().stop.find("final blocks were rewound"), std::string::npos) << tick.value().stop;
   EXPECT_EQ(tick.value().deposits, 0u) << "nothing moves across a stop";
   EXPECT_EQ(aliceHas(0), 400u);
+}
+
+TEST_F(BindingTest, AReadAppliedFromAStalePlanStops) {
+  Binding binding(view, VAULT);
+  vaultAt(50, {to(400, 10)});
+  const DepositsAsk ask = Binding::plan(bank->book(), IN_0);
+  auto read = binding.read(ask);
+  ASSERT_TRUE(read) << read.error().message;
+  ASSERT_EQ(Binding::apply(*bank, ask, read.value(), IN_0).value().deposits, 1u);
+
+  auto twice = Binding::apply(*bank, ask, read.value(), IN_0);
+  ASSERT_TRUE(twice);
+  EXPECT_NE(twice.value().stop.find("the read was from 0"), std::string::npos) << twice.value().stop;
+  EXPECT_EQ(twice.value().deposits, 0u);
+  EXPECT_EQ(aliceHas(0), 400u) << "credited once";
 }
 
 } // namespace

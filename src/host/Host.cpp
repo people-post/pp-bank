@@ -3,6 +3,7 @@
 #include "bank/host/BankNode.h"
 #include "bank/host/DataFolder.h"
 #include "bank/host/HttpBinding.h"
+#include "bank/host/LedgerLink.h"
 #include "bank/host/StatusPage.h"
 #include "bank/host/Ticker.h"
 
@@ -11,7 +12,7 @@
 
 namespace pp::bank::host {
 
-// Members are destroyed in reverse: the status page, the node, HTTP, the ticker, the teller, then the folder's lock.
+// Members are destroyed in reverse: the status page, the ledger link, the node, HTTP, the ticker, the teller, then the folder's lock.
 struct Host::Parts {
   std::unique_ptr<DataFolder> folder;
   std::unique_ptr<Teller> teller;
@@ -19,6 +20,7 @@ struct Host::Parts {
   std::unique_ptr<HttpBinding> http;
   int httpPort{0};
   std::unique_ptr<BankNode> node;
+  std::unique_ptr<LedgerLink> link;
   std::unique_ptr<StatusPage> status;
   std::string statusEndpoint;
 };
@@ -58,8 +60,16 @@ Roe<std::unique_ptr<Host>> Host::start(const HostConfig& config) {
     return started.error();
   }
 
+  if (config.ledger) {
+    auto link = LedgerLink::start(*parts->teller, *parts->node, *config.ledger);
+    if (!link) {
+      return link.error();
+    }
+    parts->link = std::move(link.value());
+  }
+
   if (config.status) {
-    parts->status = std::make_unique<StatusPage>(*parts->teller);
+    parts->status = std::make_unique<StatusPage>(*parts->teller, parts->link.get());
     auto endpoint = parts->status->start(*config.status);
     if (!endpoint) {
       return endpoint.error();
@@ -83,6 +93,10 @@ std::string Host::ampAddress() const {
 
 const std::string& Host::statusEndpoint() const {
   return parts_->statusEndpoint;
+}
+
+LedgerLink* Host::ledger() {
+  return parts_->link.get();
 }
 
 Teller& Host::teller() {

@@ -43,6 +43,7 @@ phase 3 reads the periods from the ledger instead.
 | `book.start_slot`, `book.period_slots`, `book.deadline_slots`, `book.grace_slots` | The series' terms, in the network's slots; `period_slots` above 0. They must equal the series' terms on the ledger exactly: nothing checks them until phase 3 reads them from there, and a difference makes every period wrong. | 0 |
 | `book.genesis_ms`, `book.slot_ms` | Where slot 0 starts (Unix ms) and each slot's length; `slot_ms` above 0. | 0 |
 | `book.provider` | The bank's provider, or empty. | empty |
+| `ledger` | The chain the bank is bound to (absent: unbound, periods by the clock and no deposits, for tests and conformance runs). `relay`: the operator's own relay's Amp multiaddr with its PeerId (`/ip4/<ip>/udp/<port>/adp/<wire>/p2p/<PeerId>`), the one peer the bank reads the chain from; `genesis_hash`: the network's, 64 hex digits, checked against block 0 before anything else; `step_ms`: how often it reads. Bound, a period closes only once the deposits due in it are read, and entries wait `busy` until then. | absent; `step_ms` 2000 |
 
 ## The environment
 
@@ -56,6 +57,7 @@ phase 3 reads the periods from the ledger instead.
 | `PP_BANK_MESH_UDP_PORT` | `mesh.udp_port` |
 | `PP_BANK_STATUS` | `status.bind` (`off` turns the page off) |
 | `PP_BANK_STATUS_TOKEN` | `status.token` |
+| `PP_BANK_LEDGER_RELAY`, `PP_BANK_LEDGER_GENESIS_HASH` | `ledger.relay`, `ledger.genesis_hash` (either one binds the bank) |
 
 A value that isn't what its variable takes stops the start, as a bad file does.
 

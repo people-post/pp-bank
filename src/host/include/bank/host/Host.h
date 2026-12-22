@@ -11,10 +11,12 @@
 
 namespace pp::bank::host {
 
+class LedgerLink;
+
 /**
  * The binary's pieces started together (projects/host DESIGN § 1), in order: the data folder (its lock first), the
- * bank from its journal, the teller and its ticker, the HTTP binding, the mesh peer with the Amp binding, the status
- * page. A piece that fails stops the ones before it, and the start returns its error. Stopped in reverse.
+ * bank from its journal, the teller and its ticker, the HTTP binding, the mesh peer with the Amp binding, the ledger
+ * link when the settings name a ledger, the status page. A piece that fails stops the ones before it, and the start returns its error. Stopped in reverse.
  */
 class Host {
 public:
@@ -33,6 +35,8 @@ public:
   /** `host:port` of the status page; empty when it is off. */
   const std::string& statusEndpoint() const;
   Teller& teller();
+  /** The link to the chain; nullptr when the bank is unbound. */
+  LedgerLink* ledger();
 
 private:
   struct Parts;
