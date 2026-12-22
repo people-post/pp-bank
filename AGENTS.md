@@ -24,8 +24,8 @@ By module (`include/bank/<module>/`, `src/<module>/`, `namespace pp::bank::<modu
   ([projects/engine/DESIGN.md](projects/engine/DESIGN.md)).
 - **`host`:** the engine behind CALLS' two bindings: the teller both hand calls to, the tick, HTTP on pp-cpp-core's
   `pp::http`, Amp on pp-cpp-amp's request/reply server, the operator's status page on core's status server
-  ([projects/host/DESIGN.md](projects/host/DESIGN.md)). The binary (config, data folder, keys) and the mesh node come
-  next.
+  ([projects/host/DESIGN.md](projects/host/DESIGN.md)). The settings and the data folder
+  ([docs/CONFIGURATION.md](docs/CONFIGURATION.md)) are built; the mesh node and the binary's main come next.
 
 Commitments, the vault and the bond come with phase 3 (programs/bank DESIGN § 10).
 
@@ -39,6 +39,7 @@ host adds pp-cpp-core's base and product capabilities (the status server, `pp::h
 
 - [README.md](README.md): what the bank is.
 - [docs/BUILD.md](docs/BUILD.md): building alone and inside another project.
+- [docs/CONFIGURATION.md](docs/CONFIGURATION.md): the binary's settings, environment and data folder.
 - [docs/RELEASE.md](docs/RELEASE.md): tags and pins.
 - [tests/fuzz/README.md](tests/fuzz/README.md): the decoders and their fuzz targets.
 

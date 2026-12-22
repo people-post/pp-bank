@@ -1,0 +1,60 @@
+#ifndef PP_BANK_HOST_DATA_FOLDER_H
+#define PP_BANK_HOST_DATA_FOLDER_H
+
+#include "bank/engine/Bank.h"
+#include "bank/host/HostConfig.h"
+
+#include "common/Error.h"
+
+#include <memory>
+#include <string>
+
+namespace pp::core::os {
+class OsDirLock;
+}
+
+namespace pp::bank::host {
+
+/** The bank's three seeds, 32 bytes each (projects/host DESIGN § 2). */
+struct BankSeeds {
+  /** The transport identity: its PeerId is the audience every call is signed for. */
+  std::string transport;
+  /** The receipt key, fixed for its bond's life. */
+  std::string receipt;
+  /** The bank's own account: its key and its leaf's chain state (contract accountKeySeed, accountState). */
+  std::string account;
+};
+
+/**
+ * The bank's data folder: `pp-bank.lock` (held while the process runs, so a second one on the same folder exits),
+ * `keys/<name>.seed` (hex, owner-only) and `journal.sqlite`. A missing seed is made on first start; once the journal
+ * exists a missing seed is refused, never made again, since the journal's receipts and accounts name the old one.
+ */
+class DataFolder {
+public:
+  static Roe<std::unique_ptr<DataFolder>> open(const std::string& dir);
+  ~DataFolder();
+  DataFolder(const DataFolder&) = delete;
+  DataFolder& operator=(const DataFolder&) = delete;
+
+  const std::string& dir() const { return dir_; }
+  std::string journalPath() const;
+  const BankSeeds& seeds() const { return seeds_; }
+
+private:
+  DataFolder() = default;
+
+  std::string dir_;
+  std::unique_ptr<core::os::OsDirLock> lock_;
+  BankSeeds seeds_;
+};
+
+/** The transport identity's PeerId from its seed: the bank's audience. */
+Roe<std::string> audienceOf(const std::string& transportSeed);
+
+/** The bank the settings and the folder make: its book, its keys, its journal (replayed). */
+Roe<std::unique_ptr<engine::Bank>> openBank(const HostConfig& config, const DataFolder& folder);
+
+} // namespace pp::bank::host
+
+#endif

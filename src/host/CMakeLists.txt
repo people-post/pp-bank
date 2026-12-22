@@ -2,6 +2,8 @@
 # bindings, and the operator's status page (pp-cpp-core's status server).
 add_library(pp_bank_host STATIC
   AmpBinding.cpp
+  DataFolder.cpp
+  HostConfig.cpp
   HttpBinding.cpp
   StatusPage.cpp
   Teller.cpp
