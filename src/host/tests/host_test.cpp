@@ -31,8 +31,14 @@ using namespace pp::bank::engine;
 using namespace pp::bank::engine::test_bank;
 using namespace pp::bank::host;
 using pp::bank::contract::BalanceFields;
+using pp::bank::contract::CaptureFields;
 using pp::bank::contract::fromBase64Url;
+using pp::bank::contract::HoldFields;
+using pp::bank::contract::MoveFields;
 using pp::bank::contract::OpenFields;
+using pp::bank::contract::RefundFields;
+using pp::bank::contract::ReleaseFields;
+using pp::bank::contract::StatementFields;
 using pp::bank::contract::TransferFields;
 
 namespace {
@@ -49,6 +55,8 @@ protected:
       std::filesystem::temp_directory_path() /
       (std::string("pp_bank_host_") + ::testing::UnitTest::GetInstance()->current_test_info()->name() + ".sqlite");
   std::unique_ptr<Teller> teller;
+  /** The bank's clock, and the time each call is signed at. */
+  int64_t now = NOW;
 
   void TearDown() override {
     teller.reset();
@@ -72,23 +80,33 @@ protected:
     config.network = "testnet";
     auto opened = Bank::open(config, makeBook(), std::move(journal.value()));
     ASSERT_TRUE(opened) << opened.error().message;
-    teller = std::make_unique<Teller>(std::move(opened.value()), [] { return NOW; });
+    teller = std::make_unique<Teller>(std::move(opened.value()), [this] { return now; });
   }
 
   static std::string typed(const Person& who) { return std::string(1, '\x01') + who.publicKey; }
 
   std::string signedBy(const Person& who, CallFields fields) {
-    SignedCall c{teller->audience(), who.id, std::move(fields), NOW};
+    SignedCall c{teller->audience(), who.id, std::move(fields), now};
     EXPECT_TRUE(c.sign(who.secretKey));
     return c.toJson();
   }
 
+  /** An account's leaf, or a hold's (by its `seq`), at the current period. */
+  OwnedLeaf leafOf(const Person& who) {
+    auto leaf = teller->withBank([&](Bank& bank, int64_t) { return bank.book().account(who.id)->leaf; });
+    leaf.bringTo(static_cast<uint64_t>(now / PERIOD_MS));
+    return leaf;
+  }
+  OwnedLeaf holdLeaf(uint64_t seq) {
+    auto leaf = teller->withBank([&](Bank& bank, int64_t) { return bank.book().hold(seq)->leaf; });
+    leaf.bringTo(static_cast<uint64_t>(now / PERIOD_MS));
+    return leaf;
+  }
+
   TransferFields transfer(uint64_t credited) {
-    auto leaf = teller->withBank([&](Bank& bank, int64_t) { return bank.book().account(alice.id)->leaf; });
-    leaf.bringTo(0);
-    return TransferFields{
-        "t", bob.id, credited, filled('\x61'),
-        authorize(alice, leaf, credited + 2, owned::creditPurposeToClaim(bob.id.bytes(), credited, filled('\x61')))};
+    return TransferFields{"t", bob.id, credited, filled('\x61'),
+                          authorize(alice, leafOf(alice), credited + 2,
+                                    owned::creditPurposeToClaim(bob.id.bytes(), credited, filled('\x61')))};
   }
 
   void deposit(const Person& who, uint64_t amount) {
@@ -101,20 +119,26 @@ protected:
     return parsed ? parsed.value() : common::Object();
   }
 
-  /** The client's check of a transfer's answer: its own leg, signed by the bank's receipt key. */
-  void expectReceipt(const std::string& answer) {
+  /** The client's check of an entry's answer: each of its legs, signed by the bank's receipt key; the entry's `seq`. */
+  uint64_t expectReceipt(const std::string& answer, size_t legCount = 1) {
     const auto r = json(answer);
-    auto entry = pp::bank::contract::Entry::decode(*fromBase64Url(r.getString("entry").value_or("")));
-    ASSERT_TRUE(entry) << answer;
+    auto entry = pp::bank::contract::Entry::decode(fromBase64Url(r.getString("entry").value_or("")).value_or(""));
+    EXPECT_TRUE(entry) << answer;
     const auto* legs = r.getArray("legs");
-    ASSERT_TRUE(legs);
-    ASSERT_EQ(legs->elements.size(), 1u);
-    const auto* leg = common::asObject(legs->elements.front());
-    pp::bank::contract::ReceiptLeg checked{
-        static_cast<size_t>(*leg->getIf<int64_t>("index")),
-        pp::bank::contract::Leg::decode(*fromBase64Url(*leg->getString("leg"))).value(),
-        program::Statement::decode(*fromBase64Url(*leg->getString("statement"))).value()};
-    EXPECT_TRUE(pp::bank::contract::checkReceiptLeg(*entry, checked, {receiptKey.publicKey}));
+    EXPECT_TRUE(legs) << answer;
+    if (!entry || !legs) {
+      return 0;
+    }
+    EXPECT_EQ(legs->elements.size(), legCount) << answer;
+    for (const auto& element : legs->elements) {
+      const auto* leg = common::asObject(element);
+      pp::bank::contract::ReceiptLeg checked{
+          static_cast<size_t>(*leg->getIf<int64_t>("index")),
+          pp::bank::contract::Leg::decode(*fromBase64Url(*leg->getString("leg"))).value(),
+          program::Statement::decode(*fromBase64Url(*leg->getString("statement"))).value()};
+      EXPECT_TRUE(pp::bank::contract::checkReceiptLeg(*entry, checked, {receiptKey.publicKey}));
+    }
+    return entry->seq;
   }
 };
 
@@ -158,6 +182,81 @@ TEST_F(HostTest, ACustomerRoundTripOverHttp) {
   EXPECT_EQ(client.Post("/other/describe", "{}", "application/json")->status, 404) << "only the calls' path";
   binding.stop();
   EXPECT_FALSE(client.Post("/bank/describe", "{}", "application/json")) << "stopped";
+}
+
+// Every call of phase 2, each a customer's round trip over HTTP with its receipts checked: open, balance, statement,
+// transfer, refund, hold, capture, release (after the hold's expiry), move, describe and anchors.
+TEST_F(HostTest, EveryPhaseTwoCallRoundTripsOverHttp) {
+  ASSERT_NO_FATAL_FAILURE(openBank("12D3KooWBank"));
+  HttpBinding binding(*teller, HttpOptions{"127.0.0.1", 0, ""});
+  const auto port = binding.start();
+  ASSERT_TRUE(port) << port.error().message;
+  httplib::Client client("127.0.0.1", port.value());
+  const auto post = [&](const std::string& call, const std::string& body) {
+    auto res = client.Post("/" + call, body, "application/json");
+    EXPECT_TRUE(res);
+    EXPECT_TRUE(!res || res->status == 200) << call << ": " << (res ? res->body : "");
+    return res ? res->body : std::string();
+  };
+  const auto available = [&](const Person& who) {
+    return json(post("balance", signedBy(who, BalanceFields{}))).getString("available").value_or("");
+  };
+
+  post("open", signedBy(alice, OpenFields{typed(alice), filled('\x31'), ""}));
+  post("open", signedBy(bob, OpenFields{typed(bob), filled('\x32'), ""}));
+  ASSERT_NO_FATAL_FAILURE(deposit(alice, 1000));
+
+  // A transfer and part of it refunded: Alice 1000 - 102 + 60, Bob 100 - 61.
+  const auto paid = expectReceipt(post("transfer", signedBy(alice, transfer(100))));
+  expectReceipt(
+      post("refund",
+           signedBy(bob, RefundFields{"rf", paid, 60, filled('\x71'),
+                                      authorize(bob, leafOf(bob), 61,
+                                                owned::creditPurposeToClaim(alice.id.bytes(), 60, filled('\x71')))})));
+  EXPECT_EQ(available(alice), "958");
+  EXPECT_EQ(available(bob), "39");
+  const auto statement = json(post("statement", signedBy(bob, StatementFields{0, 10})));
+  EXPECT_EQ(statement.getArray("entries")->elements.size(), 2u) << "paid, refunded";
+
+  // A hold of 50 for Bob until slot 150 (period 1): Alice sees her leaf's leg and the hold's.
+  const uint64_t expiry = 150;
+  const auto held = expectReceipt(
+      post("hold", signedBy(alice, HoldFields{"h", bob.id, expiry, 50, filled('\x42'), filled('\x41'), "order",
+                                              authorize(alice, leafOf(alice), 51,
+                                                        owned::creditPurposeToHold(alice.id.bytes(), bob.id.bytes(),
+                                                                                   expiry, 50, filled('\x42'))),
+                                              filled('\x43'), ""})),
+      2);
+  expectReceipt(
+      post("capture",
+           signedBy(bob, CaptureFields{"c", held, 20, filled('\x45'),
+                                       authorize(bob, holdLeaf(held), 21,
+                                                 owned::creditPurposeToClaim(bob.id.bytes(), 20, filled('\x45')))})),
+      2);
+  EXPECT_EQ(available(bob), "59");
+
+  // After the expiry Alice takes back what is left: 29, less the release's fee.
+  now = 2 * PERIOD_MS + 10;
+  EXPECT_EQ(holdLeaf(held).amount(), 29u);
+  expectReceipt(post("release", signedBy(alice, ReleaseFields{"r", held, 28, filled('\x47'),
+                                                              authorize(alice, holdLeaf(held), 29,
+                                                                        owned::creditPurposeToClaim(
+                                                                            alice.id.bytes(), 28, filled('\x47')))})),
+                2);
+  EXPECT_EQ(available(alice), "935");
+
+  // Alice moves her whole leaf to a fresh state, less the move's fee: the old leaf's leg and the new one's.
+  const auto leaf = leafOf(alice);
+  expectReceipt(
+      post("move", signedBy(alice, MoveFields{"mv", filled('\x3a'), leaf.amount() - 1, filled('\x73'),
+                                              authorize(alice, leaf, leaf.amount(),
+                                                        owned::creditPurposeToClaim(alice.id.bytes(), leaf.amount() - 1,
+                                                                                    filled('\x73')))})),
+      2);
+  EXPECT_EQ(available(alice), "934");
+
+  EXPECT_EQ(json(post("describe", "{}")).getString("audience"), "12D3KooWBank");
+  EXPECT_TRUE(json(post("anchors", "{}")).getArray("anchors")->elements.empty()) << "none before phase 3";
 }
 
 TEST_F(HostTest, TheAmpEnvelopeIsCheckedBeforeTheCall) {
