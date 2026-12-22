@@ -914,7 +914,7 @@ void Book::apply(const Effect& effect) {
     const auto& leg = e.legs[i];
     OwnedLeaf& leaf = leafOf(leg.leaf);
     leaf.bringTo(e.period);
-    leaf.apply(leg.leg, entryHash, leg.creditId);
+    leaf.apply(leg.leg, entryHash, leg.creditId, leg.authorization);
     if (const auto sequence = contract::legSequence(seq, i)) {
       statements_.push_back(ClosedPeriod::Statement{*sequence, contract::legContentHash(leg.leg, entryHash)});
       lastStatement_ = *sequence;

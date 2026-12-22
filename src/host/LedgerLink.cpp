@@ -104,6 +104,7 @@ LedgerLink::LedgerLink(Teller& teller, chain::ChainView& chain, std::string rela
 LedgerLink::~LedgerLink() {
   // The stepper first, so no step runs on the binding or the client as they go.
   stepper_.reset();
+  answers_.reset();
   payouts_.reset();
   anchor_.reset();
   returns_.reset();
@@ -158,6 +159,14 @@ LedgerState LedgerLink::step() {
   }
   state_.waits = records->waits;
   state_.recordsPending = records->pending;
+  state_.followed = records->followed;
+  state_.challengesOpen = records->challengesOpen;
+  if (records->challengeAlarms != state_.challengeAlarms) {
+    for (const std::string& alarm : records->challengeAlarms) {
+      ledgerLog().error << "the ledger: " << alarm;
+    }
+  }
+  state_.challengeAlarms = std::move(records->challengeAlarms);
   for (const chain::SendResult& sent : records->sent) {
     if (sent.sent == chain::Sent::Refused) {
       ++state_.refused;
@@ -203,6 +212,7 @@ LedgerLink::Records LedgerLink::stepRecords() {
     returns_ = std::make_unique<chain::Returns>(chain_, vault, signer, key_->genesisHash);
     anchor_ = std::make_unique<chain::Anchor>(chain_, series, signer, key_->genesisHash);
     payouts_ = std::make_unique<chain::Payouts>(chain_, vault, signer, key_->genesisHash);
+    answers_ = std::make_unique<chain::Answers>(chain_, series, signer, key_->genesisHash);
     std::lock_guard lock(mutex_);
     state_.ledgerAccount = signer.account;
   }
@@ -219,6 +229,11 @@ LedgerLink::Records LedgerLink::stepRecords() {
     held.offer(at, std::move(concluded));
     return held.take(chain_, finalized);
   };
+
+  stepAnswers(out, finalized);
+  if (!out.stop.empty()) {
+    return out;
+  }
 
   // The returns first: a period's commitment waits for the returns of the deposits it counts.
   const auto [returnsPlan, returnsNowMs] = teller_.withBank(
@@ -349,6 +364,85 @@ LedgerLink::Records LedgerLink::stepRecords() {
   }
   countPending();
   return out;
+}
+
+void LedgerLink::stepAnswers(Records& out, uint64_t finalized) {
+  // The follower first: the challenges the final blocks opened, journaled with the position read to.
+  const auto journaledAt = teller_.withBank([](engine::Bank& bank, int64_t) {
+    const auto& followed = bank.book().followed();
+    return followed ? std::optional<chain::Position>(chain::Position{followed->first, followed->second}) : std::nullopt;
+  });
+  const uint64_t journaled = journaledAt ? journaledAt->height : 0;
+  const std::optional<chain::Position> at = followAt_ && followAt_->height >= journaled ? followAt_ : journaledAt;
+  auto step = answers_->follow(at);
+  if (!step) {
+    out.failed = step.error().message;
+    return;
+  }
+  if (!step.value().stop.empty()) {
+    out.stop = step.value().stop;
+    return;
+  }
+  const chain::Position& to = step.value().to;
+  const bool found = !step.value().challenges.empty();
+  if (to.height > journaled && (found || to.height - journaled >= chain::Answers::JOURNAL_EVERY)) {
+    auto written = teller_.withBank(
+        [&](engine::Bank& bank, int64_t) { return bank.followed(to.height, to.hash, step.value().challenges); });
+    if (!written) {
+      out.failed = written.error().message;
+      return;
+    }
+    for (const uint64_t id : step.value().challenges) {
+      ledgerLog().warning << "the ledger: challenge " << id << " opened on the bank's bond";
+    }
+  }
+  followAt_ = to;
+  out.followed = to.height;
+
+  const auto open = teller_.withBank([](engine::Bank& bank, int64_t) { return bank.book().challenges(); });
+  out.challengesOpen = open.size();
+  if (open.empty()) {
+    return;
+  }
+  auto read = answers_->read(open);
+  if (!read) {
+    out.failed = read.error().message;
+    return;
+  }
+  auto [plan, nowMs] = teller_.withBank([&](engine::Bank& bank, int64_t nowMs) {
+    return std::make_pair(chain::Answers::plan(bank.book(), read.value()), nowMs);
+  });
+  const chain::AnswersBuilt built = answers_->build(read.value(), plan, nowMs / 1000);
+  for (const auto& alarms : {plan.alarms, built.cannot}) {
+    for (const chain::ChallengeAlarm& alarm : alarms) {
+      out.challengeAlarms.push_back("challenge " + std::to_string(alarm.challenge) + ": " + alarm.why);
+    }
+  }
+  answersFinal_.offer(read.value().at, chain::Concluded{plan.settle, {}, plan.ended});
+  auto final = answersFinal_.take(chain_, finalized);
+  if (!final) {
+    out.failed = final.error().message;
+    return;
+  }
+  plan.settle = std::move(final.value().settle);
+  plan.ended = std::move(final.value().ended);
+  auto toSend = teller_.withBank([&](engine::Bank& bank, int64_t now) {
+    auto records = chain::Answers::apply(bank, plan, built);
+    if (records) {
+      records.value() = chain::stillOpen(std::move(records.value()), now / 1000);
+    }
+    return records;
+  });
+  if (!toSend) {
+    out.failed = toSend.error().message;
+    return;
+  }
+  for (const chain::AnswerBuilt& answer : built.answers) {
+    ledgerLog().info << "the ledger: challenge " << answer.challenge << " answered";
+  }
+  for (const chain::SendResult& sent : answers_->send(toSend.value())) {
+    out.sent.push_back(sent);
+  }
 }
 
 LedgerState LedgerLink::state() const {

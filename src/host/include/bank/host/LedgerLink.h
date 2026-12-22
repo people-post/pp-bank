@@ -5,6 +5,7 @@
 #include "bank/host/Teller.h"
 
 #include "bank/chain/Anchor.h"
+#include "bank/chain/Answers.h"
 #include "bank/chain/Binding.h"
 #include "bank/chain/Payouts.h"
 #include "bank/chain/Returns.h"
@@ -43,6 +44,14 @@ struct LedgerState {
   /** Sends the chain refused, and the last one's reason: an alarm (a fee the ledger account can't pay). */
   uint64_t refused{0};
   std::string lastRefusal;
+  /** The last final block the follower read, and the challenges of the bank's bond open. */
+  uint64_t followed{0};
+  size_t challengesOpen{0};
+  /**
+   * What the operator looks at now (projects/ledger DESIGN § 2, "Answers, step by step", 5): each challenge the bank
+   * can't answer, or is running out of time on, and why. Empty when none.
+   */
+  std::vector<std::string> challengeAlarms;
 };
 
 /** The bank's ledger key (projects/ledger DESIGN § 2, "The ledger key"), and the chain it signs for. */
@@ -57,7 +66,7 @@ struct LedgerKey {
 /**
  * Phase 3's link to the chain (projects/host DESIGN § 1, § 2): pp-ledger's client on the bank's mesh peer, its one
  * peer the operator's relay, under the checks of `ClientChainView`; the deposits' `Binding`, then, with the ledger key,
- * the `Returns`, the `Anchor` and the `Payouts`, stepped on a thread of its own. Each step plans from the book and applies to it
+ * the `Answers`, the `Returns`, the `Anchor` and the `Payouts`, stepped on a thread of its own. Each step plans from the book and applies to it
  * through the teller, and reads the chain, builds and sends between, holding nothing, so a call never waits on the
  * relay.
  */
@@ -88,8 +97,13 @@ private:
     std::string failed;
     std::vector<chain::SendResult> sent;
     size_t pending{0};
+    uint64_t followed{0};
+    size_t challengesOpen{0};
+    std::vector<std::string> challengeAlarms;
   };
   Records stepRecords();
+  /** The answers' part: first, as they have deadlines; what fails is tried again next step, the rest goes on. */
+  void stepAnswers(Records& out, uint64_t finalized);
 
   struct Client;
   struct Stepper;
@@ -104,10 +118,14 @@ private:
   std::unique_ptr<chain::Returns> returns_;
   std::unique_ptr<chain::Anchor> anchor_;
   std::unique_ptr<chain::Payouts> payouts_;
+  std::unique_ptr<chain::Answers> answers_;
+  /** The follower's position, ahead of the journaled one (`Answers::JOURNAL_EVERY`); none before its first step. */
+  std::optional<chain::Position> followAt_;
   /** Each step's conclusions, journaled once final; only `stepRecords` touches them. */
   chain::UntilFinal returnsFinal_;
   chain::UntilFinal anchorFinal_;
   chain::UntilFinal payoutsFinal_;
+  chain::UntilFinal answersFinal_;
   mutable std::mutex mutex_;
   LedgerState state_;
   /** Last, so it stops first. */

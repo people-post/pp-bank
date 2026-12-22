@@ -189,6 +189,7 @@ Roe<Concluded> UntilFinal::take(ChainView& chain, uint64_t finalized) {
     if (!block.value().empty() && block.value().front().hash == at.hash) {
       out.settle.insert(out.settle.end(), concluded.settle.begin(), concluded.settle.end());
       out.withdrawn.insert(out.withdrawn.end(), concluded.withdrawn.begin(), concluded.withdrawn.end());
+      out.ended.insert(out.ended.end(), concluded.ended.begin(), concluded.ended.end());
     }
     held_.pop_front();
   }

@@ -36,6 +36,20 @@ std::vector<ledger::program::Leaf> statementLeaves(const engine::ClosedPeriod& p
   return out;
 }
 
+Roe<ledger::program::Tree> periodTree(const engine::ClosedPeriod& period) {
+  std::vector<ledger::program::Leaf> leaves = statementLeaves(period);
+  leaves.reserve(leaves.size() + period.leaves.size());
+  // The balance leaves' keys (0x02, 0x03) all sort after the statement leaves' (0x01).
+  for (const engine::OwnedLeaf& leaf : period.leaves) {
+    std::string content = leaf.contentHash();
+    if (content.empty()) {
+      return RoeErrorBase("a leaf's credits make no list");
+    }
+    leaves.push_back(ledger::program::Leaf{leaf.key(), std::move(content), leaf.amount()});
+  }
+  return ledger::program::Tree::build(std::move(leaves));
+}
+
 namespace {
 
 /**
@@ -296,18 +310,7 @@ Roe<AnchorBuilt> Anchor::build(const AnchorRead& read, const AnchorPlan& plan, i
   }
   const engine::ClosedPeriod& period = *plan.period;
   const std::string what = "period " + std::to_string(period.period);
-  std::vector<ledger::program::Leaf> leaves = statementLeaves(period);
-  leaves.reserve(leaves.size() + period.leaves.size());
-  // The balance leaves' keys (0x02, 0x03) all sort after the statement leaves' (0x01).
-  for (const engine::OwnedLeaf& leaf : period.leaves) {
-    std::string content = leaf.contentHash();
-    if (content.empty()) {
-      out.stop = what + ": a leaf's credits make no list";
-      return out;
-    }
-    leaves.push_back(ledger::program::Leaf{leaf.key(), std::move(content), leaf.amount()});
-  }
-  auto tree = ledger::program::Tree::build(std::move(leaves));
+  auto tree = periodTree(period);
   if (!tree) {
     out.stop = what + "'s tree: " + tree.error().message;
     return out;

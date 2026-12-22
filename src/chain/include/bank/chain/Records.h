@@ -137,12 +137,14 @@ struct ReadAt {
   bool operator==(const ReadAt&) const = default;
 };
 
-/** What a read concluded of the bank's records and withdrawals: what the engine journals once it is final. */
+/** What a read concluded of the bank's records, withdrawals and challenges: what the engine journals once final. */
 struct Concluded {
   std::vector<Settle> settle;
   std::vector<Withdrawn> withdrawn;
+  /** Challenges of the bank's bond no longer open. */
+  std::vector<uint64_t> ended;
 
-  bool empty() const { return settle.empty() && withdrawn.empty(); }
+  bool empty() const { return settle.empty() && withdrawn.empty() && ended.empty(); }
   bool operator==(const Concluded&) const = default;
 };
 

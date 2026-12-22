@@ -59,7 +59,8 @@ TEST(OwnedLeaf, ItsDebitedIsARunningTotalAlongTheChain) {
   debit.amountAfter = 70;
   debit.debitedAfter = 30;
   debit.lastAuth = std::string(32, '\x0a');
-  leaf.apply(debit, std::string(32, '\x0b'), "");
+  const std::string saltThen = leaf.salt();
+  leaf.apply(debit, std::string(32, '\x0b'), "", "the authorization, signed");
 
   // pp-ledger reads a later leaf of the chain below the earlier one's debited, or its floor, as a fault.
   leaf.bringTo(4);
@@ -68,4 +69,10 @@ TEST(OwnedLeaf, ItsDebitedIsARunningTotalAlongTheChain) {
   EXPECT_EQ(leaf.lastAuth(), std::string(32, '\x0a'));
   EXPECT_EQ(leaf.creditedBefore(), 100u) << "the floor: amount + debited at the period before's end";
   EXPECT_TRUE(owned::keepsSumRule(leaf.amount(), leaf.debited(), leaf.creditedBefore(), 0));
+  // The owner's say an answer carries: the authorization, and the salt of the key it named, in period 3.
+  EXPECT_EQ(leaf.lastAuthorization(), "the authorization, signed");
+  EXPECT_EQ(leaf.lastAuthSalt(), saltThen);
+  EXPECT_NE(leaf.salt(), saltThen);
+  leaf.apply(leaf.creditLeg(5), std::string(32, '\x0c'), owned::depositCreditId(1, 2));
+  EXPECT_EQ(leaf.lastAuthorization(), "the authorization, signed") << "a credit keeps it";
 }

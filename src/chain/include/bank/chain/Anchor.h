@@ -82,6 +82,9 @@ struct AnchorBuilt {
  */
 std::vector<ledger::program::Leaf> statementLeaves(const engine::ClosedPeriod& period);
 
+/** A closed period's tree (FORMATS § 6): its statement leaves, then its balance leaves, by key; or why none builds. */
+Roe<ledger::program::Tree> periodTree(const engine::ClosedPeriod& period);
+
 class Anchor {
 public:
   Anchor(ChainView& chain, uint64_t series, LedgerSigner signer, std::string genesisHash);

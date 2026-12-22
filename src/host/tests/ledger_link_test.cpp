@@ -11,6 +11,8 @@
 #include "common/ValueJson.h"
 #include "crypto/MlDsa.h"
 #include "ledger/ledger/AccountIds.h"
+#include "ledger/program/BuiltIn.h"
+#include "ledger/program/Challenge.h"
 
 #include <gtest/gtest.h>
 
@@ -205,6 +207,67 @@ TEST_F(LedgerLinkTest, WithTheSeriesOwnedByItsKeyAClosedPeriodIsCommitted) {
   EXPECT_EQ(commitment.value().period, 0u);
   EXPECT_EQ(commitment.value().total, 400u);
   EXPECT_EQ(commitment.value().deposits, 1u);
+}
+
+TEST_F(LedgerLinkTest, FinalBlocksWithNoChallengeAreFollowedInMemory) {
+  LedgerKey key = ledgerKey(0x5d);
+  key.genesisHash = testChain.at(0).hash;
+  LedgerLink link(*teller, flaky, RELAY, key);
+  view.accounts[SERIES] = seriesWith(seriesTerms(VAULT), 0, {}, 50);
+  view.accounts[LEDGER_ACCOUNT] = keyedBy(key.publicKey);
+  view.accounts[BOND] = bondWith(50'000);
+  view.accounts[VAULT] = vaultWith({to(400, 10)}, 50, 16, 400);
+  link.step();
+  const auto journalLast = [&] { return teller->withBank([](Bank& bank, int64_t) { return bank.journal().last(); }); };
+  const uint64_t before = journalLast();
+
+  testChain.grow(8);
+  view.state.tip = view.state.finalized = 8;
+  const LedgerState state = link.step();
+  EXPECT_EQ(state.followed, 8u);
+  EXPECT_EQ(journalLast(), before) << "journaled with a challenge, or every few thousand blocks";
+  EXPECT_FALSE(teller->withBank([](Bank& bank, int64_t) { return bank.book().followed().has_value(); }));
+}
+
+TEST_F(LedgerLinkTest, AChallengeInAFinalBlockIsFollowedAndOneItCantAnswerRaised) {
+  LedgerKey key = ledgerKey(0x5d);
+  key.genesisHash = testChain.at(0).hash;
+  LedgerLink link(*teller, flaky, RELAY, key);
+  view.accounts[SERIES] = seriesWith(seriesTerms(VAULT), 0, {}, 50);
+  view.accounts[LEDGER_ACCOUNT] = keyedBy(key.publicKey);
+  view.accounts[BOND] = bondWith(50'000);
+  view.accounts[VAULT] = vaultWith({to(400, 10)}, 50, 16, 400);
+  // Challenge 77 holds the bank to period 5, which its book never closed.
+  namespace challenge = pp::ledger::program::challenge;
+  challenge::Terms t;
+  t.bond = BOND;
+  t.challenger = 555;
+  t.opening.kind = challenge::Kind::Included;
+  t.opening.statement.domain = "pp-bank:balance";
+  t.opening.statement.contentHash = filled('\x07');
+  t.commitment.period = 5;
+  t.commitment.root = filled('\x08');
+  t.statementPeriod = 5;
+  t.deadlineSlot = 10'000;
+  pp::ledger::ProgramAccount account;
+  account.program = pp::ledger::program::BuiltIn::CHALLENGE;
+  account.terms = t.encode();
+  account.capacity = challenge::capacityNeeded();
+  account.storage["state"] = std::string(1, '\0');
+  chain::ProvenAccount proven;
+  proven.wallet = fundedWallet(100);
+  proven.attachment = account.ltsToString();
+  view.accounts[77] = proven;
+  testChain.grow(2, {programCall(555, BOND, pp::ledger::program::bond::M_CHALLENGE, {77})});
+  view.state.tip = view.state.finalized = 2;
+
+  const LedgerState state = link.step();
+  EXPECT_TRUE(state.stop.empty()) << state.stop;
+  EXPECT_EQ(state.followed, 2u);
+  EXPECT_EQ(state.challengesOpen, 1u);
+  ASSERT_EQ(state.challengeAlarms.size(), 1u) << state.lastError;
+  EXPECT_EQ(state.challengeAlarms.front(), "challenge 77: period 5, which it holds the bank to, is no longer kept");
+  EXPECT_TRUE(view.sent.empty());
 }
 
 } // namespace

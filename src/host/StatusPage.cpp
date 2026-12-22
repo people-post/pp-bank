@@ -47,6 +47,13 @@ struct StatusPage::Server {
     out.set("records_pending", static_cast<uint64_t>(state.recordsPending));
     out.set("refused", state.refused);
     out.set("last_refusal", state.lastRefusal);
+    out.set("followed", state.followed);
+    out.set("challenges_open", static_cast<uint64_t>(state.challengesOpen));
+    std::vector<common::Value> alarms;
+    for (const std::string& alarm : state.challengeAlarms) {
+      alarms.emplace_back(alarm);
+    }
+    out.set("challenge_alarms", common::Object::array(std::move(alarms)));
     out.set("deposits_from", place.depositsFrom);
     out.set("open_period", place.openPeriod);
     out.set("overdue", place.overdue);
@@ -100,6 +107,12 @@ Roe<std::string> StatusPage::start(const StatusOptions& options) {
         .Set(static_cast<double>(state.recordsPending));
     metrics.Counter("pp_bank_records_refused", "Records of the bank's the chain refused: an alarm.")
         .Mirror(state.refused);
+    metrics.Gauge("pp_bank_challenges_open", "Challenges of the bank's bond open, answered or not.")
+        .Set(static_cast<double>(state.challengesOpen));
+    metrics
+        .Gauge("pp_bank_challenge_alarms",
+               "Challenges the bank can't answer or is running out of time on: an alarm above 0.")
+        .Set(static_cast<double>(state.challengeAlarms.size()));
   });
   core::StatusHttpBind bind;
   bind.host = options.host;

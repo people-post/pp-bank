@@ -23,7 +23,7 @@ a clock or opens a connection of its own.
 | `Deposits` | Reads the deposits from the vault, not from blocks: the vault numbers each one in order with its sender, amount, slot and reference (`vault::depositAt`), and keeps its record until a commitment that counts it has stood its check window, so none the bank still has to credit or return is gone. From the proven vault, by number from the one it holds, each once final, its amount the record's `left` at that first read (only the bank's own returns lower it later); `vault::dueBefore(…, start of p, finalitySlots)` gives the count p's commitment must reach, the number the series checks. The number it holds is written in the same transaction as the effects from it, with each deposit's record, which a later read must still show (§ 3, case 2). Payouts are read the same way (`vault::payoutAt`). |
 | `Anchor` | At each period's end: every leaf brought to it, the period's tree built (FORMATS § 6), the cover checked, the series' `commit` submitted, and the tree kept for the series' `kept` periods. |
 | `Payouts` | What the vault still owes: withdrawals (`withdraw` with the debit's statement) and returns (`return`), each proposed once its commitment exists, and followed to `Paid` or refused. |
-| `Answers` | Every challenge against the bank's series, answered from the kept trees and the journal within its answer window. |
+| `Answers` | Every challenge of the bank's bond, answered from the closed period of the commitment it copied (its tree rebuilt from the book and checked against the commitment) and the journal (the owner's last authorization, kept on the leaf), each answer checked by pp-ledger's own `answer` run over the proven bond and series before it is sent; what it can't answer raised with why. |
 | `Setup` | The operator's command line for the chain: make the series, the vault and the bond (in that order, PG047), keep their rent ahead, the final commitment, drain and close the vault, release the bond. |
 
 The engine stays as it is: `Book` decides and applies, the `Journal` keeps effects, the `Standby` follows. Phase 3
@@ -196,15 +196,17 @@ challenge answered) and the pieces above, which run only on the primary.
 - **Payouts are idempotent by their authorization.** A withdrawal's payout is the vault's for one authorization; the
   bank proposes it until the vault holds it, and records `Paid` or the destination's refusal (it stays owed until the
   owner redirects it).
-- **Answers, step by step.** The follower reads the final blocks after the position the book holds (block 0 and the
-  genesis hash at first, until the setup journals the block that made the bond), a bounded run a step, and picks out
-  the challenges the series' bond opened; the new position and those challenges are one effect, so a restart reads on
-  from there and none is missed or seen twice. The book holds each challenge until it ends. A step then plans from the
-  book (the open challenges, the pending answers, the closed periods), reads each open challenge proven (its terms: the
-  kind, the opening, the commitment it copied, the period of its statement, the deadline; its status), builds holding
-  none, and:
-  1. a challenge no longer open ends: answered (by anyone) or settled (slashed for); a pending answer of the bank's
-     for it settles in a block or dead accordingly. Both once the read's block is final, like every settle;
+- **Answers, step by step.** The follower reads the final blocks after its position (block 0 and the genesis hash at
+  first, until the setup journals the block that made the bond), a bounded run a step, and picks out the challenges
+  the series' bond opened. Its position is journaled with the challenges it finds, as one effect, and otherwise every
+  4096 blocks, running ahead in memory between: a restart reads again from the journaled position, and none is missed
+  or seen twice, as no block in between held one. The book holds each challenge until it ends. A step then plans from
+  the book (the open challenges, the pending answers, the closed periods), reads each open challenge proven (its
+  terms: the kind, the opening, the commitment it copied, the period of its statement, the deadline; its status),
+  builds holding none, and:
+  1. a challenge no longer open ends: answered or settled (slashed for); a pending answer of the bank's for it settles
+     in a block when it was answered (the chain takes one answer, the bank's or another's), else dead. Both once the
+     read's block is final, like every settle;
   2. an open one is answered from the closed period of the commitment it copied: the bank rebuilds that period's
      tree and checks it is the committed one (root, total, depth), else it can't answer;
   3. the answer, by kind (pp-ledger WIRE_SCHEMA § the challenge's `answer`):
@@ -223,9 +225,11 @@ challenge answered) and the pieces above, which run only on the primary.
      id from the challenge's account), journals it and sends it, again each step until settled, dead past its window
      and built again while the deadline allows;
   5. what it can't answer (its tree not the committed one, a leaf or a credit it doesn't hold, an answer that fails
-     its own check) it leaves unanswered and raises at once, with the challenge's account and why; an open challenge
-     still unanswered at half its window (from the slot it opened in, its deadline less the network's answer window)
-     raises an alarm, and one past its deadline is slashable.
+     its own check, an account that doesn't read as a challenge) it leaves unanswered and raises at once, with the
+     challenge's account and why, the others answered all the same; an open challenge still unanswered at half its
+     window (from the slot it opened in, its deadline less the network's answer window) raises an alarm, and one
+     past its deadline is slashable. `/status` lists them (`challenge_alarms`), beside the follower's block and the
+     challenges open; `/metrics` counts them.
 - **Answer early, and say when it can't.** A challenge is answered as soon as it is final, well inside its answer
   window. One the bank can't answer from its own journal (a forged receipt, a debit it has no authorization for) is
   left unanswered on purpose and raised to the operator: answering falsely is not possible, and the challenge is right.

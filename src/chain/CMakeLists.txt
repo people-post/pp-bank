@@ -1,6 +1,7 @@
 # The bank's view of the chain (projects/ledger DESIGN § 1): pp-ledger's client with its checks, behind ChainView.
 add_library(pp_bank_chain STATIC
   Anchor.cpp
+  Answers.cpp
   Binding.cpp
   ClientChainView.cpp
   Deposits.cpp
@@ -10,6 +11,7 @@ add_library(pp_bank_chain STATIC
   Records.cpp
   Payouts.cpp
   Returns.cpp
+  programs/Challenge.cpp
   programs/Series.cpp
   programs/Vault.cpp)
 # The binary's internals, like the host: no pp:: alias, no install interface.
