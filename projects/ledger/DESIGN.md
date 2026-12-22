@@ -233,8 +233,43 @@ challenge answered) and the pieces above, which run only on the primary.
 - **Answer early, and say when it can't.** A challenge is answered as soon as it is final, well inside its answer
   window. One the bank can't answer from its own journal (a forged receipt, a debit it has no authorization for) is
   left unanswered on purpose and raised to the operator: answering falsely is not possible, and the challenge is right.
-- **Rent and fees ahead.** The series, vault and bond keep their rent weeks ahead (FORMATS § 7), and the bank's ledger
-  account enough for its records' fees; `/status` and `/metrics` show both, with an alarm well before either runs out.
+- **Setup, step by step.** `pp-bank setup` is the operator's command line for the chain, on the bank's data folder with
+  the bank stopped: the journal has one writer, and these steps come once, at the start and at the close. Each run
+  starts pp-ledger's client as the ledger link does, reads the chain, does the next step it allows and says what it
+  did or what it waits for; a second run picks up where the first stopped. Each record it makes is journaled (kind
+  `setup`, its object the account's id) before its first send, sent again as the same bytes until it is in a final
+  block, and built again once dead. In order (PG047):
+  1. the series, at the configured id (`book.series`), its terms from the configuration (the periods, deadline,
+     grace and `kept`, the domain `pp-bank:balance`, the late fee, the vault's and the bond's ids), refused where
+     finality leaves no room (above) or where the ledger account isn't its owner;
+  2. the vault (`book.vault`), its rings of deposits and payouts and its least deposit, naming the series and the
+     bond;
+  3. the bond, last, so it risks nothing until all it answers for exists: the receipt key its one key, its check
+     window and release delay, its stake held, its ring of timely periods sized by `timelyPeriodsNeeded`; once its
+     block is final, the setup journals that block as the follower's start;
+  4. each is funded with its rent through the windows its series needs (PG046) and `ledger.rent_weeks` beyond. An
+     id a stranger took first is a stop: the operator configures another, before any deposit (the series and the
+     vault are made before the bond, so the stake is never at risk of it).
+- **Rent and fees ahead.** The ledger link keeps the series', the vault's and the bond's rent paid `ledger.rent_weeks`
+  ahead (FORMATS § 7), a transfer from the ledger account journaled as a record (kind `rent`, its object the account
+  and the period it pays through), and the ledger account enough for its records' fees: `/status` and `/metrics` show
+  how far each is paid and the ledger account's balance, with an alarm well before either runs out (the operator tops
+  the ledger account up; nothing else does).
+- **Closing, step by step.** A bank closes as a late one is frozen (pp-specs BA015): for new money, never for
+  withdrawals.
+  1. `pp-bank setup close` journals a closing effect naming the period it ends with (the open one, or a later one
+     the operator names): from it, `open` and `deposit_ref` are refused, a deposit arriving is returned whole, and
+     every other call goes on until that period ends;
+  2. after it, every call that writes an entry is refused, and the anchor's commitment of that period is the final
+     one (`final` set), its rent paid through its slot, the bond's release delay and its check window (PG047 (5));
+     the link goes on answering challenges and paying what the vault owes;
+  3. once the final commitment has stood the release delay and the check window with no challenge open, `pp-bank
+     setup close-vault` calls the vault's `close` (anyone may), a drain over the final commitment: what it still
+     owes is paid by `pay` and `refund` as before, and what is free goes into distributions over the final
+     commitment, which each customer claims with its `proof`;
+  4. `pp-bank setup release` releases the bond once the vault is drained or closed, its stake back to the ledger
+     account.
+- **The calls refused at a close** name no code in CALLS yet: the bank answers `frozen` (a default, § 6), with why.
 - **The ledger key.** The bank's ledger account (commitments, payouts, answers, rent) has a seed of its own in the data
   folder, like the receipt and account seeds, made once and never replaced. It moves no reserves: they are in the
   vault.
@@ -331,6 +366,6 @@ One branch and one PR, a commit per step, draft until the end-to-end passes:
   `included` challenge has a leaf to answer it; the vector cases follow from pp-bank's contract tests.
 - **Open:** the closed periods keep their statements in memory, a leg's sequence and hash each (40 bytes); a bank with
   millions of legs a period would rebuild a period's from the journal when a challenge asks, rather than keep them.
-- **Open (a default):** CALLS names no refusal for a `proof` of a period not committed or no longer kept; the bank
-  answers `busy` and `invalid_request` (§ 2, "An account's proof"), to be written into CALLS with the statement
-  leaves' vector cases.
+- **Open (defaults):** CALLS names no refusal for a `proof` of a period not committed or no longer kept, nor for a call
+  a closing bank refuses; the bank answers `busy`, `invalid_request` (§ 2, "An account's proof, and the anchors") and
+  `frozen` (§ 2, "Closing, step by step"), to be written into CALLS with the statement leaves' vector cases.
