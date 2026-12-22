@@ -19,6 +19,8 @@ like a node for one purpose (BA014): the engine's bank behind CALLS' two binding
 
 ## 2. Rules
 
+- **The engine knows no transport.** `Bank::handle(call, body)` is its port; the binary binds HTTP, Amp and the mesh
+  to it, and only the binary's build brings them (`PP_BANK_BUILD_BINARY`).
 - **The binary's own.** The pieces are the binary's internals (`src/host/include/`, no `pp::` alias, nothing
   installed), not a library another project links. pp-bank's surface is the contract and the engine; a host for
   another project (a friends' bank as an add-on, BA013) asks for its need, and gets the smallest shape that meets it.

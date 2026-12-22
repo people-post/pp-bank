@@ -29,5 +29,12 @@ foreach(_dependency_test IN ITEMS pp_common_test pp_ledger_test)
   endif()
 endforeach()
 
+# The libraries alone: the binary's transports and core's product capabilities stay out of a library consumer.
+foreach(_binary_only IN ITEMS pp_bank_host pp_mesh pp_core_product_status)
+  if(TARGET ${_binary_only})
+    message(FATAL_ERROR "pp-bank brought its binary's ${_binary_only} into a project that uses its libraries")
+  endif()
+endforeach()
+
 add_executable(pp_bank_consumer main.cpp)
 target_link_libraries(pp_bank_consumer PRIVATE pp::bank_contract)

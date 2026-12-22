@@ -10,7 +10,7 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 # Tests are this repository's own CI's: on when it is the top-level project, off inside another project's build
 # (pp-specs cpp-source-layout CS014).
 option(PP_BANK_BUILD_TESTS "Build pp-bank's tests" ${PROJECT_IS_TOP_LEVEL})
-option(PP_BANK_BUILD_BINARY "Build the pp-bank binary (src/app)" ${PROJECT_IS_TOP_LEVEL})
+option(PP_BANK_BUILD_BINARY "Build the pp-bank binary and its host (src/host, src/app)" ${PROJECT_IS_TOP_LEVEL})
 if(DEFINED PP_WARNINGS_AS_ERRORS)
   set(_pp_bank_werror_default ${PP_WARNINGS_AS_ERRORS})
 else()
@@ -53,27 +53,31 @@ if(NOT TARGET SQLite::SQLite3)
   include("${_pp_bank_third_party}/cmake/PpThirdPartySqlite.cmake")
 endif()
 
-# The host's status server and env helpers: pp-cpp-core's base and product capabilities, added the way a node's root
-# adds them (core's cmake/PpCapabilitiesRoot.cmake), core's tests off; pp::http with TLS, set before core's folders
-# include it. A build that has the status server already keeps its own.
-if(NOT TARGET pp_core_product_status)
-  pp_pin_make_available(pp-cpp-core FILES_ONLY)
-  pp_pin_source_dir(pp-cpp-core _pp_bank_core)
-  list(APPEND CMAKE_MODULE_PATH "${_pp_bank_core}/cmake")
-  set(PP_CORE_HTTP_TLS ON)
-  set(PP_CORE_BUILD_TESTS OFF)
-  set(PP_CORE_TESTING OFF)
-  set(PP_CAPABILITIES_DEFAULT product)
-  set(PP_APP_ROOT "${CMAKE_CURRENT_SOURCE_DIR}")
-  include(CompilerCache)
-  include(PpCapabilitiesRoot)
-endif()
-if(NOT TARGET pp_amp_link)
-  pp_pin_make_available(pp-cpp-amp)
-endif()
-# The bank's mesh peer: pp-cpp-mesh's host, on the amp above.
-if(NOT TARGET pp_mesh)
-  pp_pin_make_available(pp-cpp-mesh)
+# The binary and its host (src/host, src/app) bind the transports to the engine, so only they bring them: a project that
+# adds pp-bank for its libraries gets the contract and the engine with their own dependencies alone.
+if(PP_BANK_BUILD_BINARY)
+  # pp-cpp-core's base and product capabilities (the status server, env helpers, OsDirLock), added the way a node's
+  # root adds them (core's cmake/PpCapabilitiesRoot.cmake), core's tests off; pp::http with TLS, set before core's
+  # folders include it. A build that has the status server already keeps its own.
+  if(NOT TARGET pp_core_product_status)
+    pp_pin_make_available(pp-cpp-core FILES_ONLY)
+    pp_pin_source_dir(pp-cpp-core _pp_bank_core)
+    list(APPEND CMAKE_MODULE_PATH "${_pp_bank_core}/cmake")
+    set(PP_CORE_HTTP_TLS ON)
+    set(PP_CORE_BUILD_TESTS OFF)
+    set(PP_CORE_TESTING OFF)
+    set(PP_CAPABILITIES_DEFAULT product)
+    set(PP_APP_ROOT "${CMAKE_CURRENT_SOURCE_DIR}")
+    include(CompilerCache)
+    include(PpCapabilitiesRoot)
+  endif()
+  # The Amp binding's request/reply server, and the bank's mesh peer on it.
+  if(NOT TARGET pp_amp_link)
+    pp_pin_make_available(pp-cpp-amp)
+  endif()
+  if(NOT TARGET pp_mesh)
+    pp_pin_make_available(pp-cpp-mesh)
+  endif()
 endif()
 
 if(PP_BANK_BUILD_TESTS)
@@ -97,8 +101,8 @@ endfunction()
 
 add_subdirectory(src/contract)
 add_subdirectory(src/engine)
-add_subdirectory(src/host)
 if(PP_BANK_BUILD_BINARY)
+  add_subdirectory(src/host)
   add_subdirectory(src/app)
 endif()
 
@@ -108,10 +112,13 @@ pp_bank_add_tests(tests/fuzz)
 
 # What CI builds: pp-bank's own targets and what they link, not every library its pins define.
 add_custom_target(pp_bank_all)
-add_dependencies(pp_bank_all pp_bank_contract pp_bank_engine pp_bank_host)
+add_dependencies(pp_bank_all pp_bank_contract pp_bank_engine)
 if(PP_BANK_BUILD_BINARY)
-  add_dependencies(pp_bank_all pp-bank)
+  add_dependencies(pp_bank_all pp_bank_host pp-bank)
 endif()
 if(PP_BANK_BUILD_TESTS)
-  add_dependencies(pp_bank_all pp_bank_contract_test pp_bank_engine_test pp_bank_host_test pp_fuzz_targets)
+  add_dependencies(pp_bank_all pp_bank_contract_test pp_bank_engine_test pp_fuzz_targets)
+  if(PP_BANK_BUILD_BINARY)
+    add_dependencies(pp_bank_all pp_bank_host_test)
+  endif()
 endif()
