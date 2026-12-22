@@ -2,6 +2,7 @@
 
 #include "bank/contract/Encoding.h"
 #include "bank/engine/Bank.h"
+#include "bank/engine/Standby.h"
 
 #include "common/ValueJson.h"
 
@@ -169,4 +170,28 @@ TEST_F(BankTest, ARestartReplaysTheJournal) {
   // The first answer survives the restart, signatures and all.
   const auto first = json(send(bob, pp::bank::contract::StatementFields{0, 10}));
   EXPECT_EQ(first.getArray("entries")->elements.size(), 1u);
+}
+
+TEST_F(BankTest, AStandbyFollowsAndTakesOver) {
+  ASSERT_EQ(send(alice, transfer(100)).status, 200);
+  auto journal = Journal::open(":memory:");
+  ASSERT_TRUE(journal);
+  auto standby = Standby::open(makeBook(), std::move(journal.value()));
+  ASSERT_TRUE(standby);
+  auto feed = bank->journal().after((*standby)->last(), 100);
+  ASSERT_TRUE(feed);
+  EXPECT_FALSE((*standby)->take(2, feed->front().second)) << "out of order";
+  for (const auto& [position, record] : feed.value()) {
+    ASSERT_TRUE((*standby)->take(position, record));
+  }
+  EXPECT_EQ((*standby)->book().headHash(), bank->book().headHash());
+
+  BankConfig config;
+  config.audience = AUDIENCE;
+  config.receiptPublicKey = receiptKey.publicKey;
+  config.receiptSecretKey = receiptKey.secretKey;
+  auto taken = Standby::takeOver(std::move(standby.value()), config, makeBook());
+  ASSERT_TRUE(taken);
+  bank = std::move(taken.value());
+  EXPECT_EQ(json(send(bob, pp::bank::contract::BalanceFields{})).getString("available"), "100");
 }

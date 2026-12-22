@@ -14,6 +14,7 @@ Each is one state, one reason to change, and testable alone. Time is handed in (
 | `OwnedLeaf` | One owned leaf across periods (FORMATS § 6): its ids, its chain state and the period it is at, `amount`, `debited`, `lastAuth`, the period's credits, `creditedBefore`, `content`. Brought to a later period, it takes the next states' key, keeps its amount as `creditedBefore`, and starts with `debited` 0, `lastAuth` zeros and no credits. |
 | `Book` | The bank's state: the accounts (key, leaf), the holds (by `seq`: leaf, parties, expiry, the release signed ahead), the bank's own leaf, the journal's head, the idempotency index, what each movement credited and its refunds so far. It **decides** a call (checks it and gives an effect, changing nothing) and **applies** an effect. |
 | `Journal` | SQLite: the log of effects, each written in one transaction before its answer; replayed into a `Book` at start; read from a position for a standby. |
+| `Standby` | Fed the primary's journal record by record, in order: its own journal and book. Told to, it takes over as a `Bank` over its journal. The feed's transport is the host's. |
 | `Bank` | The calls: CALLS' check order (sign version through the call's own rules), decide, write, apply, answer. It holds the receipt key and signs each leg's statement once, when the effect is decided. |
 
 ## 2. Rules

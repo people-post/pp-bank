@@ -5,7 +5,8 @@ add_library(pp_bank_engine STATIC
   Effects.cpp
   Journal.cpp
   OwnedLeaf.cpp
-  Periods.cpp)
+  Periods.cpp
+  Standby.cpp)
 add_library(pp::bank_engine ALIAS pp_bank_engine)
 target_include_directories(pp_bank_engine PUBLIC
   $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/include>
