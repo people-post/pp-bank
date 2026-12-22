@@ -125,7 +125,8 @@ Entry entryOver(uint64_t seq, std::string prevHash, EntryKind kind, const std::v
 common::Object makeVectors() {
   common::Object root;
   root.set("description",
-           "The bank's formats (pp-specs contracts/bank): an account's key seed and Account ID, journal legs and "
+           "The bank's formats (pp-specs contracts/bank): an account's key seed, Account ID and chain states, journal "
+           "legs and "
            "entries, receipts as pp-ledger leaf statements, leaf keys, the salt chain, owned leaves with credit lists, "
            "a period's tree with a proof, payment notes, a deposit reference and the purposes the calls carry; and "
            "inputs a reader refuses. ML-DSA-65 keys from 32 bytes of the seed byte; signatures are hedged, so signed "
@@ -149,19 +150,22 @@ common::Object makeVectors() {
       o.set("series", decimal(series));
       o.set("key_seed_hex", hex(key.seed));
       o.set("account_id", AccountId::ofKey(key.publicKey).text());
+      o.set("state_0_hex", hex(accountState(seed, series, 0)));
+      o.set("state_1_hex", hex(accountState(seed, series, 1)));
       cases.push_back(object(std::move(o)));
     }
     root.set("account_keys", array(std::move(cases)));
   }
 
   // Leaf keys in one period, from salts of the chain of states.
-  const std::string payerState = filled('\x21');
-  const std::string payeeState = filled('\x22');
-  const std::string holdState = filled('\x23');
+  const std::string payerState = accountState(identitySeed, series, 0);
+  const std::string payeeState = accountState(filled('\x12'), series, 0);
+  const std::string holdKeyText = "hold-2026-12-22-1";
+  const std::string holdStateValue = holdState(identitySeed, series, holdKeyText);
   const uint64_t expirySlot = 900000;
   const auto payerLeaf = accountLeafKey(program::owned::saltOf(payerState), payer);
   const auto payeeLeaf = accountLeafKey(program::owned::saltOf(payeeState), payee);
-  const auto holdLeaf = holdLeafKey(program::owned::saltOf(holdState), payer, payee, expirySlot);
+  const auto holdLeaf = holdLeafKey(program::owned::saltOf(holdStateValue), payer, payee, expirySlot);
   const auto bankLeaf = accountLeafKey(program::owned::saltOf(filled('\x24')), AccountId::ofKey(filled('\x30', 1952)));
   {
     common::Object keys;
@@ -172,8 +176,11 @@ common::Object makeVectors() {
     account.set("key_hex", hex(payerLeaf));
     keys.set("account", object(std::move(account)));
     common::Object hold;
-    hold.set("state_hex", hex(holdState));
-    hold.set("salt_hex", hex(program::owned::saltOf(holdState)));
+    hold.set("identity_seed_hex", hex(identitySeed));
+    hold.set("series", decimal(series));
+    hold.set("hold_key", holdKeyText);
+    hold.set("state_hex", hex(holdStateValue));
+    hold.set("salt_hex", hex(program::owned::saltOf(holdStateValue)));
     hold.set("payer", payer.text());
     hold.set("payee", payee.text());
     hold.set("expiry_slot", decimal(expirySlot));
@@ -370,11 +377,15 @@ common::Object makeVectors() {
 
   // A payment note, a deposit reference.
   {
-    const PaymentNote note{series, authId, credited, nonce};
+    const PaymentNote note{series, authId, credited, nonce, std::nullopt};
     common::Object n;
     n.set("json", note.toJson());
     n.set("credit_id_hex", hex(note.creditId()));
-    root.set("payment_notes", array({object(std::move(n))}));
+    const PaymentNote withPayer{series, authId, credited, nonce, payer};
+    common::Object p;
+    p.set("json", withPayer.toJson());
+    p.set("credit_id_hex", hex(withPayer.creditId()));
+    root.set("payment_notes", array({object(std::move(n)), object(std::move(p))}));
 
     const auto refNonce = filled('\x61');
     common::Object d;
@@ -414,6 +425,10 @@ common::Object makeVectors() {
         R"({"series":"04242","auth_id":")" + base64Url(authId) + R"(","credited":"300","nonce":")" + base64Url(nonce) +
             R"("})",
         "a leading zero");
+    add("payment_note",
+        R"({"series":"4242","auth_id":")" + base64Url(authId) + R"(","credited":"300","nonce":")" + base64Url(nonce) +
+            R"(","payer":"account:x"})",
+        "a payer that isn't an Account ID");
     root.set("refused", array(std::move(refused)));
   }
   return root;

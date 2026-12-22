@@ -22,6 +22,9 @@ std::string PaymentNote::toJson() const {
   object.set("auth_id", base64Url(authId));
   object.set("credited", decimal(credited));
   object.set("nonce", base64Url(nonce));
+  if (payer) {
+    object.set("payer", payer->text());
+  }
   return common::DumpJson(object);
 }
 
@@ -45,6 +48,14 @@ ResultOrError<PaymentNote, RoeErrorBase> PaymentNote::fromJson(std::string_view 
   if (!seriesValue || !creditedValue || !authBytes || authBytes->size() != HASH_BYTES || !nonceBytes ||
       nonceBytes->size() != HASH_BYTES) {
     return refused("payment note: a field is malformed");
+  }
+  if (object->contains("payer")) {
+    const auto payerText = object->getString("payer");
+    auto payerId = payerText ? AccountId::parse(*payerText) : std::nullopt;
+    if (!payerId) {
+      return refused("payment note: payer is malformed");
+    }
+    note.payer = std::move(payerId);
   }
   note.series = *seriesValue;
   note.credited = *creditedValue;

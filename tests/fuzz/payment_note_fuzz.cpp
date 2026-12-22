@@ -19,7 +19,7 @@ extern "C" int LLVMFuzzerTestOneInput(const uint8_t* data, size_t size) {
   }
   auto again = PaymentNote::fromJson(note->toJson());
   if (!again || again->series != note->series || again->credited != note->credited || again->authId != note->authId ||
-      again->nonce != note->nonce) {
+      again->nonce != note->nonce || again->payer != note->payer) {
     std::abort();
   }
   return 0;

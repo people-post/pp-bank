@@ -44,6 +44,20 @@ private:
  */
 std::string accountKeySeed(std::string_view identitySeed, uint64_t series);
 
+/**
+ * `H("pp-bank/account-state/v1" ‖ Bytes32 identitySeed ‖ u64 series ‖ u64 counter)`: the chain state the account's leaf
+ * starts from, `counter` 0 at `open` and one more at each `move`. Derived, as the key is, so a restored identity
+ * rebuilds its leaf keys.
+ */
+std::string accountState(std::string_view identitySeed, uint64_t series, uint64_t counter);
+
+/**
+ * `H("pp-bank/hold-state/v1" ‖ Bytes32 identitySeed ‖ u64 series ‖ LenUtf8 key)`: the chain state of the hold the
+ * payer placed with idempotency key `key`, which its entry carries, so a restored payer finds it from its statement.
+ * Never the account's own state: the payee learns it.
+ */
+std::string holdState(std::string_view identitySeed, uint64_t series, std::string_view key);
+
 /** A full-profile wallet's id: `wallet:` and 1 to 120 printable ASCII characters. */
 bool isWalletId(std::string_view text);
 

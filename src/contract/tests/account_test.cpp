@@ -21,6 +21,15 @@ TEST(Account, KeySeedDependsOnTheSeries) {
   EXPECT_NE(accountKeySeed(seed, 7), accountKeySeed(seed, 8));
 }
 
+TEST(Account, StatesAreDerivedAndApart) {
+  const std::string seed(32, '\x01');
+  EXPECT_EQ(accountState(seed, 7, 0), accountState(seed, 7, 0));
+  EXPECT_NE(accountState(seed, 7, 0), accountState(seed, 7, 1));
+  EXPECT_NE(accountState(seed, 7, 0), accountState(seed, 8, 0));
+  EXPECT_NE(holdState(seed, 7, "k"), holdState(seed, 7, "l"));
+  EXPECT_NE(holdState(seed, 7, ""), accountState(seed, 7, 0));
+}
+
 TEST(Account, WalletIds) {
   EXPECT_TRUE(isWalletId("wallet:a"));
   EXPECT_TRUE(isWalletId("wallet:" + std::string(120, 'x')));
@@ -31,7 +40,7 @@ TEST(Account, WalletIds) {
 }
 
 TEST(PaymentNote, RoundTripsAndRefusesMalformedFields) {
-  PaymentNote note{42, std::string(32, '\x02'), 1500, std::string(32, '\x03')};
+  PaymentNote note{42, std::string(32, '\x02'), 1500, std::string(32, '\x03'), std::nullopt};
   auto read = PaymentNote::fromJson(note.toJson());
   ASSERT_TRUE(read);
   EXPECT_EQ(read->series, 42u);
@@ -41,4 +50,10 @@ TEST(PaymentNote, RoundTripsAndRefusesMalformedFields) {
   EXPECT_EQ(note.creditId(), std::string(1, '\x01') + note.authId);
   EXPECT_FALSE(PaymentNote::fromJson(R"({"series":42,"auth_id":"","credited":"1","nonce":""})"));
   EXPECT_FALSE(PaymentNote::fromJson("[]"));
+  EXPECT_FALSE(read->payer);
+
+  note.payer = AccountId::ofKey(std::string(1952, '\x04'));
+  auto withPayer = PaymentNote::fromJson(note.toJson());
+  ASSERT_TRUE(withPayer);
+  EXPECT_EQ(withPayer->payer, note.payer);
 }

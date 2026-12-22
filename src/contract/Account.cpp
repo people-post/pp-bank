@@ -45,6 +45,18 @@ std::string accountKeySeed(std::string_view identitySeed, uint64_t series) {
   return program::taggedHash("pp-bank/account-seed/v1", w.bytes());
 }
 
+std::string accountState(std::string_view identitySeed, uint64_t series, uint64_t counter) {
+  program::Writer w;
+  w.raw(identitySeed).u64(series).u64(counter);
+  return program::taggedHash("pp-bank/account-state/v1", w.bytes());
+}
+
+std::string holdState(std::string_view identitySeed, uint64_t series, std::string_view key) {
+  program::Writer w;
+  w.raw(identitySeed).u64(series).lenUtf8(key);
+  return program::taggedHash("pp-bank/hold-state/v1", w.bytes());
+}
+
 bool isWalletId(std::string_view text) {
   constexpr std::string_view prefix = "wallet:";
   if (!text.starts_with(prefix)) {
