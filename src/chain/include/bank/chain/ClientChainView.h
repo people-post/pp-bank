@@ -1,0 +1,48 @@
+#ifndef PP_BANK_CHAIN_CLIENTCHAINVIEW_H
+#define PP_BANK_CHAIN_CLIENTCHAINVIEW_H
+
+#include "bank/chain/ChainView.h"
+#include "bank/chain/LinkedRun.h"
+
+#include "ledger/chain/AuthorityTrail.h"
+#include "ledger/client/Client.h"
+
+#include <optional>
+#include <string>
+
+namespace pp::bank::chain {
+
+/**
+ * The chain through pp-ledger's client, over the transport the host attached to it (Amp to the operator's own relay),
+ * with the checks `pp-client` makes (projects/ledger DESIGN § 2): block 0 against the pinned genesis hash, the signed
+ * tip by the authority trail from block 0, the blocks under it by their hashes, a program account by its proof and
+ * its attachment's hash. A relay that is wrong can stop the bank, not move its money. One thread.
+ */
+class ClientChainView final : public ChainView {
+public:
+  /** `genesisHash` is the network's, raw (32 bytes), as the operator pinned it. */
+  ClientChainView(ledger::Client& client, std::string genesisHash);
+
+  Roe<ChainStatus> status() override;
+  Roe<std::vector<ledger::Ledger::ChainNode>> blocks(uint64_t from, size_t limit) override;
+  Roe<ProvenProgram> program(uint64_t id) override;
+  SendResult send(const std::string& record) override;
+
+private:
+  Roe<void> checkGenesis();
+  /** Block `height` (at most the checked tip), its hash the run's. */
+  Roe<ledger::Ledger::Block> checkedBlock(uint64_t height);
+
+  ledger::Client& client_;
+  std::string genesisHash_;
+  std::optional<ledger::Ledger::ChainNode> genesis_;
+  /** The last tip checked, and the trail that checked it. */
+  std::optional<ledger::Client::SignedTip> tip_;
+  std::optional<ledger::AuthorityTrail> trail_;
+  uint64_t finalized_{0};
+  LinkedRun run_;
+};
+
+} // namespace pp::bank::chain
+
+#endif

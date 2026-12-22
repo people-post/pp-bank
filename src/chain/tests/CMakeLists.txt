@@ -1,0 +1,5 @@
+add_executable(pp_bank_chain_test
+  linked_run_test.cpp)
+target_link_libraries(pp_bank_chain_test PRIVATE GTest::gtest GTest::gtest_main pp_bank_chain)
+pp_bank_apply_warnings(pp_bank_chain_test)
+gtest_discover_tests(pp_bank_chain_test DISCOVERY_TIMEOUT 60)
