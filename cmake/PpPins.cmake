@@ -14,5 +14,5 @@ pp_pin(pp-cpp-core        TAG v7.14.0)       # the host: pp::http (cpp-httplib),
 pp_pin(pp-cpp-amp         TAG v9.13.0)       # the host: the request/reply server, the Amp binding
 pp_pin(pp-cpp-third-party TAG v1.2.1)        # the journal's SQLite; tests: googletest
 pp_pin(pp-ledger          TAG lib-v5.0.0)    # the programs' shared formats (pp::program): statements, owned leaves, the tree
-pp_pin(pp-specs           TAG v1.10.0)       # tests: the shared contracts' frozen vectors (bank_vectors.json)
+pp_pin(pp-specs           TAG v1.11.0)       # tests: the shared contracts' frozen vectors (bank_vectors.json)
 pp_pins_from(pp-ledger)                      # the rest of pp-ledger's tested set (pp-cpp-amp, pp-cpp-third-party, …)

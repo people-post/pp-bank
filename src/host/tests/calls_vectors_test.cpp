@@ -1,7 +1,7 @@
 // The calls' vector cases (pp-specs contracts/bank CALLS § Vector cases), bank_vectors.json's `calls` and
-// `call_refused`: every request a customer's round trip sent through the HTTP binding, and the refusals in CALLS'
-// order. Until pp-specs publishes them the file is src/host/tests/bank_calls.json, those two sections alone;
-// PP_WRITE_BANK_CALLS=<path> writes them. The test checks the file against the
+// `call_refused`, read at the pinned pp-specs tag: every request a customer's round trip sent through the HTTP binding,
+// and the refusals in CALLS' order. PP_WRITE_BANK_CALLS=<path> writes those two sections; new cases go to pp-specs
+// first, added to the file, and the pin moves. The test checks the file against the
 // cases it makes (signatures and authorizations are hedged, so those are as written), then checks the file alone:
 // each signed case's bytes and signature by the codec, and each refusal over HTTP.
 
