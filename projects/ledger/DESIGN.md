@@ -43,13 +43,24 @@ challenge answered) and the pieces above, which run only on the primary.
   and moves nothing. It is credited by an effect only once its block is final, so a rewind above finality has nothing
   to undo: the follower drops what it saw above the new tip and sees it again, or not.
 - **Stop, don't guess.** A rewind of a block at or below the finalized height last read, an equivocation, or a
-  takeover with a cutover stops the follower, the anchor and the payouts; the calls go on (a withdrawal still lowers
-  its leaf and waits as owed). `/status` says why, and the operator restarts them. Nothing is credited or committed
-  across a stop.
+  takeover with a cutover stops the follower, the anchor and the payouts. `/status` says why, and the operator
+  restarts them. Nothing is credited or committed across a stop. The calls go on only as far as the next rule lets
+  them.
+- **A period closes only once its deposits are read.** The chain fixes a deposit's due period (PG047: p's commitment
+  counts every deposit final before p starts), and an account's entries chain, so nothing can be credited behind them
+  later. So the book moves into period p + 1 only once the follower has read everything final before p started, and
+  has credited or returned each such deposit in p. While a period is overdue to close, calls that write an entry are
+  refused `busy` with a `retry_after_s`; reads go on. Normally the follower is a whole period ahead of this; after a
+  restart it is the catch-up; in a stop it bounds the calls to the end of the first period whose start the follower
+  hasn't covered. The invariant: no commitment counts a deposit its tree doesn't credit or return.
+- **A stop has a clock.** With the anchor stopped, the series is `late` after its deadline (a fee) and `missed` after
+  its grace (a slash), and the calls stop at the period's end by the rule above. `/status` and `/metrics` show the
+  time left to each, with an alarm, as for a challenge's window and for rent.
 - **References are journaled.** `deposit_ref` writes the reference it hands out, with its account, as an effect,
   since a reference can't be opened by anyone but its account: the follower credits a deposit only by a reference in
   the journal. An account has at most a few unused references open (a policy number in `describe`), so the calls can't
-  grow the journal without paying in.
+  grow the journal without paying in; at that number `deposit_ref` hands back an open one rather than refuse. A
+  reference stays the account's: a second deposit under one already used is credited like the first, not returned.
 - **A deposit is always accounted for.** Every final deposit into the vault is, in its due period (the first that
   starts after it is final), either credited to the account its reference names, up to the cap, with a `return` of
   the rest, or returned whole to its sender when its reference is none of the bank's. What is credited and what is
@@ -65,9 +76,23 @@ challenge answered) and the pieces above, which run only on the primary.
   ledger would refuse (its total above `held` less the payouts it covers): an alarm, not a retry.
 - **Every record once, and known.** Every record the bank sends (a commitment, a payout, a return, an answer, rent)
   carries an idempotency id and a bounded window (`validationTsMin`, `validationTsMax`, within the network's maximum
-  span); without an id the chain checks neither. The bank keeps each record's signed bytes until it is settled, sends
-  those same bytes again until one is in a block (a later copy is refused as a duplicate: done, once), and counts it
-  dead once its window's last slot is past without it. Only then does it build another.
+  span); without an id the chain checks neither. The id is **derived from what the record is for** (the series and
+  period; the vault and a deposit's number; the challenge; the payout's debit), never drawn, so a record rebuilt by a
+  restart or a standby is refused beside the first. Its signed bytes are in the journal **before the first send**;
+  the bank sends those same bytes again until one is in a block (a later copy is refused as a duplicate: done, once),
+  and counts it dead once its window's last slot is past without it. Only then does it build another. On start and on
+  a takeover, the follower reads to the tip before any record is built.
+- **Every record idempotent on the chain.** A commitment is held by its period, a withdrawal by its debit; a `return`
+  as built today is a delta ("up to what is left less what is returning"), so two records for one deposit both pass
+  and leave the commitment short. The bank's care above covers it; the vault should too: a `return` that names the
+  deposit's total returning, a repeat being no change (asked of pp-ledger, § 6).
+- **Returns before the commitment that counts them.** A return of part of a deposit must be in a block before the
+  commitment that counts the deposit: until it lands, a `credited` challenge may name the full amount against a leaf
+  that lists the capped one. So the anchor sends p's commitment only once every return of a deposit it counts is in a
+  block. What a rewind above finality does to that order (it could re-include the commitment without the return) is
+  settled with pp-ledger (§ 6): either the anchor waits for those returns to be final, and the setup refuses series
+  terms whose period and deadline leave less than the finality bound after a deposit's due period starts, or the chain
+  makes the gap impossible.
 - **A commitment names its period.** The series takes a commitment only for its `next` period (pp-ledger adds the
   period to `Commit`, refused unless it is `next`), so a repeated or late record can't be taken for a later period.
   The anchor builds a commitment for `next` as read at the tip; a restart or a standby taking over reads it first.
@@ -103,14 +128,22 @@ What first use must not find open:
    payouts propose every owed one on start.
 7. **A refused payout**: stays owed; the owner's redirect is followed from the chain.
 8. **The standby takes over** mid-period: it has every effect, so the same tree, the same owed payouts and the same
-   follower position; the commit and the payouts are idempotent on the chain.
-9. **A challenge while the bank is down**: answered on start if the window is still open; the standby answers it if
+   follower position, and it reads to the tip before building a record; every record it sends again is the journaled
+   bytes or, rebuilt, the same derived id, refused beside the first.
+9. **The follower stopped across a period's end with a deposit due**: the book doesn't close the period; entries
+   wait `busy` until the follower is restarted and has credited or returned the deposit, then the period closes and
+   commits with it.
+10. **A return sent twice**, or rebuilt by a standby: refused beside the first by its derived id (and by the vault,
+    once `return` names its total).
+11. **A takeover between a record's send and its journal reaching the standby**: can't happen as written, since the
+    bytes are journaled before the send; and a standby that rebuilds a record makes the same id.
+12. **A challenge while the bank is down**: answered on start if the window is still open; the standby answers it if
    the primary is gone. An answer window missed is a slash, so the alarm comes at half the window.
-10. **The bank's own leaf** (its fees) is a leaf like any customer's: in the tree, covered, withdrawn by its own
+13. **The bank's own leaf** (its fees) is a leaf like any customer's: in the tree, covered, withdrawn by its own
     authorization.
-11. **A late commitment**: still accepted within the grace for a fee the bank pays (PG024); `/status` shows late, and
+14. **A late commitment**: still accepted within the grace for a fee the bank pays (PG024); `/status` shows late, and
     the anchor keeps trying until it is in or the grace ends (then the bank is `missed`, and slashable).
-12. **Closing**: the final commitment, the release delay and the check window with no challenge open, then drain,
+15. **Closing**: the final commitment, the release delay and the check window with no challenge open, then drain,
     `pay` and `refund` of what is still owed, then the bond's release, all from the command line, each step refused
     until the chain allows it.
 
@@ -124,7 +157,9 @@ What first use must not find open:
   `op programs-on`) for one end-to-end script.
 - End to end on the test chain: open, deposit, credited once final, transfer, commit, withdraw, paid after the check
   window; a deposit past the cap and one with an unknown reference, returned; a challenge of each kind, answered; a
-  rewind above finality; a restart and a standby takeover at each step's edge; the close.
+  rewind above finality; a restart and a standby takeover at each step's edge; the follower stopped across a period's
+  end with a deposit due; a return sent twice; a takeover between a record's send and its journal reaching the
+  standby; the close.
 - The calls' vectors for `deposit_ref` and `withdraw` join pp-specs' next batch once a customer's round trip passes
   (pp-specs CURRENT_STATE).
 
@@ -146,5 +181,10 @@ One branch and one PR, a commit per step, draft until the end-to-end passes:
   refused unless it is `next` (a PG decision, in place, since the series isn't frozen); records are settled by their
   idempotency id and window (§ 2); program accounts are read with their account proof, `ACCOUNT_GET` alone for
   display; a vault `return` checks no reference, so a whole unknown deposit can go back, before its due period ends.
+- **pp-ledger** (asked 2026-12-22, from Architect's review): a `return` that names the deposit's total returning, so
+  a repeat is no change; that derived idempotency ids fit the chain's dedup; and the order of a return and the
+  commitment counting its deposit across a rewind above finality: the bank waits for the returns to be final (with
+  the setup's check on the series' terms against the finality bound, and an alarm if a config change raises it), or
+  the chain makes the gap impossible. The answer is written into § 2 before the code.
 - **Open:** who keeps a customer's last proof after a bank fails, and deriving `refNonce` from the identity seed so a
   restored identity can open an uncredited deposit, stay with the watcher's design (pp-specs CURRENT_STATE).
