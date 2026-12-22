@@ -19,6 +19,9 @@ like a node for one purpose (BA014): the engine's bank behind CALLS' two binding
 
 ## 2. Rules
 
+- **The binary's own.** The pieces are the binary's internals (`src/host/include/`, no `pp::` alias, nothing
+  installed), not a library another project links. pp-bank's surface is the contract and the engine; a host for
+  another project (a friends' bank as an add-on, BA013) asks for its need, and gets the smallest shape that meets it.
 - **The bank answers, the bindings carry.** A binding never checks a call: an unknown name goes to the bank, which
   answers `unsupported`. Only the Amp envelope is the binding's, and one that isn't `{ "call", "request" }` with an
   object for the request answers `invalid_request`.

@@ -7,7 +7,7 @@ for main's build.
 
 - **`lib-vX.Y.Z`:** the libraries (`pp::bank_contract`, later the engine's), for a project that links them. Semver
   on everything under `include/bank/`, by path, name and meaning: a change that breaks a consumer's build is a major.
-- **`vX.Y.Z`:** the `pp-bank` host, once it exists.
+- **`vX.Y.Z`:** the `pp-bank` binary. Its host pieces (`src/host/include/`) are internal: no semver on them.
 
 **The vectors:** a change that adds cases writes them with `PP_WRITE_BANK_VECTORS` and brings the file to pp-specs
 `vectors/` by pull request, its sha256 in `manifest.json`; this repository's tests then read it at the pinned pp-specs

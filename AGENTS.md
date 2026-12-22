@@ -11,7 +11,8 @@ balance and anyone can slash a bank that cheats. The design is pp-specs
 [programs/bank](https://github.com/people-post/pp-specs/tree/main/programs/bank) (BA001–BA018); its bytes are
 `contracts/bank` there, with `vectors/bank_vectors.json`, which this repository writes.
 
-By module (`include/bank/<module>/`, `src/<module>/`, `namespace pp::bank::<module>`):
+By module (`include/bank/<module>/`, `src/<module>/`, `namespace pp::bank::<module>`; the host's headers are internal,
+under `src/host/include/bank/host/`):
 
 - **`contract`:** the bytes a bank and its customers both make and check: an account's key and id, the journal's
   entries and legs, receipts as pp-ledger leaf statements, the tree's leaves, payment notes, and the calls: each
