@@ -14,9 +14,10 @@ balance and anyone can slash a bank that cheats. The design is pp-specs
 By module (`include/bank/<module>/`, `src/<module>/`, `namespace pp::bank::<module>`):
 
 - **`contract`:** the bytes a bank and its customers both make and check: an account's key and id, the journal's
-  entries and legs, receipts as pp-ledger leaf statements, the tree's leaves, payment notes. It uses only pp-ledger's
-  shared formats (`ledger/program` Bytes, Statement, Tree, Owner), never the chain or the programs, so it can move down
-  into pp-cpp-core's payment capability with them. Until pp-ledger moves `depositReference` and `payoutPurpose` into
+  entries and legs, receipts as pp-ledger leaf statements, the tree's leaves, payment notes, and the calls: each
+  call's signed bytes and request body, and the refusals. It uses only pp-ledger's shared formats (`ledger/program`
+  Bytes, Statement, Tree, Owner) and pp-cpp-crypto's ML-DSA, never the chain or the programs, so it can move down into
+  pp-cpp-core's payment capability with them. Until pp-ledger moves `depositReference` and `payoutPurpose` into
   Owner.h, those two come from Vault.h, and each include says so.
 
 The engine (journal, receipts, holds, deposits and withdrawals, commitments) and the host (`pp-bank`, run like a node)

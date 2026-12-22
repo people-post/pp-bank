@@ -18,11 +18,13 @@ ctest --test-dir build-fuzz -L fuzz --output-on-failure
 | A bank, in a receipt or a statement | `Entry::decode`, `Leg::decode` (what decodes encodes back to the same bytes) | `journal` |
 | A caller, a payer, a card | `AccountId::parse`, `fromBase64Url`, `fromDecimal` (what parses prints back the same) | `account_id` |
 | A payer's app | `PaymentNote::fromJson` | `payment_note` |
+| A caller | `SignedCall::fromJson`, the first byte picking the call (what reads reads back the same, same signed bytes) | `calls` |
 
 pp-ledger's own formats the contract carries (statements, authorizations, paths) have their targets in pp-ledger.
 
 ## Seeds
 
 `tests/fuzz/<target>/`, one input per file, taken from the vectors (`src/contract/tests/vectors_test.cpp`): the
-journal's start with a byte that picks the decoder (even: an entry's body, odd: a leg). An input kept after a fault is
+journal's start with a byte that picks the decoder (even: an entry's body, odd: a leg); the calls' with the call's index
+in `CallName`, then a body (`calls_test.cpp`'s forms, a stand-in signature). An input kept after a fault is
 named for what it found and stays.
