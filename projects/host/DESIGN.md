@@ -35,3 +35,5 @@ like a node for one purpose (BA014): the engine's bank behind CALLS' two binding
 - **Certificate reload:** the PEM files are read at the start; a renewed certificate takes a restart (pp::http's
   `update_certs_pem` could take it live).
 - **`watch`:** a held Amp stream; the bank answers `unsupported` until it has one.
+- **Secrets in memory:** the three seeds and the receipt secret key stay in plain strings for the process's life; they
+  are not yet held in locked, wiped memory.
