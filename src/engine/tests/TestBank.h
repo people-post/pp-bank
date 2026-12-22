@@ -41,11 +41,11 @@ inline std::string filled(char c) {
   return std::string(32, c);
 }
 
-inline Book makeBook() {
+inline Book makeBook(uint64_t series = SERIES) {
   program::series::Terms terms;
   terms.startSlot = 0;
   terms.periodSlots = 100;
-  BookConfig config{SERIES,
+  BookConfig config{series,
                     VAULT,
                     {{CallName::Transfer, 2},
                      {CallName::Hold, 1},
@@ -61,9 +61,10 @@ inline Book makeBook() {
   return Book(config, Periods(terms, SlotClock{0, 1000}));
 }
 
-inline std::string authorize(const Person& who, const OwnedLeaf& leaf, uint64_t decrease, std::string purpose) {
+inline std::string authorize(const Person& who, const OwnedLeaf& leaf, uint64_t decrease, std::string purpose,
+                             uint64_t series = SERIES) {
   program::Authorization auth;
-  auth.series = SERIES;
+  auth.series = series;
   auth.domain = std::string(contract::STATEMENT_DOMAIN);
   auth.key = leaf.key();
   auth.prevDebited = leaf.debited();
