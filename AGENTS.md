@@ -16,10 +16,9 @@ under `src/host/include/bank/host/`):
 
 - **`contract`:** the bytes a bank and its customers both make and check: an account's key and id, the journal's
   entries and legs, receipts as pp-ledger leaf statements, the tree's leaves, payment notes, and the calls: each
-  call's signed bytes and request body, and the refusals. It uses only pp-ledger's shared formats (`ledger/program`
-  Bytes, Statement, Tree, Owner) and pp-cpp-crypto's ML-DSA, never the chain or the programs, so it can move down into
-  pp-cpp-core's payment capability with them. Until pp-ledger moves `depositReference` and `payoutPurpose` into
-  Owner.h, those two come from Vault.h, and each include says so.
+  call's signed bytes and request body, and the refusals. It links only pp-ledger's shared formats
+  (`pp::program_formats`: `ledger/program` Bytes, Statement, Tree, Owner) and pp-cpp-crypto's ML-DSA, never the chain
+  or the programs, so it can move down into pp-cpp-core's payment capability with them.
 
 - **`engine`:** the bank's state and the rules of its calls, the journal (SQLite), the receipts it signs, the standby
   ([projects/engine/DESIGN.md](projects/engine/DESIGN.md)).

@@ -22,7 +22,8 @@ target_link_libraries(your_target PRIVATE pp::bank_contract)
 ```
 
 - **CMake** 3.24 or newer; C and C++ enabled; **C++20**, which it requires of its own targets only.
-- **pp-ledger** (`pp_program`): a build that already has it keeps its own; one that pinned pp-ledger first keeps its tag.
+- **pp-ledger** lib-v5.1.0 or later (`pp::program_formats` for the contract, `pp::program` for the engine's series
+  periods): a build that already has them keeps its own; one that pinned pp-ledger first keeps its tag.
 - **For the binary only** (`PP_BANK_BUILD_BINARY`): pp-cpp-core's base and product capabilities (the status server
   `pp_core_product_status`, `pp::http` with TLS), **pp-cpp-amp** (`pp_amp_link`) and **pp-cpp-mesh** (`pp_mesh`): a
   build that has the targets keeps its own; without them pp-bank adds core's capabilities the way a node's root does,

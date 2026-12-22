@@ -1,6 +1,6 @@
 #include "TestBank.h"
 
-#include "ledger/program/Vault.h"
+#include "ledger/program/Owner.h"
 
 #include <gtest/gtest.h>
 
@@ -281,7 +281,7 @@ TEST_F(BookTest, RefundMoveAndWithdraw) {
 
   run(call(alice,
            WithdrawFields{"w", 500, 1234,
-                          authorize(alice, leafOf(alice, 20), 503, program::vault::payoutPurpose(VAULT, 500, 1234))}),
+                          authorize(alice, leafOf(alice, 20), 503, program::owned::payoutPurpose(VAULT, 500, 1234))}),
       20);
   EXPECT_EQ(available(alice, 20), 454u);
   ASSERT_EQ(book.owedPayouts().size(), 1u);

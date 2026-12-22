@@ -4,7 +4,7 @@
 #include "bank/contract/Receipt.h"
 
 #include "ledger/program/Bytes.h"
-#include "ledger/program/Vault.h" // payoutPurpose: moves to Owner.h with pp-ledger#241's tag
+#include "ledger/program/Owner.h"
 
 #include <algorithm>
 #include <set>
@@ -420,9 +420,9 @@ ResultOrError<EntryEffect, Refused> Book::decideEntry(const contract::SignedCall
         return refused(Refusal::InvalidRequest, "amount: 1 to a ledger amount");
       }
       const OwnedLeaf leaf = leafAt(accountRef(callerId), p);
-      auto auth = authorized(leaf, f.authorization, series,
-                             program::vault::payoutPurpose(config_.vault, f.amount, f.destination), *decrease,
-                             caller->publicKey);
+      auto auth =
+          authorized(leaf, f.authorization, series, owned::payoutPurpose(config_.vault, f.amount, f.destination),
+                     *decrease, caller->publicKey);
       if (!auth) {
         return auth.error();
       }

@@ -13,8 +13,6 @@
 #include "ledger/program/Bytes.h"
 #include "ledger/program/Owner.h"
 #include "ledger/program/Tree.h"
-// Until pp-ledger moves them into the shared-format units: depositReference, payoutPurpose.
-#include "ledger/program/Vault.h"
 
 #include <gtest/gtest.h>
 
@@ -219,7 +217,7 @@ common::Object makeVectors() {
   const auto toClaim = program::owned::creditPurposeToClaim(payee.bytes(), credited, nonce);
   const auto toHold = program::owned::creditPurposeToHold(payer.bytes(), payee.bytes(), expirySlot, 500, nonce);
   const uint64_t vault = 4243;
-  const auto payout = program::vault::payoutPurpose(vault, 1000, 77);
+  const auto payout = program::owned::payoutPurpose(vault, 1000, 77);
   {
     common::Object purposes;
     common::Object claim;
@@ -393,7 +391,7 @@ common::Object makeVectors() {
     common::Object d;
     d.set("account_id", payer.text());
     d.set("ref_nonce_hex", hex(refNonce));
-    d.set("reference_hex", hex(program::vault::depositReference(payer.bytes(), refNonce)));
+    d.set("reference_hex", hex(program::owned::depositReference(payer.bytes(), refNonce)));
     d.set("vault", decimal(vault));
     d.set("number", decimal(12));
     d.set("credit_id_hex", hex(depositId));
