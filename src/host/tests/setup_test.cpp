@@ -149,6 +149,11 @@ TEST(HostConfigTest, ABankNeedsItsSeriesAndPeriods) {
   EXPECT_TRUE(checkHostConfig(c));
   c.http.base = "/bank/";
   EXPECT_FALSE(checkHostConfig(c));
+  c.http.base = "/bank";
+  c.http.tlsCertFile = "/etc/pp-bank/cert.pem";
+  EXPECT_FALSE(checkHostConfig(c)) << "a certificate without its key";
+  c.http.tlsKeyFile = "/etc/pp-bank/key.pem";
+  EXPECT_TRUE(checkHostConfig(c));
 }
 
 TEST(HostConfigTest, TheConfigFileIsNamedByFlagOrEnvironment) {

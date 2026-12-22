@@ -15,6 +15,7 @@
 #include <gtest/gtest.h>
 
 #include <filesystem>
+#include <memory>
 
 using namespace pp;
 using namespace pp::bank::engine;
@@ -39,7 +40,8 @@ TEST(BankNodeTest, ItServesUnderTheBanksAudience) {
   config.receiptSecretKey = receipt.secretKey;
   auto bank = Bank::open(config, makeBook(), std::move(journal.value()));
   ASSERT_TRUE(bank) << bank.error().message;
-  Teller teller(std::move(bank.value()), [] { return int64_t{20'000}; });
+  auto owned = std::make_unique<Teller>(std::move(bank.value()), [] { return int64_t{20'000}; });
+  Teller& teller = *owned;
 
   {
     BankNode node;
@@ -59,6 +61,7 @@ TEST(BankNodeTest, ItServesUnderTheBanksAudience) {
   BankNode other;
   EXPECT_FALSE(other.start(MeshOptions{}, std::string(32, '\x42'), teller)) << "another key isn't the audience";
 
+  owned.reset(); // the journal closes before its files go (Windows refuses to remove an open file)
   for (const char* suffix : {"", "-wal", "-shm"}) {
     std::filesystem::remove(path.string() + suffix);
   }

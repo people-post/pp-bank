@@ -15,7 +15,8 @@ phase 3 reads the periods from the ledger instead.
   "config_version": 1,
   "data_dir": "/var/lib/pp-bank",
   "network": "testnet",
-  "http": { "host": "0.0.0.0", "port": 8443, "base": "/bank" },
+  "http": { "host": "0.0.0.0", "port": 8443, "base": "/bank",
+            "tls_cert": "/etc/pp-bank/fullchain.pem", "tls_key": "/etc/pp-bank/privkey.pem" },
   "status": { "bind": "127.0.0.1:18531", "token": "" },
   "mesh": { "udp_port": 443, "bootstrap_peers": [], "advertise_multiaddrs": [], "router_mapping": false },
   "tick_ms": 1000,
@@ -32,7 +33,7 @@ phase 3 reads the periods from the ledger instead.
 |---|---|---|
 | `data_dir` | The data folder (below). Required. | |
 | `network` | The network `describe` names. | `testnet` |
-| `http` | CALLS' HTTP binding: `POST <base>/<call>` on `host:port` (port 0: any free one). | `127.0.0.1`, 0, no base |
+| `http` | CALLS' HTTP binding: `POST <base>/<call>` on `host:port` (port 0: any free one). With `tls_cert` and `tls_key` (PEM files, both or neither) it is HTTPS, with the same bounds on each request; without them plain HTTP, for loopback or behind a front that terminates TLS. The files are read at the start. | `127.0.0.1`, 0, no base, HTTP |
 | `status` | The operator's page (`/healthz`, `/status`, `/metrics`): `bind` as `host:port`, a bare port (loopback) or `off`; `token`, a bearer token every request carries (empty: none). | `127.0.0.1`, any free port |
 | `mesh` | The bank's mesh peer, where CALLS' Amp binding serves: `udp_port` (0: any free one), `bootstrap_peers` and `advertise_multiaddrs` (ADP multiaddrs), `router_mapping` (map the port on the router when its own address isn't reached), `reachability_probe`. It serves no mesh service and is a punch target only. | port 0, no peers, no mapping, probe on |
 | `tick_ms` | How often the releases signed ahead are applied without a call. | 1000 |
@@ -50,6 +51,7 @@ phase 3 reads the periods from the ledger instead.
 | `PP_BANK_DATA_DIR` | `data_dir` |
 | `PP_BANK_NETWORK` | `network` |
 | `PP_BANK_HTTP_HOST`, `PP_BANK_HTTP_PORT` | `http.host`, `http.port` |
+| `PP_BANK_HTTP_TLS_CERT`, `PP_BANK_HTTP_TLS_KEY` | `http.tls_cert`, `http.tls_key` |
 | `PP_BANK_MESH_UDP_PORT` | `mesh.udp_port` |
 | `PP_BANK_STATUS` | `status.bind` (`off` turns the page off) |
 | `PP_BANK_STATUS_TOKEN` | `status.token` |

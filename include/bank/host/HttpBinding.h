@@ -21,12 +21,16 @@ struct HttpOptions {
   size_t requestMaxBytes{256 * 1024};
   /** The most time one request may take to arrive. */
   int requestMaxMs{10'000};
+  /** HTTPS: the certificate chain and its private key, PEM files; both or neither (HTTP). */
+  std::string tlsCertFile;
+  std::string tlsKeyFile;
 };
 
 /**
  * CALLS' HTTP binding: `POST <base>/<call>` with the request's JSON as the body, answered with the call's status and
- * JSON. A call name the bank doesn't know answers `unsupported` (the bank's own answer). Plain HTTP for now; TLS is
- * the front's until the binary serves pp::http's TLS server (the build has it).
+ * JSON. A call name the bank doesn't know answers `unsupported` (the bank's own answer). HTTPS on pp::http's TLS
+ * server when the options name a certificate and key, with the same bounds on each request; else plain HTTP (behind a
+ * front that terminates TLS, or on loopback).
  */
 class HttpBinding {
 public:

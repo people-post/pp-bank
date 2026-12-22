@@ -9,7 +9,7 @@ like a node for one purpose (BA014): the engine's bank behind CALLS' two binding
 |---|---|
 | `Teller` | Where both bindings hand in their calls: one at a time to the engine's `Bank` (the one writer), at the time the host's clock gives. Phase 3's ledger follower reaches the bank through it too, between calls. |
 | `Ticker` | Ticks the teller on a thread of its own, so the releases signed ahead are applied soon after their period starts even when no call comes. |
-| `HttpBinding` | `POST <base>/<call>`, the request's JSON as the body, the answer's status and JSON back (CALLS § Bindings), on pp-cpp-core's `pp::http` with a bound on each request's size and time. |
+| `HttpBinding` | `POST <base>/<call>`, the request's JSON as the body, the answer's status and JSON back (CALLS § Bindings), on pp-cpp-core's `pp::http` with a bound on each request's size and time. HTTPS on `pp::http`'s TLS server, with the same bounds, when the settings name a certificate and key. |
 | `StatusPage` | The operator's page on pp-cpp-core's status server: `/healthz`, `/status` (the build, the audience, the journal's last position) and `/metrics` (the process's metrics and `pp_bank_journal_last`), loopback unless the operator exposes it, with a bearer token when set. It answers nothing a call would. |
 | `BankNode` | The bank's mesh peer (BA014): pp-cpp-mesh's host as a serving node with no mesh service and `punch_introducer` off, so it carries no one else's traffic. Its key is the transport seed's, so its PeerId is the audience; the Amp binding serves on it, and the mesh's operator metrics join `/metrics`, the bank's protocol counted as `bank`. |
 | `Host` | The pieces started together, in order (the data folder and its lock, the bank, the teller and ticker, HTTP, the mesh peer with the Amp binding, the status page), stopped in reverse; a piece that fails stops those before it. `pp-bank`'s main (`src/app`) loads the settings, starts a `Host` and stops it on SIGINT or SIGTERM. |
@@ -27,6 +27,6 @@ like a node for one purpose (BA014): the engine's bank behind CALLS' two binding
 
 ## 3. Not yet
 
-- **HTTPS:** pp::http's TLS server (the build sets `PP_CORE_HTTP_TLS`); until the binary serves it a front terminates
-  TLS.
+- **Certificate reload:** the PEM files are read at the start; a renewed certificate takes a restart (pp::http's
+  `update_certs_pem` could take it live).
 - **`watch`:** a held Amp stream; the bank answers `unsupported` until it has one.

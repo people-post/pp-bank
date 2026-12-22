@@ -288,7 +288,7 @@ Roe<HostConfig> parseHostConfig(const std::string& json) {
   }
   if (http.value() != nullptr) {
     const Object& h = *http.value();
-    if (auto known = onlyKnown(h, {"host", "port", "base"}, "http"); !known) {
+    if (auto known = onlyKnown(h, {"host", "port", "base", "tls_cert", "tls_key"}, "http"); !known) {
       return known.error();
     }
     if (auto read = readString(h, "host", "http.", config.http.host); !read) {
@@ -298,6 +298,12 @@ Roe<HostConfig> parseHostConfig(const std::string& json) {
       return read.error();
     }
     if (auto read = readString(h, "base", "http.", config.http.base); !read) {
+      return read.error();
+    }
+    if (auto read = readString(h, "tls_cert", "http.", config.http.tlsCertFile); !read) {
+      return read.error();
+    }
+    if (auto read = readString(h, "tls_key", "http.", config.http.tlsKeyFile); !read) {
       return read.error();
     }
   }
@@ -322,6 +328,12 @@ Roe<void> applyHostEnvironment(HostConfig& config) {
   }
   if (const char* value = core::EnvOrNull("PP_BANK_HTTP_HOST")) {
     config.http.host = value;
+  }
+  if (const char* value = core::EnvOrNull("PP_BANK_HTTP_TLS_CERT")) {
+    config.http.tlsCertFile = value;
+  }
+  if (const char* value = core::EnvOrNull("PP_BANK_HTTP_TLS_KEY")) {
+    config.http.tlsKeyFile = value;
   }
   if (const char* value = core::EnvOrNull("PP_BANK_HTTP_PORT")) {
     const auto port = core::ParseLimit(value, core::LimitRange::NonNegative, std::numeric_limits<uint16_t>::max());
@@ -370,6 +382,9 @@ Roe<void> checkHostConfig(const HostConfig& config) {
   }
   if (!config.http.base.empty() && (config.http.base.front() != '/' || config.http.base.back() == '/')) {
     return Error("config: http.base starts with `/` and doesn't end with one");
+  }
+  if (config.http.tlsCertFile.empty() != config.http.tlsKeyFile.empty()) {
+    return Error("config: http.tls_cert and http.tls_key go together");
   }
   if (config.tick.count() <= 0) {
     return Error("config: tick_ms is above 0");

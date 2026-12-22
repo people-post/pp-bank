@@ -58,6 +58,7 @@ Roe<HostConfig> parseHostConfig(const std::string& json);
 
 /**
  * The environment over `config`: PP_BANK_DATA_DIR, PP_BANK_NETWORK, PP_BANK_HTTP_HOST, PP_BANK_HTTP_PORT,
+ * PP_BANK_HTTP_TLS_CERT, PP_BANK_HTTP_TLS_KEY,
  * PP_BANK_STATUS (`host:port`, a bare port for loopback, `off`), PP_BANK_STATUS_TOKEN, PP_BANK_MESH_UDP_PORT. A bad value
  * is refused.
  */
