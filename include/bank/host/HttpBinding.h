@@ -26,7 +26,7 @@ struct HttpOptions {
 /**
  * CALLS' HTTP binding: `POST <base>/<call>` with the request's JSON as the body, answered with the call's status and
  * JSON. A call name the bank doesn't know answers `unsupported` (the bank's own answer). Plain HTTP for now; TLS is
- * the front's, or pp::http's TLS server once pp-cpp-core's build has it.
+ * the front's until the binary serves pp::http's TLS server (the build has it).
  */
 class HttpBinding {
 public:

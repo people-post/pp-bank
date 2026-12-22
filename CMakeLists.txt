@@ -1,5 +1,7 @@
 cmake_minimum_required(VERSION 3.24)
 project(pp-bank VERSION 0.1.0 LANGUAGES C CXX)
+# The version pp-cpp-core's product capability names (its build info), read by PpCapabilitiesRoot.
+set(PP_VERSION "0.1.0")
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -50,12 +52,20 @@ if(NOT TARGET SQLite::SQLite3)
   include("${_pp_bank_third_party}/cmake/PpThirdPartySqlite.cmake")
 endif()
 
-# The host's HTTP: pp-cpp-core's pp::http alone (its sources only, cmake/PpCoreHttp.cmake), plain HTTP. The Amp
-# binding's request/reply server is pp-cpp-amp's, which pp-ledger's library brings.
-if(NOT TARGET pp::http)
+# The host's status server and env helpers: pp-cpp-core's base and product capabilities, added the way a node's root
+# adds them (core's cmake/PpCapabilitiesRoot.cmake), core's tests off; pp::http with TLS, set before core's folders
+# include it. A build that has the status server already keeps its own.
+if(NOT TARGET pp_core_product_status)
   pp_pin_make_available(pp-cpp-core FILES_ONLY)
   pp_pin_source_dir(pp-cpp-core _pp_bank_core)
-  include("${_pp_bank_core}/cmake/PpCoreHttp.cmake")
+  list(APPEND CMAKE_MODULE_PATH "${_pp_bank_core}/cmake")
+  set(PP_CORE_HTTP_TLS ON)
+  set(PP_CORE_BUILD_TESTS OFF)
+  set(PP_CORE_TESTING OFF)
+  set(PP_CAPABILITIES_DEFAULT product)
+  set(PP_APP_ROOT "${CMAKE_CURRENT_SOURCE_DIR}")
+  include(CompilerCache)
+  include(PpCapabilitiesRoot)
 endif()
 if(NOT TARGET pp_amp_link)
   pp_pin_make_available(pp-cpp-amp)

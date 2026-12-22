@@ -23,15 +23,16 @@ By module (`include/bank/<module>/`, `src/<module>/`, `namespace pp::bank::<modu
 - **`engine`:** the bank's state and the rules of its calls, the journal (SQLite), the receipts it signs, the standby
   ([projects/engine/DESIGN.md](projects/engine/DESIGN.md)).
 - **`host`:** the engine behind CALLS' two bindings: the teller both hand calls to, the tick, HTTP on pp-cpp-core's
-  `pp::http`, Amp on pp-cpp-amp's request/reply server ([projects/host/DESIGN.md](projects/host/DESIGN.md)). The
-  binary (config, data folder, status) and the mesh node come next.
+  `pp::http`, Amp on pp-cpp-amp's request/reply server, the operator's status page on core's status server
+  ([projects/host/DESIGN.md](projects/host/DESIGN.md)). The binary (config, data folder, keys) and the mesh node come
+  next.
 
 Commitments, the vault and the bond come with phase 3 (programs/bank DESIGN § 10).
 
 ## What it builds on
 
 pp-ledger's library at a `lib-v*` tag, with pp-cpp-common and pp-cpp-crypto, pinned in `cmake/PpPins.cmake`; the
-host adds pp-cpp-core's `pp::http` alone (its sources only) and pp-cpp-amp; the rest of pp-ledger's tested set through
+host adds pp-cpp-core's base and product capabilities (the status server, `pp::http` with TLS) and pp-cpp-amp; the rest of pp-ledger's tested set through
 `pp_pins_from(pp-ledger)`. The journal is pp-cpp-third-party's SQLite, and the tests use its googletest.
 
 ## Docs

@@ -10,6 +10,7 @@ like a node for one purpose (BA014): the engine's bank behind CALLS' two binding
 | `Teller` | Where both bindings hand in their calls: one at a time to the engine's `Bank` (the one writer), at the time the host's clock gives. Phase 3's ledger follower reaches the bank through it too, between calls. |
 | `Ticker` | Ticks the teller on a thread of its own, so the releases signed ahead are applied soon after their period starts even when no call comes. |
 | `HttpBinding` | `POST <base>/<call>`, the request's JSON as the body, the answer's status and JSON back (CALLS § Bindings), on pp-cpp-core's `pp::http` with a bound on each request's size and time. |
+| `StatusPage` | The operator's page on pp-cpp-core's status server: `/healthz`, `/status` (the build, the audience, the journal's last position) and `/metrics` (the process's metrics and `pp_bank_journal_last`), loopback unless the operator exposes it, with a bearer token when set. It answers nothing a call would. |
 | `AmpBinding` | `/pp/rpc/bank/1.0.0` on pp-cpp-amp's request/reply server: one channel per call, `{ "call", "request" }` in, the answer out, then the close. It serves only on a node whose PeerId is the bank's audience, and runs the calls on a thread of its own, never on the node's io lane. |
 
 ## 2. Rules
@@ -23,7 +24,8 @@ like a node for one purpose (BA014): the engine's bank behind CALLS' two binding
 ## 3. Not yet
 
 - **The binary:** the config file with its environment overrides, the data folder with its single-instance lock, the
-  identity, `/status` and `/metrics`, on pp-cpp-core's product release that carries them.
+  identity and the receipt keys, the pieces above started together.
 - **The node:** the mesh peer the Amp binding serves on, with pp-cpp-mesh's punch target only (mesh v14.8.0).
-- **HTTPS:** pp::http's TLS server, once pp-cpp-core builds it; until then a front terminates TLS.
+- **HTTPS:** pp::http's TLS server (the build sets `PP_CORE_HTTP_TLS`); until the binary serves it a front terminates
+  TLS.
 - **`watch`:** a held Amp stream; the bank answers `unsupported` until it has one.
