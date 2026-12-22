@@ -82,8 +82,8 @@ common::Object bodyOf(const SignedCall& call) {
   return body.value();
 }
 
-Refusal refusalOf(CallName name, const common::Object& body) {
-  auto read = SignedCall::fromJson(name, common::DumpJson(body));
+Refusal refusalOf(CallName name, const common::Object& body, std::string_view audience = {}) {
+  auto read = SignedCall::fromJson(name, common::DumpJson(body), audience);
   EXPECT_TRUE(read.isError());
   return read.isError() ? read.error().GetCode() : Refusal::Busy;
 }
@@ -215,6 +215,11 @@ TEST(Calls, RefusedInOrder) {
   EXPECT_EQ(refusalOf(CallName::Transfer, body), Refusal::WrongAudience);
   body.set("audience", std::string());
   EXPECT_EQ(refusalOf(CallName::Transfer, body), Refusal::WrongAudience);
+  // A bank gives its own audience: a malformed request for another bank is refused for its audience.
+  body.set("audience", std::string("12D3KooWOther"));
+  EXPECT_EQ(refusalOf(CallName::Transfer, body), Refusal::InvalidRequest) << "no audience given: any";
+  EXPECT_EQ(refusalOf(CallName::Transfer, body, *good.getString("audience")), Refusal::WrongAudience);
+  EXPECT_TRUE(SignedCall::fromJson(CallName::Transfer, transfer().toJson(), transfer().audience));
 }
 
 TEST(Calls, MalformedRequestsAreInvalid) {

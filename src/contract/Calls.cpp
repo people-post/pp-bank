@@ -464,7 +464,7 @@ std::string SignedCall::toJson() const {
   return common::DumpJson(body);
 }
 
-CodedRoe<SignedCall, Refusal> SignedCall::fromJson(CallName call, std::string_view json) {
+CodedRoe<SignedCall, Refusal> SignedCall::fromJson(CallName call, std::string_view json, std::string_view audience) {
   if (!isSigned(call)) {
     return refused(Refusal::Unsupported, std::string(nameOf(call)) + " is not a signed call");
   }
@@ -489,10 +489,13 @@ CodedRoe<SignedCall, Refusal> SignedCall::fromJson(CallName call, std::string_vi
   if (*version > SIGN_VERSION) {
     return refused(Refusal::BankUpgradeRequired, "sign_version: newer than 1");
   }
-  // 2. The audience: present here; whether it is this bank's is the bank's to check.
-  auto audience = body.getString("audience");
-  if (!audience || audience->empty()) {
+  // 2. The audience: present, and the bank's when it gave its own.
+  auto signedFor = body.getString("audience");
+  if (!signedFor || signedFor->empty()) {
     return refused(Refusal::WrongAudience, "audience: missing");
+  }
+  if (!audience.empty() && *signedFor != audience) {
+    return refused(Refusal::WrongAudience, "audience: another bank's");
   }
   // 3. The request's form.
   auto account = r.account("account");
@@ -529,8 +532,8 @@ CodedRoe<SignedCall, Refusal> SignedCall::fromJson(CallName call, std::string_vi
   if (auto failure = r.failure()) {
     return *failure;
   }
-  return SignedCall{std::move(*audience), std::move(account), std::move(fields),
-                    *timestamp,           std::move(ext),     std::move(signature)};
+  return SignedCall{std::move(*signedFor), std::move(account),  std::move(fields), *timestamp,
+                    std::move(ext),        std::move(signature)};
 }
 
 std::string refusalJson(Refusal refusal) {

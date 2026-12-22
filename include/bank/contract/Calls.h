@@ -215,11 +215,12 @@ struct SignedCall {
   std::string toJson() const;
   /**
    * The body of a call to `call`, refused in CALLS' order up to the request's form: `sign_version` missing or below 1
-   * (`client_upgrade_required`), above 1 or not a whole number (`bank_upgrade_required`); `audience` missing or empty
-   * (`wrong_audience`); then any field missing, of the wrong form or out of its range (`invalid_request`). Fields it
-   * doesn't know are ignored. `call` must be signed.
+   * (`client_upgrade_required`), above 1 or not a whole number (`bank_upgrade_required`); `audience` missing, empty or
+   * not `audience` when one is given (`wrong_audience`: a bank gives its own, so a malformed request for another bank
+   * is refused for its audience); then any field missing, of the wrong form or out of its range (`invalid_request`).
+   * Fields it doesn't know are ignored. `call` must be signed.
    */
-  static CodedRoe<SignedCall, Refusal> fromJson(CallName call, std::string_view json);
+  static CodedRoe<SignedCall, Refusal> fromJson(CallName call, std::string_view json, std::string_view audience = {});
 
   bool operator==(const SignedCall&) const = default;
 };

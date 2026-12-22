@@ -110,16 +110,12 @@ Answer Bank::describe() const {
 }
 
 Answer Bank::signedCall(CallName name, std::string_view body, int64_t nowMs) {
-  // 1–3: the sign version, the audience's presence and the request's form.
-  auto read = contract::SignedCall::fromJson(name, body);
+  // 1–3: the sign version, the audience (this bank's) and the request's form.
+  auto read = contract::SignedCall::fromJson(name, body, config_.audience);
   if (!read) {
     return refusal(read.error().GetCode(), read.error().message);
   }
   const auto& call = read.value();
-  // 2: the audience is this bank's.
-  if (call.audience != config_.audience) {
-    return refusal(Refusal::WrongAudience);
-  }
   // 4: the time window, the account, the signature.
   if (call.timestamp < nowMs - TIME_WINDOW_MS || call.timestamp > nowMs + TIME_WINDOW_MS) {
     return refusal(Refusal::StaleTimestamp);
