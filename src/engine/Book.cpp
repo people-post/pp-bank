@@ -737,15 +737,19 @@ ClosedPeriod Book::takePeriod(uint64_t p) const {
   for (const auto& [id, a] : accounts_) {
     take(a.leaf);
   }
+  // An emptied leaf (a hold's, or one an account moved away from) stays while the series keeps the period of its last
+  // statement: a `holds` challenge of that statement may target any later kept period, and only the leaf, at 0, with
+  // its `debited`, answers it (no later statement names it).
+  const uint64_t kept = periods_.terms().kept == 0 ? ledger::program::series::Params::MAX_KEPT : periods_.terms().kept;
+  const auto stays = [&](const OwnedLeaf& leaf) { return leaf.amount() > 0 || p < leaf.period() + kept; };
   for (const auto& [seq, h] : holds_) {
-    // A hold's leaf is open while it holds money; one emptied in the period is still in its tree, for its debits.
-    if (h.leaf.amount() > 0 || h.leaf.period() == p) {
+    if (stays(h.leaf)) {
       take(h.leaf);
     }
   }
   take(bankLeaf_);
   for (const OwnedLeaf& leaf : retired_) {
-    if (leaf.period() == p) {
+    if (stays(leaf)) {
       take(leaf);
     }
   }
@@ -872,7 +876,11 @@ void Book::apply(const Effect& effect) {
   const auto& e = std::get<EntryEffect>(effect);
   const auto seq = e.entry.seq;
   const auto entryHash = e.entry.hash();
-  std::erase_if(retired_, [&](const OwnedLeaf& leaf) { return leaf.period() < e.period; });
+  {
+    const uint64_t kept =
+        periods_.terms().kept == 0 ? ledger::program::series::Params::MAX_KEPT : periods_.terms().kept;
+    std::erase_if(retired_, [&](const OwnedLeaf& leaf) { return leaf.period() + kept <= e.period; });
+  }
   if (e.newHold) {
     holds_.emplace(seq, Hold{*e.newHold, OwnedLeaf(holdIds(*e.newHold), e.newHold->state, e.period), false});
   }

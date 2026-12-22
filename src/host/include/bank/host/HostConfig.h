@@ -36,6 +36,8 @@ struct BookSettings {
   uint64_t periodSlots{0};
   uint64_t deadlineSlots{0};
   uint64_t graceSlots{0};
+  /** How many commitments the series keeps (FORMATS § 10: 30): an emptied leaf stays in the trees that long. */
+  uint64_t kept{30};
   engine::SlotClock clock;
   /** The bank's provider, or empty. */
   std::string provider;

@@ -195,8 +195,9 @@ AnchorPlan Anchor::plan(const engine::Book& book, const AnchorRead& read) {
   AnchorPlan out;
   const series::Terms& bookTerms = book.periods().terms();
   if (bookTerms.startSlot != read.terms.startSlot || bookTerms.periodSlots != read.terms.periodSlots ||
+      (bookTerms.kept != 0 && bookTerms.kept != read.terms.kept) ||
       (read.terms.vault != 0 && read.terms.vault != book.config().vault)) {
-    out.stop = "the series' periods or vault are not the book's";
+    out.stop = "the series' periods, kept commitments or vault are not the book's";
     return out;
   }
 

@@ -199,6 +199,7 @@ Roe<std::unique_ptr<engine::Bank>> openBank(const HostConfig& config, const Data
   terms.periodSlots = s.periodSlots;
   terms.deadlineSlots = s.deadlineSlots;
   terms.graceSlots = s.graceSlots;
+  terms.kept = static_cast<uint32_t>(s.kept);
   // The bank's own leaf opens in the series' first period, so the book is the same at every start.
   engine::BookConfig book{
       s.series,

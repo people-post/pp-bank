@@ -5,6 +5,7 @@
 #include "core/base/EnvRead.h"
 #include "crypto/SodiumUtil.h"
 #include "core/product/status/StatusHttpProtocol.h"
+#include "ledger/program/Series.h"
 
 #include <algorithm>
 #include <fstream>
@@ -202,10 +203,11 @@ Roe<void> readBook(const Object& file, BookSettings& book) {
     return {};
   }
   const Object& b = *found.value();
-  if (auto known = onlyKnown(b,
-                             {"series", "vault", "cap", "least_deposit", "open_refs", "fees", "start_slot",
-                              "period_slots", "deadline_slots", "grace_slots", "genesis_ms", "slot_ms", "provider"},
-                             "book");
+  if (auto known =
+          onlyKnown(b,
+                    {"series", "vault", "cap", "least_deposit", "open_refs", "fees", "start_slot", "period_slots",
+                     "deadline_slots", "grace_slots", "kept", "genesis_ms", "slot_ms", "provider"},
+                    "book");
       !known) {
     return known;
   }
@@ -220,6 +222,7 @@ Roe<void> readBook(const Object& file, BookSettings& book) {
                                                                 {"period_slots", &book.periodSlots},
                                                                 {"deadline_slots", &book.deadlineSlots},
                                                                 {"grace_slots", &book.graceSlots},
+                                                                {"kept", &book.kept},
                                                                 {"genesis_ms", &genesisMs},
                                                                 {"slot_ms", &book.clock.slotMs}}) {
     if (auto read = readU64(b, key, "book.", *out); !read) {
@@ -433,6 +436,9 @@ Roe<void> checkHostConfig(const HostConfig& config) {
   }
   if (book.openRefs == 0) {
     return Error("config: book.open_refs is above 0");
+  }
+  if (book.kept == 0 || book.kept > ledger::program::series::Params::MAX_KEPT) {
+    return Error("config: book.kept is 1 to " + std::to_string(ledger::program::series::Params::MAX_KEPT));
   }
   if (!config.http.base.empty() && (config.http.base.front() != '/' || config.http.base.back() == '/')) {
     return Error("config: http.base starts with `/` and doesn't end with one");

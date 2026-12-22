@@ -272,4 +272,46 @@ TEST(CloseGateTest, AClosedPeriodKeepsItsLeavesBroughtToIt) {
   EXPECT_EQ(book.closedPeriod(0)->leaves[0].period(), 0u);
 }
 
+TEST(CloseGateTest, AnEmptiedLeafStaysWhileTheSeriesKeepsItsLastPeriod) {
+  Book book = makeBook(SERIES, true);
+  const Person alice = person('\x21');
+  book.apply(book.decideOpen(call(alice, OpenFields{std::string(1, '\x01') + alice.publicKey, filled('\x31'), ""}), 0)
+                 .value());
+  auto ref = book.decideRef(alice.id, filled('\x61'));
+  book.apply(*ref.keep);
+  book.apply(book.decideSeen(SeenDeposit{0, 900, 10, ref.reference, 400}, IN_0).value());
+  // Alice moves her whole leaf to a fresh state in period 0: the old one is lowered to nothing.
+  OwnedLeaf leaf = book.account(alice.id)->leaf;
+  leaf.bringTo(0);
+  const std::string oldKey = leaf.key();
+  auto moved = book.decideEntry(
+      call(alice, pp::bank::contract::MoveFields{"mv", filled('\x3a'), leaf.amount() - 1, filled('\x73'),
+                                                 authorize(alice, leaf, leaf.amount(),
+                                                           owned::creditPurposeToClaim(
+                                                               alice.id.bytes(), leaf.amount() - 1, filled('\x73')))}),
+      IN_0);
+  ASSERT_TRUE(moved) << moved.error().message;
+  book.apply(moved.value());
+
+  // The series keeps 16 commitments: a challenge of the move's statement may target any of periods 0 to 15.
+  const auto chain = owned::chainKeys(leaf.ids(), leaf.state(), 17);
+  for (uint64_t p = 0; p <= 16; ++p) {
+    auto closed = book.decideClose(1, 100 * p + 20, static_cast<int64_t>(100'000 * p + 150'000));
+    ASSERT_TRUE(closed) << p;
+    book.apply(closed.value());
+    const auto period = book.closedPeriod(p);
+    ASSERT_NE(period, nullptr);
+    const auto old = std::find_if(period->leaves.begin(), period->leaves.end(),
+                                  [&](const OwnedLeaf& l) { return l.key() == chain[p]; });
+    if (p < 16) {
+      ASSERT_NE(old, period->leaves.end()) << "period " << p;
+      EXPECT_EQ(old->amount(), 0u);
+      EXPECT_EQ(old->debited(), 400u) << "its running total, which the owner's test reads";
+    } else {
+      EXPECT_EQ(old, period->leaves.end()) << "past what the series keeps";
+    }
+  }
+  EXPECT_EQ(chain[0], oldKey);
+}
+
 } // namespace

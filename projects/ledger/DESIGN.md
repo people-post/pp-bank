@@ -115,21 +115,23 @@ challenge answered) and the pieces above, which run only on the primary.
   the only code that names a program's method or arguments.
 - **The anchor, step by step.** Period p's tree is taken when the book closes p: the close gate holds back every entry
   of p + 1 until then, so no leaf has moved past p (one that has is a stop). The book keeps, for each closed period,
-  every leaf open at its end brought to p (each account's, a zero-amount one too; each hold's while it holds money or
-  changed in p; the bank's own; and one an account moved away from in p), every receipt statement signed since the close
-  before (its sequence `seq · 16 + i` and its content hash), and the last statement sequence p covers (the one before's
-  when it signed none). It comes from the effects alone, so a restart or a standby has the same, and it is kept for the
-  newest 1024 closed periods, the most a series keeps. A step reads the series proven, then its vault and its bond (an
-  open one; the chain checks all three again when it runs the commitment, so these reads only keep the bank from sending
-  one it would refuse, and find the stops), plans under the bank's lock, builds holding none, and:
+  every leaf open at its end brought to p (each account's, a zero-amount one too; the bank's own; each hold's while it
+  holds money; and an emptied hold's, or one an account moved away from, while the series keeps the period of its last
+  change, `book.kept` periods: a `holds` challenge of its last statement may target any later kept period, and only the
+  leaf, at 0 with its `debited`, answers it), every receipt statement signed since the close before (its sequence `seq ·
+  16 + i` and its content hash), and the last statement sequence p covers (the one before's when it signed none). It
+  comes from the effects alone, so a restart or a standby has the same, and it is kept for the newest 1024 closed
+  periods, the most a series keeps. A step reads the series proven, then its vault and its bond (an open one; the chain
+  checks all three again when it runs the commitment, so these reads only keep the bank from sending one it would
+  refuse, and find the stops), plans under the bank's lock, builds holding none, and:
   1. settles the commitments pending by the series, once final: proven with `next` past one's period and the bank's
      root kept for it, it is in a block at the height kept; another root, or none kept to check, is a stop (§ 3, case
      5); a block that starts after its window with `next` still at its period, it is dead. One still pending and not
      shown in a block is sent again, the same bytes, and nothing is built;
-  2. for `next` n, once the book has closed it and the series' periods and vault are the book's (else a stop): waits
-     while a return of a deposit n counts is owed (not yet settled in a final block); the count the close took below
-     what the vault asks for n, or above what it recorded, is a stop; waits, an alarm, while the series, its bond or
-     its vault can't pay its rent from the read's slot through the windows n's commitment needs (`livesThrough` the
+  2. for `next` n, once the book has closed it and the series' periods, `kept` and vault are the book's (else a stop):
+     waits while a return of a deposit n counts is owed (not yet settled in a final block); the count the close took
+     below what the vault asks for n, or above what it recorded, is a stop; waits, an alarm, while the series, its bond
+     or its vault can't pay its rent from the read's slot through the windows n's commitment needs (`livesThrough` the
      grace of n + 1, finality and the bond's check window, under each config in force), as the series checks it;
   3. builds n's tree (pp-ledger's `Tree::build`, the leaves by key): a statement leaf for each statement (the ledger's
      statement key, the statement's content hash, amount none: what answers an `included` challenge, FORMATS § 6), then

@@ -46,6 +46,7 @@ inline Book makeBook(uint64_t series = SERIES, bool closesByChain = false) {
   program::series::Terms terms;
   terms.startSlot = 0;
   terms.periodSlots = 100;
+  terms.kept = 16;
   BookConfig config{series,
                     VAULT,
                     {{CallName::Transfer, 2},

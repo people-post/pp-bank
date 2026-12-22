@@ -289,7 +289,7 @@ TEST_F(AnchorTest, ASeriesOfOtherPeriodsIsAStop) {
   terms.periodSlots = 50;
   seriesAt(0, {}, 140);
   ASSERT_NO_FATAL_FAILURE(closeZero());
-  EXPECT_EQ(step().plan.stop, "the series' periods or vault are not the book's");
+  EXPECT_EQ(step().plan.stop, "the series' periods, kept commitments or vault are not the book's");
 }
 
 } // namespace
