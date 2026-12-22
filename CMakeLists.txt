@@ -1,0 +1,72 @@
+cmake_minimum_required(VERSION 3.24)
+project(pp-bank VERSION 0.1.0 LANGUAGES C CXX)
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+
+# Tests are this repository's own CI's: on when it is the top-level project, off inside another project's build
+# (pp-specs cpp-source-layout CS014).
+option(PP_BANK_BUILD_TESTS "Build pp-bank's tests" ${PROJECT_IS_TOP_LEVEL})
+if(DEFINED PP_WARNINGS_AS_ERRORS)
+  set(_pp_bank_werror_default ${PP_WARNINGS_AS_ERRORS})
+else()
+  set(_pp_bank_werror_default ${PROJECT_IS_TOP_LEVEL})
+endif()
+option(PP_BANK_WARNINGS_AS_ERRORS "Treat compiler warnings as errors for pp-bank's targets" ${_pp_bank_werror_default})
+
+list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake")
+include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/PpPins.cmake")
+
+# pp-ledger's library: its own apps, HTTP server and tests stay off inside another project (its defaults, CS014).
+if(NOT TARGET pp_program)
+  pp_pin_make_available(pp-ledger)
+endif()
+if(NOT TARGET pp_program)
+  message(FATAL_ERROR "pp-bank requires target pp_program from pp-ledger")
+endif()
+
+function(pp_bank_apply_warnings target)
+  if(MSVC)
+    target_compile_definitions(${target} PRIVATE _CRT_SECURE_NO_WARNINGS)
+    target_compile_options(${target} PRIVATE /W4 /wd4100)
+    if(PP_BANK_WARNINGS_AS_ERRORS)
+      target_compile_options(${target} PRIVATE /WX)
+    endif()
+  elseif(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU|AppleClang")
+    target_compile_options(${target} PRIVATE -Wall -Wextra -Wno-missing-field-initializers -Wno-unused-parameter)
+    if(PP_BANK_WARNINGS_AS_ERRORS)
+      target_compile_options(${target} PRIVATE -Werror)
+    endif()
+  endif()
+endfunction()
+
+if(PP_BANK_BUILD_TESTS)
+  enable_testing()
+  if(NOT TARGET GTest::gtest)
+    pp_pin_make_available(pp-cpp-third-party FILES_ONLY)
+    pp_pin_source_dir(pp-cpp-third-party _pp_bank_third_party)
+    include("${_pp_bank_third_party}/cmake/PpThirdPartyGoogletest.cmake")
+  endif()
+  include(GoogleTest)
+endif()
+
+# Test folders come in through one function that asks whether tests are on (CS008).
+function(pp_bank_add_tests dir)
+  if(PP_BANK_BUILD_TESTS)
+    add_subdirectory(${dir})
+  endif()
+endfunction()
+
+add_subdirectory(src/contract)
+
+# Fuzz targets of the decoders of outside bytes (CS027): libFuzzer with -DPP_FUZZ=ON (clang), a replay of their seeds
+# in every other build.
+pp_bank_add_tests(tests/fuzz)
+
+# What CI builds: pp-bank's own targets and what they link, not every library its pins define.
+add_custom_target(pp_bank_all)
+add_dependencies(pp_bank_all pp_bank_contract)
+if(PP_BANK_BUILD_TESTS)
+  add_dependencies(pp_bank_all pp_bank_contract_test pp_fuzz_targets)
+endif()

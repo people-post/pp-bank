@@ -1,0 +1,309 @@
+name: build
+
+# Multi-platform CI for pp-bank (from pp-cpp-mesh-types'): its libraries, their tests, the sanitizers and the fuzz
+# targets.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review]
+  workflow_dispatch:
+
+# A newer push to a PR replaces its running build; pushes to main all finish.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  format:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: C++ formatting (clang-format 23.1.5)
+        run: |
+          pipx install clang-format==23.1.5
+          ./scripts/check_format.sh
+      - name: PpFetchPin is pp-cpp-common's (at the pin)
+        run: ./scripts/check_common_cmake_copies.sh
+      - name: Third-party notices match what is vendored and fetched (CS023)
+        run: python3 scripts/check_third_party_notices.py
+
+  # What a change needs built: docs alone build nothing (the format job still runs); a draft PR, or a PR that
+  # changes nothing a platform could build differently (scripts, other workflows), builds on Linux alone; a push to main
+  # and a manual run build every system.
+  changes:
+    runs-on: ubuntu-24.04
+    outputs:
+      build_os: ${{ steps.plan.outputs.build_os }}
+      code: ${{ steps.plan.outputs.code }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+      - uses: dorny/paths-filter@v4
+        id: code
+        if: github.event_name != 'workflow_dispatch'
+        with:
+          # A file counts as code when it matches every pattern, i.e. none of the docs paths.
+          predicate-quantifier: every
+          filters: |
+            code:
+              - '!**/*.md'
+              - '!docs/**'
+              - '!LICENSE'
+      - uses: dorny/paths-filter@v4
+        id: platform
+        if: github.event_name == 'pull_request'
+        with:
+          filters: |
+            platform:
+              - 'src/**'
+              - 'include/**'
+              - 'tests/**'
+              - 'cmake/**'
+              - 'CMakeLists.txt'
+              - 'third_party/**'
+              - '.github/workflows/build.yml'
+      - name: Plan
+        id: plan
+        env:
+          EVENT: ${{ github.event_name }}
+          DRAFT: ${{ github.event.pull_request.draft }}
+          CODE: ${{ steps.code.outputs.code }}
+          PLATFORM: ${{ steps.platform.outputs.platform }}
+        run: |
+          all='["ubuntu-24.04","windows-2022","macos-15"]'
+          if [ "$EVENT" = workflow_dispatch ]; then
+            os=$all
+          elif [ "$CODE" != true ]; then
+            os='[]'
+          elif [ "$EVENT" = pull_request ] && { [ "$DRAFT" = true ] || [ "$PLATFORM" != true ]; }; then
+            os='["ubuntu-24.04"]'
+          else
+            os=$all
+          fi
+          echo "build_os=$os" >> "$GITHUB_OUTPUT"
+          if [ "$os" = '[]' ]; then echo "code=false"; else echo "code=true"; fi >> "$GITHUB_OUTPUT"
+          echo "Builds on: $os"
+
+  build:
+    needs: changes
+    if: needs.changes.outputs.build_os != '[]'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ${{ fromJSON(needs.changes.outputs.build_os) }}
+
+    # macOS runs on our Mac (the org's LocalMac runners: CI_MAC_BUILD_LABELS; hosted macos-15 when unset), except a
+    # fork PR's: its code would run on that Mac as its user.
+    runs-on: ${{ matrix.os != 'macos-15' && matrix.os || ((github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(vars.CI_MAC_BUILD_LABELS || '"macos-15"') || 'macos-15') }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: ilammy/msvc-dev-cmd@v1
+        if: runner.os == 'Windows'
+
+      - name: Install Windows deps
+        if: runner.os == 'Windows'
+        run: choco install ninja --no-progress -y
+
+      # The compiler cache. Our Mac keeps one on its own disk between runs (shared by the repos it builds: CCACHE_BASEDIR
+      # makes the same sources hit across them). A hosted runner restores the newest one main saved for its system and
+      # image (ccache misses everything after a compiler change), and a push to main saves a new one: a pull request's
+      # would serve only that pull request. It only speeds the build up: without ccache the job builds anyway.
+      - name: Install ccache (Linux)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ccache
+
+      - name: Install ccache (macOS)
+        if: runner.os == 'macOS'
+        run: command -v ccache >/dev/null || brew install ccache
+
+      # A pinned release kept in the Actions cache, so GitHub's release downloads are needed once per version.
+      - name: Restore ccache tool (Windows)
+        if: runner.os == 'Windows'
+        uses: actions/cache@v4
+        with:
+          path: ${{ github.workspace }}/.tools/ccache
+          key: windows-ccache-tool-4.14.2
+
+      - name: Install ccache (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $cver = "4.14.2"
+          $dir = "${{ github.workspace }}\.tools\ccache"
+          if (-not (Test-Path "$dir\ccache.exe")) {
+            try {
+              $czip = "$env:RUNNER_TEMP\ccache.zip"
+              Invoke-WebRequest -Uri "https://github.com/ccache/ccache/releases/download/v$cver/ccache-$cver-windows-x86_64.zip" -OutFile $czip
+              Expand-Archive -Path $czip -DestinationPath "$env:RUNNER_TEMP\ccache" -Force
+              New-Item -ItemType Directory -Force -Path $dir | Out-Null
+              Copy-Item "$env:RUNNER_TEMP\ccache\ccache-$cver-windows-x86_64\*" $dir -Recurse -Force
+            } catch {
+              Write-Warning "ccache $cver could not be downloaded ($_): building without a compiler cache"
+            }
+          }
+          if (Test-Path "$dir\ccache.exe") {
+            echo $dir | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          }
+
+      - name: Compiler cache
+        shell: bash
+        run: |
+          if [ "${{ runner.environment }}" = self-hosted ]; then
+            dir="$HOME/.cache/pp-ci-ccache"
+            max=8G
+          else
+            mkdir -p .cache/ccache
+            dir="${{ github.workspace }}/.cache/ccache"
+            max=1G
+          fi
+          mkdir -p "$dir"
+          {
+            echo "CCACHE_DIR=$dir"
+            echo "CCACHE_BASEDIR=${{ github.workspace }}"
+            echo "CCACHE_MAXSIZE=$max"
+            echo "CCACHE_COMPRESSLEVEL=5"
+            echo "PP_RUNNER_IMAGE=${ImageOS:-self-hosted}-${ImageVersion:-none}"
+          } >> "$GITHUB_ENV"
+          if command -v ccache >/dev/null; then
+            echo "CMAKE_C_COMPILER_LAUNCHER=ccache" >> "$GITHUB_ENV"
+            echo "CMAKE_CXX_COMPILER_LAUNCHER=ccache" >> "$GITHUB_ENV"
+          fi
+
+      - name: Restore ccache
+        if: runner.environment == 'github-hosted'
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ env.CCACHE_DIR }}
+          key: ${{ runner.os }}-ccache-v1-${{ env.PP_RUNNER_IMAGE }}-${{ github.run_id }}
+          restore-keys: |
+            ${{ runner.os }}-ccache-v1-${{ env.PP_RUNNER_IMAGE }}-
+            ${{ runner.os }}-ccache-v1-
+
+      - name: Configure
+        shell: bash
+        run: |
+          generator=()
+          if [ "${{ runner.os }}" = "Windows" ]; then
+            generator=(-G Ninja)
+          fi
+          cmake -B build -S . -DCMAKE_BUILD_TYPE=Release \
+            -DPP_BANK_BUILD_TESTS=ON \
+            "${generator[@]}"
+
+      - name: Build
+        shell: bash
+        # pp-bank's targets and what they link; pp-ledger's other libraries stay unbuilt.
+        run: cmake --build build --config Release -j 2 --target pp_bank_all
+
+      - name: Test
+        shell: bash
+        run: |
+          if [ "${{ runner.environment }}" = self-hosted ]; then
+            # A home of its own: on our Mac the runner is the Mac's user, whose ~/Library a test must not reach.
+            export HOME="$RUNNER_TEMP/test-home"
+            mkdir -p "$HOME"
+          fi
+          ctest --test-dir build -C Release --output-on-failure --no-tests=error
+
+      - name: ccache stats
+        if: always()
+        shell: bash
+        run: ccache --show-stats || true
+
+      - name: Save ccache (main)
+        if: always() && runner.environment == 'github-hosted' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ env.CCACHE_DIR }}
+          key: ${{ runner.os }}-ccache-v1-${{ env.PP_RUNNER_IMAGE }}-${{ github.run_id }}
+
+  # The fuzz targets (pp-specs cpp-source-layout CS027; tests/fuzz/README.md) under libFuzzer, ASan and UBSan: each runs
+  # its seeds and a fixed number of inputs from a fixed seed, so the same code gives the same result. Every other build
+  # replays the seeds as ordinary tests.
+  fuzz:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure (clang, libFuzzer, sanitizers)
+        env:
+          CC: clang
+          CXX: clang++
+        run: |
+          clang++ --version
+          flags="-fsanitize=address,undefined,fuzzer-no-link -fno-sanitize-recover=undefined -fno-omit-frame-pointer"
+          cmake -S . -B build-fuzz -DCMAKE_BUILD_TYPE=Release -DPP_FUZZ=ON -DPP_BANK_BUILD_TESTS=ON \
+            -DCMAKE_C_FLAGS="$flags" -DCMAKE_CXX_FLAGS="$flags"
+      - name: Build the fuzz targets
+        run: cmake --build build-fuzz --target pp_fuzz_targets -j 4
+      - name: Run them
+        run: ctest --test-dir build-fuzz -L fuzz --output-on-failure --no-tests=error -j 4
+
+  # The unit tests under ASan and UBSan (clang, Linux; the org's sanitizer job, pp-specs cpp-source-layout CS027): a
+  # read past a buffer or an overflow in a decoder fails here, not in a customer's app.
+  sanitizers:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure (clang, ASan, UBSan)
+        env:
+          CC: clang
+          CXX: clang++
+        run: |
+          flags="-fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer"
+          cmake -S . -B build-san -DCMAKE_BUILD_TYPE=RelWithDebInfo -DPP_BANK_BUILD_TESTS=ON \
+            -DCMAKE_C_FLAGS="$flags" -DCMAKE_CXX_FLAGS="$flags"
+      - name: Build
+        run: cmake --build build-san -j 4 --target pp_bank_all
+      - name: Test
+        env:
+          ASAN_OPTIONS: detect_leaks=1:abort_on_error=1
+          UBSAN_OPTIONS: print_stacktrace=1
+        run: ctest --test-dir build-san --output-on-failure --no-tests=error -j 4
+
+  # Another project adds this repository the documented way (docs/BUILD.md; pp-specs cpp-source-layout CS019).
+  consumer:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure and build the consumer
+        run: |
+          cmake -S cmake/consumers/basic -B build-consumer -DCMAKE_BUILD_TYPE=Release
+          cmake --build build-consumer -j 2 --target pp_bank_consumer
+          ./build-consumer/pp_bank_consumer
+      - name: Configure it with this repository's tests on
+        run: cmake -S cmake/consumers/basic -B build-consumer-tests -DCMAKE_BUILD_TYPE=Release -DPP_BANK_BUILD_TESTS=ON
+
+  # The one check branch protection requires: every job passed or was skipped as planned. A build the changes job skips
+  # reports no check of its own (a docs-only PR builds nothing, a scripts-only one Linux alone), so branch protection
+  # asks for this one instead of each build.
+  required:
+    needs: [format, changes, build, sanitizers, fuzz, consumer]
+    if: always()
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Every job passed or was skipped
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+          CHANGES: ${{ needs.changes.result }}
+          PLANNED: ${{ needs.changes.outputs.build_os }}
+          BUILD: ${{ needs.build.result }}
+        run: |
+          echo "$RESULTS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
+          echo "$RESULTS" | jq -e 'to_entries | all(.value.result == "success" or .value.result == "skipped")' >/dev/null
+          # A build was planned yet skipped: a skip passed down where none was meant.
+          if [ "$CHANGES" = success ] && [ "$PLANNED" != '[]' ] && [ "$BUILD" = skipped ]; then
+            echo "::error::a build was planned ($PLANNED) but the build job was skipped"
+            exit 1
+          fi
