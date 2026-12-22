@@ -3,7 +3,6 @@
 
 #include "ledger/ledger/Account.h"
 #include "ledger/ledger/Ledger.h"
-#include "ledger/ledger/ProgramAccount.h"
 
 #include "common/ResultOrError.hpp"
 
@@ -38,13 +37,16 @@ struct ChainStatus {
   std::string stop;
 };
 
-/** A program account, proven against a checked block; no wallet and no account when none is there. */
-struct ProvenProgram {
+/** An account proven against a checked block: none (no wallet) when it isn't there. */
+struct ProvenAccount {
+  /** The block the proof is against, and its slot and epoch: what "final" and "in force" are measured at. */
   uint64_t block{0};
+  uint64_t slot{0};
+  uint64_t epoch{0};
   /** Its balances, as the proof's leaf holds them. */
   std::optional<ledger::Wallet> wallet;
-  /** Its program, terms and state: the attachment that hashes to the leaf's. */
-  std::optional<ledger::ProgramAccount> account;
+  /** Its attachment (`UserAccount.meta`), which hashes to the leaf's: a program's state, the chain's config. */
+  std::string attachment;
 };
 
 /** What a send came to. */
@@ -78,8 +80,8 @@ public:
    * hash and linked to the next, the chain up to that tip. Above that tip, none.
    */
   virtual Roe<std::vector<ledger::Ledger::ChainNode>> blocks(uint64_t from, size_t limit) = 0;
-  /** Program account `id`, by its account proof and its attachment's hash. */
-  virtual Roe<ProvenProgram> program(uint64_t id) = 0;
+  /** Account `id`, by its account proof and its attachment's hash. */
+  virtual Roe<ProvenAccount> account(uint64_t id) = 0;
   /** Sends a signed record (its packed bytes), as they are: never re-signed here. */
   virtual SendResult send(const std::string& record) = 0;
 };

@@ -1,7 +1,9 @@
 # The bank's view of the chain (projects/ledger DESIGN § 1): pp-ledger's client with its checks, behind ChainView.
 add_library(pp_bank_chain STATIC
   ClientChainView.cpp
-  LinkedRun.cpp)
+  Follower.cpp
+  LinkedRun.cpp
+  Proven.cpp)
 # The binary's internals, like the host: no pp:: alias, no install interface.
 target_include_directories(pp_bank_chain PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>)
 target_link_libraries(pp_bank_chain PUBLIC pp_client pp_chain)

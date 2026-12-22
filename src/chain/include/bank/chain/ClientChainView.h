@@ -25,7 +25,7 @@ public:
 
   Roe<ChainStatus> status() override;
   Roe<std::vector<ledger::Ledger::ChainNode>> blocks(uint64_t from, size_t limit) override;
-  Roe<ProvenProgram> program(uint64_t id) override;
+  Roe<ProvenAccount> account(uint64_t id) override;
   SendResult send(const std::string& record) override;
 
 private:

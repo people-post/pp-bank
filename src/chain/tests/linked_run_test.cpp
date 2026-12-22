@@ -2,60 +2,37 @@
 // by reading only what is new, a rewind replaces what is above the meeting point, and a block that is not what its
 // hash says is never taken.
 
+#include "TestChain.h"
+
 #include "bank/chain/LinkedRun.h"
 
-#include "ledger/common/Utilities.h"
-
 #include <gtest/gtest.h>
-
-#include <map>
 
 using namespace pp;
 using namespace pp::bank::chain;
 using Node = ledger::Ledger::ChainNode;
+namespace test_chain = pp::bank::chain::test_chain;
 
 namespace {
 
-/** A chain of blocks hashed as pp-ledger's ChainNode says: SHA-256 of the header. */
-class Relay {
+/** The test chain, counting the blocks read. */
+class Relay : public test_chain::TestChain {
 public:
-  explicit Relay(uint64_t height) { grow(height); }
+  using TestChain::TestChain;
 
-  void grow(uint64_t height, uint64_t salt = 0) {
-    for (uint64_t h = blocks_.empty() ? 0 : blocks_.rbegin()->first + 1; h <= height; ++h) {
-      Node node;
-      node.block.index = h;
-      node.block.timestamp = static_cast<int64_t>(1000 + h + salt * 7);
-      node.block.slot = h + salt;
-      node.block.previousHash = h == 0 ? std::string(32, '\0') : blocks_.at(h - 1).hash;
-      node.hash = ledger::utl::sha256Raw(node.block.headerToString());
-      blocks_[h] = node;
-    }
-  }
-  /** Drops the blocks above `kept` and makes others in their place, up to `height`. */
-  void rewind(uint64_t kept, uint64_t height) {
-    blocks_.erase(blocks_.upper_bound(kept), blocks_.end());
-    grow(height, 1);
-  }
-  uint64_t tip() const { return blocks_.rbegin()->first; }
-  const std::string& hash(uint64_t h) const { return blocks_.at(h).hash; }
-  Node& at(uint64_t h) { return blocks_.at(h); }
+  const std::string& hash(uint64_t h) const { return at(h).hash; }
 
   LinkedRun::Fetch fetch() {
     return [this](uint64_t h) -> pp::bank::chain::Roe<Node> {
       ++reads;
-      const auto it = blocks_.find(h);
-      if (it == blocks_.end()) {
+      if (h > tip()) {
         return RoeErrorBase("no block");
       }
-      return it->second;
+      return at(h);
     };
   }
 
   int reads{0};
-
-private:
-  std::map<uint64_t, Node> blocks_;
 };
 
 TEST(LinkedRunTest, ATipIsJoinedByReadingOnlyWhatIsNew) {

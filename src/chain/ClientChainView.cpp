@@ -159,7 +159,7 @@ Roe<ledger::Ledger::Block> ClientChainView::checkedBlock(uint64_t height) {
   return std::move(node.value().block);
 }
 
-Roe<ProvenProgram> ClientChainView::program(uint64_t id) {
+Roe<ProvenAccount> ClientChainView::account(uint64_t id) {
   const std::string what = "account " + std::to_string(id);
   auto proof = client_.fetchAccountProof(id);
   if (!proof) {
@@ -185,8 +185,10 @@ Roe<ProvenProgram> ClientChainView::program(uint64_t id) {
   if (!proven) {
     return failed(what, proven.error().message);
   }
-  ProvenProgram out;
+  ProvenAccount out;
   out.block = proven.value().blockId;
+  out.slot = block.value().slot;
+  out.epoch = block.value().epoch;
   if (!proven.value().wallet) {
     return out;
   }
@@ -195,15 +197,10 @@ Roe<ProvenProgram> ClientChainView::program(uint64_t id) {
   if (!account) {
     return failed(what, account.error().message);
   }
-  const std::string& meta = account.value().meta;
-  if (ledger::AccountBuffer::attachmentHashOf(meta) != proven.value().attachmentHash) {
+  if (ledger::AccountBuffer::attachmentHashOf(account.value().meta) != proven.value().attachmentHash) {
     return failed(what, "it changed after block " + std::to_string(out.block) + ", ask again");
   }
-  ledger::ProgramAccount program;
-  if (!ledger::ProgramAccount::isAttachment(meta) || !program.ltsFromString(meta)) {
-    return failed(what, "not a program account");
-  }
-  out.account = std::move(program);
+  out.attachment = std::move(account.value().meta);
   return out;
 }
 
