@@ -305,6 +305,32 @@ ResultOrError<CloseEffect, RoeErrorBase> Bank::closePeriod(uint64_t due, uint64_
   return decided.value();
 }
 
+ResultOrError<RecordEffect, RoeErrorBase> Bank::recordBuilt(RecordKind kind, std::string object, std::string bytes,
+                                                            int64_t untilSec) {
+  auto decided = book_.decideRecord(kind, std::move(object), std::move(bytes), untilSec);
+  if (!decided) {
+    return decided.error();
+  }
+  if (auto written = journal_->append(decided.value()); !written) {
+    return written.error();
+  }
+  book_.apply(decided.value());
+  return decided.value();
+}
+
+ResultOrError<SettledEffect, RoeErrorBase> Bank::recordSettled(uint64_t id, SettledEffect::Outcome outcome,
+                                                               uint64_t height) {
+  auto decided = book_.decideSettled(id, outcome, height);
+  if (!decided) {
+    return decided.error();
+  }
+  if (auto written = journal_->append(decided.value()); !written) {
+    return written.error();
+  }
+  book_.apply(decided.value());
+  return decided.value();
+}
+
 ResultOrError<void, RoeErrorBase> Bank::commit(EntryEffect& effect) {
   if (auto signedOk = sign(effect); !signedOk) {
     return signedOk;

@@ -7,6 +7,7 @@ add_library(pp_bank_chain STATIC
   LinkedRun.cpp
   Proven.cpp
   Records.cpp
+  Returns.cpp
   programs/Series.cpp
   programs/Vault.cpp)
 # The binary's internals, like the host: no pp:: alias, no install interface.

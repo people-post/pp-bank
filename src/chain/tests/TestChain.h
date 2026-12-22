@@ -107,6 +107,11 @@ inline ProvenAccount genesisWith(uint64_t slotDuration, uint64_t finalitySeconds
   ledger::GenesisAccountMeta meta;
   meta.config.slotDuration = slotDuration;
   meta.config.finalitySeconds = finalitySeconds;
+  // What a record needs (Records.h): the network, a window, fees by size.
+  meta.config.networkId = "testnet";
+  meta.config.maxValidationTimespanSeconds = 3600;
+  meta.config.maxCustomMetaSize = 4096;
+  meta.config.minFeeCoefficients = {1, 1, 1};
   if (pending) {
     meta.hasPending = true;
     meta.pending.activationEpoch = 9;

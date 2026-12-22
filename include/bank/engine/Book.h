@@ -13,6 +13,7 @@
 
 #include <cstdint>
 #include <map>
+#include <set>
 #include <optional>
 #include <string>
 #include <variant>
@@ -200,6 +201,14 @@ struct CloseEffect {
   bool operator==(const CloseEffect&) const = default;
 };
 
+/** A deposit's return the bank owes (projects/ledger DESIGN § 2): down to `keep`, what it credited (PG050). */
+struct OwedReturn {
+  uint64_t deposit{0};
+  uint64_t keep{0};
+
+  bool operator==(const OwedReturn&) const = default;
+};
+
 using Effect =
     std::variant<OpenEffect, EntryEffect, RecordEffect, SettledEffect, RefEffect, DepositEffect, CloseEffect>;
 
@@ -303,6 +312,8 @@ public:
   uint64_t depositsFrom() const { return depositsFrom_; }
   /** Deposit `number` as the bank accounted for it, or nothing. */
   const DepositEffect* deposit(uint64_t number) const;
+  /** The returns owed whose record is not in a block, by deposit number. */
+  std::vector<OwedReturn> returnsOwed() const;
   /** The records sent and not yet settled, by id. */
   const std::map<uint64_t, RecordEffect>& pendingRecords() const { return pending_; }
   /** The height the record of `id` was included at, or nothing. */
@@ -404,6 +415,8 @@ private:
   std::map<uint64_t, RecordEffect> pending_;
   /** Record id → the height it was included at. */
   std::map<uint64_t, uint64_t> included_;
+  /** The deposits with something to return whose return is not in a block. */
+  std::set<uint64_t> owedReturns_;
 };
 
 } // namespace pp::bank::engine

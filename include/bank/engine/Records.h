@@ -2,6 +2,7 @@
 #define PP_BANK_ENGINE_RECORDS_H
 
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <string_view>
 
@@ -40,6 +41,8 @@ uint64_t recordId(RecordKind kind, std::string_view object);
 
 /** A u64 object's bytes (big-endian), for the kinds whose object is a number. */
 std::string objectOf(uint64_t value);
+/** The number a u64 object holds; nothing for one that isn't 8 bytes. */
+std::optional<uint64_t> numberOf(std::string_view object);
 
 } // namespace pp::bank::engine
 

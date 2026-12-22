@@ -714,6 +714,14 @@ ResultOrError<DepositEffect, Refused> Book::decideSeen(const SeenDeposit& d, int
   return effect;
 }
 
+std::vector<OwedReturn> Book::returnsOwed() const {
+  std::vector<OwedReturn> out;
+  for (const uint64_t number : owedReturns_) {
+    out.push_back(OwedReturn{number, deposits_.at(number).credited});
+  }
+  return out;
+}
+
 std::optional<uint64_t> Book::includedAt(uint64_t id) const {
   const auto it = included_.find(id);
   return it == included_.end() ? std::nullopt : std::optional<uint64_t>(it->second);
@@ -759,6 +767,9 @@ void Book::apply(const Effect& effect) {
     }
     depositsFrom_ = std::max(depositsFrom_, seen->deposit.number + 1);
     deposits_[seen->deposit.number] = *seen;
+    if (seen->returned() > 0) {
+      owedReturns_.insert(seen->deposit.number);
+    }
     return;
   }
   if (const auto* ref = std::get_if<RefEffect>(&effect)) {
@@ -772,9 +783,19 @@ void Book::apply(const Effect& effect) {
     return;
   }
   if (const auto* settled = std::get_if<SettledEffect>(&effect)) {
-    if (pending_.erase(settled->id) != 0 && settled->outcome == SettledEffect::Outcome::Included) {
-      included_.emplace(settled->id, settled->height);
+    const auto it = pending_.find(settled->id);
+    if (it == pending_.end()) {
+      return;
     }
+    if (settled->outcome == SettledEffect::Outcome::Included) {
+      included_.emplace(settled->id, settled->height);
+      if (it->second.kind == RecordKind::Return) {
+        if (const auto number = numberOf(it->second.object)) {
+          owedReturns_.erase(*number);
+        }
+      }
+    }
+    pending_.erase(it);
     return;
   }
   if (const auto* open = std::get_if<OpenEffect>(&effect)) {

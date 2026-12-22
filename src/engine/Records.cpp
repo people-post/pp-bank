@@ -25,4 +25,15 @@ std::string objectOf(uint64_t value) {
   return out.take();
 }
 
+std::optional<uint64_t> numberOf(std::string_view object) {
+  if (object.size() != 8) {
+    return std::nullopt;
+  }
+  uint64_t value = 0;
+  for (const char c : object) {
+    value = (value << 8) | static_cast<uint8_t>(c);
+  }
+  return value;
+}
+
 } // namespace pp::bank::engine

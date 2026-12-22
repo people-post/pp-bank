@@ -149,6 +149,34 @@ constexpr int64_t IN_0 = 50'000;
 constexpr int64_t IN_1 = 150'000;
 constexpr int64_t IN_2 = 250'000;
 
+TEST_F(DepositsSeenTest, AReturnIsOwedUntilItsRecordIsInABlock) {
+  const std::string ref = referenceFor('\x61');
+  take(book.decideSeen(seen(0, 6000, ref), 10).value());
+  take(book.decideSeen(seen(1, 70, std::string(32, 'z')), 10).value());
+  take(book.decideSeen(seen(2, 1, std::string(32, 'z')), 10).value());
+  EXPECT_EQ(book.returnsOwed(), (std::vector<OwedReturn>{{0, 5000}, {1, 0}, {2, 0}})) << "down to what it credited";
+
+  // A record pending isn't a return made; a dead one leaves it owed; one in a block settles it.
+  auto sent = book.decideRecord(RecordKind::Return, objectOf(1), "bytes", 1'000);
+  ASSERT_TRUE(sent);
+  take(sent.value());
+  EXPECT_EQ(book.returnsOwed().size(), 3u);
+  take(book.decideSettled(sent.value().id, SettledEffect::Outcome::Dead, 0).value());
+  EXPECT_EQ(book.returnsOwed().size(), 3u);
+  auto again = book.decideRecord(RecordKind::Return, objectOf(1), "bytes2", 2'000);
+  ASSERT_TRUE(again) << "a dead one is built again";
+  take(again.value());
+  take(book.decideSettled(again.value().id, SettledEffect::Outcome::Included, 77).value());
+  EXPECT_EQ(book.returnsOwed(), (std::vector<OwedReturn>{{0, 5000}, {2, 0}}));
+  EXPECT_EQ(book.includedAt(again.value().id), std::optional<uint64_t>(77));
+
+  Book replayed = makeBook();
+  for (const Effect& effect : log) {
+    replayed.apply(decodeEffect(encodeEffect(effect)).value());
+  }
+  EXPECT_EQ(replayed.returnsOwed(), book.returnsOwed()) << "kept by the journal";
+}
+
 TEST(CloseGateTest, WithoutTheChainPeriodsFollowTheClock) {
   Book book = makeBook();
   EXPECT_EQ(book.bookPeriod(IN_1), std::optional<uint64_t>(1));

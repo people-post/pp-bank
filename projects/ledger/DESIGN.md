@@ -117,6 +117,15 @@ challenge answered) and the pieces above, which run only on the primary.
   them again (a node that rewinds starts with an empty pool), so a commitment re-sent by anyone could land without a
   return that was only in a dropped block. A final return can't be dropped (only the operators' emergency reaches
   final blocks), so waiting for finality closes the gap with nothing from the chain.
+- **A return, sent and settled.** The returns owed are the deposits the bank accounted for with something to return
+  (`amount − credited`), each down to `keep` = what it credited. Each step builds one for every owed return with no
+  record pending or in a block, journals it, and only then sends it; it sends every pending one again, the same bytes.
+  A return settles by the vault, never by a send's answer: a vault proven at block h whose record of the deposit keeps
+  (`left − returning`) no more than `keep` settles it in a block at h; a vault proven at a block whose slot starts
+  after the record's window ends, without that, settles it dead, and the next step builds another (the same id, its
+  old window past). It is final once the finalized height reaches h, and the commitment that counts the deposit waits
+  for that. The chain is read and the record built and sent holding nothing; only the plan, the settling and the
+  journaling go through the bank.
 - **The terms leave room for finality.** A deposit's return is sent once the deposit is final, at the latest as its
   due period starts, and must be final before that period's commitment is due. So the setup refuses series terms
   where the network's finality bound (`finalitySeconds`, on the status) plus a margin exceeds the period plus the

@@ -69,6 +69,13 @@ public:
   ResultOrError<DepositEffect, RoeErrorBase> depositSeen(const SeenDeposit& deposit, int64_t nowMs);
   /** Closes the first open period (Book::decideClose), journaled: the vault read at `readSlot` counts `due`. */
   ResultOrError<CloseEffect, RoeErrorBase> closePeriod(uint64_t due, uint64_t readSlot, int64_t nowMs);
+  /** A record built, journaled before its first send (Book::decideRecord): its bytes are sent as they are until it
+   * settles. */
+  ResultOrError<RecordEffect, RoeErrorBase> recordBuilt(RecordKind kind, std::string object, std::string bytes,
+                                                        int64_t untilSec);
+  /** A pending record settled, journaled: in a block at `height`, or dead (Book::decideSettled). */
+  ResultOrError<SettledEffect, RoeErrorBase> recordSettled(uint64_t id, SettledEffect::Outcome outcome,
+                                                           uint64_t height);
 
   /** The audience its calls are signed for: the transport PeerId a host serves it under. */
   const std::string& audience() const { return config_.audience; }
