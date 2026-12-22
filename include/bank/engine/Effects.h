@@ -11,7 +11,7 @@
 /**
  * An effect's bytes, as the journal keeps it and a standby is fed it: the bank's own, never on the wire to customers.
  * pp's binary forms (big-endian integers, `LenBytes`); the first byte names the kind: 1 an account opened, 2 an entry,
- * 3 a record to send, 4 a record settled, 5 a deposit reference, 6 a deposit accounted for.
+ * 3 a record to send, 4 a record settled, 5 a deposit reference, 6 a deposit accounted for, 7 a period closed.
  */
 namespace pp::bank::engine {
 

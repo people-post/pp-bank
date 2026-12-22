@@ -47,6 +47,9 @@ Answer refusalAnswer(const Refused& refused) {
     body.set("debited", decimal(refused.debited));
     body.set("last_auth", base64Url(refused.lastAuth));
   }
+  if (refused.code == Refusal::Busy && refused.retryAfterS > 0) {
+    body.set("retry_after_s", decimal(refused.retryAfterS));
+  }
   return Answer{contract::statusOf(refused.code), common::DumpJson(body)};
 }
 
@@ -137,7 +140,7 @@ Answer Bank::signedCall(CallName name, std::string_view body, int64_t nowMs) {
     return refusal(Refusal::BankUpgradeRequired, "an unknown critical entry");
   }
 
-  const auto period = book_.periods().periodAt(nowMs);
+  const auto period = book_.bookPeriod(nowMs);
   if (!period) {
     return refusal(Refusal::Busy, "before the series' first period");
   }

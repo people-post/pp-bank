@@ -273,9 +273,15 @@ ResultOrError<OpenEffect, Refused> Book::decideOpen(const contract::SignedCall& 
 }
 
 ResultOrError<EntryEffect, Refused> Book::decideEntry(const contract::SignedCall& call, int64_t nowMs) const {
-  const auto period = periods_.periodAt(nowMs);
+  const auto period = bookPeriod(nowMs);
   if (!period) {
     return refused(Refusal::Busy, "before the series' first period");
+  }
+  if (overdue(nowMs)) {
+    // Nothing is written in the next period before this one's deposits are all in it (DESIGN § 2).
+    Refused wait(Refusal::Busy, "period " + std::to_string(*period) + " is closing: its deposits are being read");
+    wait.retryAfterS = std::max<uint64_t>(1, periods_.clock().slotMs / 1000);
+    return wait;
   }
   const auto p = *period;
   const Account* caller = account(call.account);
@@ -549,7 +555,7 @@ ResultOrError<EntryEffect, Refused> Book::decideEntry(const contract::SignedCall
 
 ResultOrError<EntryEffect, Refused> Book::decideDeposit(const AccountId& id, uint64_t number, uint64_t amount,
                                                         int64_t nowMs) const {
-  const auto period = periods_.periodAt(nowMs);
+  const auto period = bookPeriod(nowMs);
   if (!period || !account(id)) {
     return refused(Refusal::UnknownAccount, "deposit: no account or period");
   }
@@ -571,7 +577,7 @@ ResultOrError<EntryEffect, Refused> Book::decideDeposit(const AccountId& id, uin
 
 std::optional<EntryEffect> Book::dueRelease(uint64_t seq, int64_t nowMs) const {
   const Hold* h = hold(seq);
-  const auto period = periods_.periodAt(nowMs);
+  const auto period = bookPeriod(nowMs);
   if (!h || h->terms.releaseAhead.empty() || h->captured || !period ||
       firstPeriodAfter(h->terms.expirySlot) != period) {
     return std::nullopt;
@@ -636,6 +642,41 @@ RefChoice Book::decideRef(const contract::AccountId& id, const std::string& nonc
   return {reference, nonce, RefEffect{id, nonce, reference}};
 }
 
+std::optional<uint64_t> Book::bookPeriod(int64_t nowMs) const {
+  const auto period = periods_.periodAt(nowMs);
+  if (!period || !config_.closesByChain) {
+    return period;
+  }
+  return std::min(*period, firstOpen());
+}
+
+bool Book::overdue(int64_t nowMs) const {
+  const auto period = periods_.periodAt(nowMs);
+  return config_.closesByChain && period && *period > firstOpen();
+}
+
+std::optional<uint64_t> Book::closedDeposits(uint64_t period) const {
+  const auto it = closed_.find(period);
+  return it == closed_.end() ? std::nullopt : std::optional<uint64_t>(it->second);
+}
+
+ResultOrError<CloseEffect, Refused> Book::decideClose(uint64_t due, uint64_t readSlot, int64_t nowMs) const {
+  const uint64_t p = firstOpen();
+  const auto now = periods_.periodAt(nowMs);
+  const auto start = periods_.startOf(p);
+  if (!config_.closesByChain || !now || *now <= p || !start) {
+    return refused(Refusal::InvalidRequest, "close: period " + std::to_string(p) + " has not ended");
+  }
+  if (readSlot < *start) {
+    return refused(Refusal::Busy, "close: the vault was read before period " + std::to_string(p) + " started");
+  }
+  if (due > depositsFrom_) {
+    return refused(Refusal::Busy, "close: deposits " + std::to_string(depositsFrom_) + " to " +
+                                      std::to_string(due - 1) + " are due in period " + std::to_string(p));
+  }
+  return CloseEffect{p, depositsFrom_};
+}
+
 const DepositEffect* Book::deposit(uint64_t number) const {
   const auto it = deposits_.find(number);
   return it == deposits_.end() ? nullptr : &it->second;
@@ -656,7 +697,7 @@ ResultOrError<DepositEffect, Refused> Book::decideSeen(const SeenDeposit& d, int
     return effect;
   }
   effect.account = ref->account;
-  const auto period = periods_.periodAt(nowMs);
+  const auto period = bookPeriod(nowMs);
   if (!period) {
     return refused(Refusal::Busy, "deposit: before the series' first period");
   }
@@ -702,6 +743,11 @@ ResultOrError<SettledEffect, RoeErrorBase> Book::decideSettled(uint64_t id, Sett
 }
 
 void Book::apply(const Effect& effect) {
+  if (const auto* close = std::get_if<CloseEffect>(&effect)) {
+    lastClosed_ = close->period;
+    closed_[close->period] = close->deposits;
+    return;
+  }
   if (const auto* seen = std::get_if<DepositEffect>(&effect)) {
     if (seen->credit) {
       apply(Effect(*seen->credit));

@@ -41,6 +41,12 @@ struct BookConfig {
   uint64_t openPeriod{0};
   /** How many deposit references an account may hold open and unused (CALLS `deposit_ref`, `describe`'s). */
   uint64_t openRefs{4};
+  /**
+   * Bound to the ledger: a period closes only by a close effect, once its deposits are read (projects/ledger DESIGN
+   * § 2); until then the book stays in it and calls that write an entry wait `busy`. Off before the binding: periods
+   * follow the clock alone.
+   */
+  bool closesByChain{false};
 
   uint64_t feeOf(contract::CallName call) const;
 };
@@ -182,7 +188,20 @@ struct DepositEffect {
   bool operator==(const DepositEffect&) const = default;
 };
 
-using Effect = std::variant<OpenEffect, EntryEffect, RecordEffect, SettledEffect, RefEffect, DepositEffect>;
+/**
+ * Period `period` closed (projects/ledger DESIGN § 2): its deposits were read from a vault proven at or after its start,
+ * and every one due before it (`vault::dueBefore`) is accounted for. Its commitment counts `deposits`, every deposit
+ * the bank had accounted for then.
+ */
+struct CloseEffect {
+  uint64_t period{0};
+  uint64_t deposits{0};
+
+  bool operator==(const CloseEffect&) const = default;
+};
+
+using Effect =
+    std::variant<OpenEffect, EntryEffect, RecordEffect, SettledEffect, RefEffect, DepositEffect, CloseEffect>;
 
 /** A deposit reference the bank keeps: only its account can open it, so a deposit is credited by it. */
 struct DepositRef {
@@ -209,6 +228,8 @@ struct Refused : RoeErrorBase {
   uint64_t amount{0};
   uint64_t debited{0};
   std::string lastAuth;
+  /** `busy`: when to try again, in seconds; 0: not said. */
+  uint64_t retryAfterS{0};
 };
 
 struct Account {
@@ -267,6 +288,17 @@ public:
   const std::string& headHash() const { return headHash_; }
   /** The deposit reference `reference` handed out, or nothing. */
   const DepositRef* depositRef(const std::string& reference) const;
+  /**
+   * The period the book writes in at `nowMs`: the clock's, held at the first period not closed while it closes by the
+   * chain. None before the series' first.
+   */
+  std::optional<uint64_t> bookPeriod(int64_t nowMs) const;
+  /** The clock is past a period the book has not closed: calls that write an entry wait. */
+  bool overdue(int64_t nowMs) const;
+  /** The first period not closed (by the chain). */
+  uint64_t firstOpen() const { return lastClosed_ ? *lastClosed_ + 1 : config_.openPeriod; }
+  /** The deposits period `period`'s commitment counts, once closed. */
+  std::optional<uint64_t> closedDeposits(uint64_t period) const;
   /** The next deposit number the vault's deposits are read from. */
   uint64_t depositsFrom() const { return depositsFrom_; }
   /** Deposit `number` as the bank accounted for it, or nothing. */
@@ -301,6 +333,11 @@ public:
    * the call's own rules (CALLS § Calls that lower a leaf).
    */
   ResultOrError<EntryEffect, Refused> decideEntry(const contract::SignedCall& call, int64_t nowMs) const;
+  /**
+   * Closes the first open period, its end past at `nowMs`, once the vault was read at `readSlot`, at or after its start,
+   * and the `due` deposits `vault::dueBefore` counts for it are all accounted for.
+   */
+  ResultOrError<CloseEffect, Refused> decideClose(uint64_t due, uint64_t readSlot, int64_t nowMs) const;
   /** A final deposit read from the vault, the next in order: credited up to the cap, the rest returned. */
   ResultOrError<DepositEffect, Refused> decideSeen(const SeenDeposit& deposit, int64_t nowMs) const;
   /** A deposit credited to an account's leaf (phase 3's follower; tests in phase 2). */
@@ -361,6 +398,8 @@ private:
   /** Raw Account ID → its references, in the order handed out. */
   std::map<std::string, std::vector<std::string>> refsOf_;
   uint64_t depositsFrom_{0};
+  std::optional<uint64_t> lastClosed_;
+  std::map<uint64_t, uint64_t> closed_;
   std::map<uint64_t, DepositEffect> deposits_;
   std::map<uint64_t, RecordEffect> pending_;
   /** Record id → the height it was included at. */

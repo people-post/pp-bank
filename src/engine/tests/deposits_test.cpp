@@ -141,3 +141,65 @@ TEST_F(DepositsSeenTest, ADepositEffectThatDoesNotAddUpIsRefused) {
 }
 
 } // namespace
+
+namespace {
+
+// Periods are 100 s: period 0 is [0, 100 s), period 1 [100 s, 200 s).
+constexpr int64_t IN_0 = 50'000;
+constexpr int64_t IN_1 = 150'000;
+constexpr int64_t IN_2 = 250'000;
+
+TEST(CloseGateTest, WithoutTheChainPeriodsFollowTheClock) {
+  Book book = makeBook();
+  EXPECT_EQ(book.bookPeriod(IN_1), std::optional<uint64_t>(1));
+  EXPECT_FALSE(book.overdue(IN_2));
+  EXPECT_FALSE(book.decideClose(0, 500, IN_1));
+}
+
+TEST(CloseGateTest, APeriodClosesOnceItsDueDepositsAreIn) {
+  Book book = makeBook(SERIES, true);
+  const Person alice = person('\x21');
+  book.apply(book.decideOpen(call(alice, OpenFields{std::string(1, '\x01') + alice.publicKey, filled('\x31'), ""}), 0)
+                 .value());
+  EXPECT_EQ(book.bookPeriod(IN_0), std::optional<uint64_t>(0));
+  EXPECT_FALSE(book.overdue(IN_0));
+  EXPECT_FALSE(book.decideClose(0, 50, IN_0)) << "period 0 has not ended";
+
+  // The clock is in period 1; the book stays in 0 and entries wait.
+  EXPECT_EQ(book.bookPeriod(IN_1), std::optional<uint64_t>(0));
+  EXPECT_TRUE(book.overdue(IN_1));
+  auto waits =
+      book.decideEntry(call(alice, pp::bank::contract::TransferFields{"t", alice.id, 1, filled('\x61'), ""}), IN_1);
+  ASSERT_FALSE(waits);
+  EXPECT_EQ(waits.error().code, pp::bank::contract::Refusal::Busy);
+  EXPECT_EQ(waits.error().retryAfterS, 1u);
+
+  // The vault counts deposit 0 due (the rule is the vault's; here only its count).
+  auto early = book.decideClose(1, 120, IN_1);
+  ASSERT_FALSE(early);
+  EXPECT_NE(early.error().message.find("deposits 0 to 0 are due"), std::string::npos);
+  auto ref = book.decideRef(alice.id, filled('\x61'));
+  book.apply(*ref.keep);
+  book.apply(book.decideSeen(SeenDeposit{0, 900, 10, ref.reference, 400}, IN_1).value());
+  book.apply(book.decideSeen(SeenDeposit{1, 900, 95, ref.reference, 100}, IN_1).value());
+  auto close = book.decideClose(1, 120, IN_1);
+  ASSERT_TRUE(close) << close.error().message;
+  EXPECT_EQ(close.value(), (CloseEffect{0, 2})) << "counts every deposit accounted for, at least the due";
+  EXPECT_EQ(book.balances(alice.id, 0).available, 500u) << "credited in period 0";
+  book.apply(close.value());
+  EXPECT_EQ(book.firstOpen(), 1u);
+  EXPECT_EQ(book.closedDeposits(0), std::optional<uint64_t>(2));
+  EXPECT_EQ(book.bookPeriod(IN_1), std::optional<uint64_t>(1));
+  EXPECT_FALSE(book.overdue(IN_1));
+
+  // Period 1 closes only from a vault read at or after its start.
+  auto before = book.decideClose(2, 99, IN_2);
+  ASSERT_FALSE(before);
+  EXPECT_NE(before.error().message.find("read before period 1 started"), std::string::npos);
+  EXPECT_TRUE(book.decideClose(2, 100, IN_2));
+
+  const Effect effect(close.value());
+  EXPECT_EQ(decodeEffect(encodeEffect(effect)).value(), effect);
+}
+
+} // namespace

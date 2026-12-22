@@ -18,6 +18,7 @@ constexpr uint8_t KIND_RECORD = 3;
 constexpr uint8_t KIND_SETTLED = 4;
 constexpr uint8_t KIND_REF = 5;
 constexpr uint8_t KIND_DEPOSIT = 6;
+constexpr uint8_t KIND_CLOSE = 7;
 /** Every field the effects hold is far below this. */
 constexpr uint64_t MAX_FIELD = uint64_t{1} << 20;
 
@@ -54,6 +55,10 @@ std::string encodeEffect(const Effect& effect) {
   if (const auto* record = std::get_if<RecordEffect>(&effect)) {
     w.u8(KIND_RECORD).u8(static_cast<uint8_t>(record->kind)).lenBytes(record->object).u64(record->id);
     w.lenBytes(record->bytes).u64(static_cast<uint64_t>(record->untilSec));
+    return w.take();
+  }
+  if (const auto* close = std::get_if<CloseEffect>(&effect)) {
+    w.u8(KIND_CLOSE).u64(close->period).u64(close->deposits);
     return w.take();
   }
   if (const auto* seen = std::get_if<DepositEffect>(&effect)) {
@@ -139,6 +144,14 @@ ResultOrError<Effect, RoeErrorBase> decodeEffect(std::string_view bytes) {
     }
     return Effect(RecordEffect{static_cast<RecordKind>(recordKind), std::move(object), id, std::move(bytes),
                                static_cast<int64_t>(until)});
+  }
+  if (kind == KIND_CLOSE) {
+    const auto period = r.u64();
+    const auto deposits = r.u64();
+    if (!r.done()) {
+      return refused("not a period closed");
+    }
+    return Effect(CloseEffect{period, deposits});
   }
   if (kind == KIND_DEPOSIT) {
     DepositEffect seen;
