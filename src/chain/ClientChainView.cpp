@@ -193,14 +193,14 @@ Roe<ProvenAccount> ClientChainView::account(uint64_t id) {
     return out;
   }
   out.wallet = proven.value().wallet;
-  auto account = client_.fetchUserAccount(id);
-  if (!account) {
-    return failed(what, account.error().message);
+  auto user = client_.fetchUserAccount(id);
+  if (!user) {
+    return failed(what, user.error().message);
   }
-  if (ledger::AccountBuffer::attachmentHashOf(account.value().meta) != proven.value().attachmentHash) {
+  if (ledger::AccountBuffer::attachmentHashOf(user.value().meta) != proven.value().attachmentHash) {
     return failed(what, "it changed after block " + std::to_string(out.block) + ", ask again");
   }
-  out.attachment = std::move(account.value().meta);
+  out.attachment = std::move(user.value().meta);
   return out;
 }
 

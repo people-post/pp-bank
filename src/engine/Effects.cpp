@@ -135,14 +135,14 @@ ResultOrError<Effect, RoeErrorBase> decodeEffect(std::string_view bytes) {
     const auto recordKind = r.u8();
     auto object = r.lenBytes(MAX_FIELD);
     const auto id = r.u64();
-    auto bytes = r.lenBytes(MAX_FIELD);
+    auto signedBytes = r.lenBytes(MAX_FIELD);
     const auto until = r.u64();
     if (!r.done() || !knownRecordKind(recordKind) || until == 0 ||
         until > static_cast<uint64_t>(std::numeric_limits<int64_t>::max()) ||
         id != recordId(static_cast<RecordKind>(recordKind), object)) {
       return refused("not a record");
     }
-    return Effect(RecordEffect{static_cast<RecordKind>(recordKind), std::move(object), id, std::move(bytes),
+    return Effect(RecordEffect{static_cast<RecordKind>(recordKind), std::move(object), id, std::move(signedBytes),
                                static_cast<int64_t>(until)});
   }
   if (kind == KIND_CLOSE) {
