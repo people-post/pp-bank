@@ -78,6 +78,8 @@ public:
   /** Journals the follower's step (projects/ledger DESIGN § 2, "Answers, step by step"). */
   ResultOrError<FollowedEffect, RoeErrorBase> followed(uint64_t height, std::string hash,
                                                        std::vector<uint64_t> challenges);
+  /** Journals that the bank closes with period `last` (projects/ledger DESIGN § 2, "Closing, step by step"). */
+  ResultOrError<ClosingEffect, RoeErrorBase> closing(uint64_t last, int64_t nowMs);
   /** Journals that challenge `account` is no longer open. */
   ResultOrError<ChallengeEndedEffect, RoeErrorBase> challengeEnded(uint64_t account);
   /** A pending record settled, journaled: in a block at `height`, or dead (Book::decideSettled). */

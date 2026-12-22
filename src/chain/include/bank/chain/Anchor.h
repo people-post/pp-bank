@@ -45,6 +45,8 @@ struct AnchorRead {
    * `state.next` needs (PG046): the series refuses that commitment, so none is built. Empty when each can.
    */
   std::string rentShort;
+  /** The same for a final commitment of `state.next`, its bound its slot, the release delay and the check window. */
+  std::string rentShortFinal;
 };
 
 /** What the book says to do with what was read, taken under the bank's lock. */
@@ -58,6 +60,8 @@ struct AnchorPlan {
   /** The closed period to commit, when one is due and none is pending; and the deposits its close counted. */
   std::shared_ptr<const engine::ClosedPeriod> period;
   uint64_t deposits{0};
+  /** It is the closing period's: the series' last commitment. */
+  bool final{false};
 };
 
 /** The commitment built from a plan's period, signed, holding nothing; or why the bank stops. */

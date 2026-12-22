@@ -25,6 +25,7 @@ constexpr uint8_t KIND_ENTRY = 8;
 constexpr uint8_t KIND_WITHDRAWN = 9;
 constexpr uint8_t KIND_FOLLOWED = 10;
 constexpr uint8_t KIND_CHALLENGE_ENDED = 11;
+constexpr uint8_t KIND_CLOSING = 12;
 /** The most challenges one follower step journals: a step reads a bounded run of blocks. */
 constexpr uint64_t MAX_CHALLENGES = 1 << 16;
 /** Every field the effects hold is far below this. */
@@ -81,6 +82,10 @@ std::string encodeEffect(const Effect& effect) {
   }
   if (const auto* ended = std::get_if<ChallengeEndedEffect>(&effect)) {
     w.u8(KIND_CHALLENGE_ENDED).u64(ended->account);
+    return w.take();
+  }
+  if (const auto* closing = std::get_if<ClosingEffect>(&effect)) {
+    w.u8(KIND_CLOSING).u64(closing->last);
     return w.take();
   }
   if (const auto* close = std::get_if<CloseEffect>(&effect)) {
@@ -194,6 +199,13 @@ ResultOrError<Effect, RoeErrorBase> decodeEffect(std::string_view bytes) {
       return refused("not a follower's step");
     }
     return Effect(std::move(followed));
+  }
+  if (kind == KIND_CLOSING) {
+    const auto last = r.u64();
+    if (!r.done()) {
+      return refused("not a closing");
+    }
+    return Effect(ClosingEffect{last});
   }
   if (kind == KIND_CHALLENGE_ENDED) {
     const auto account = r.u64();

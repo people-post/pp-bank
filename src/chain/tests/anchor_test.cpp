@@ -282,6 +282,15 @@ TEST_F(AnchorTest, AnAccountsProofOfACommittedPeriodRebuildsToItsRoot) {
   EXPECT_EQ(send(alice, ProofFields{1}).status, 503) << "not committed yet";
 }
 
+TEST_F(AnchorTest, TheClosingPeriodsCommitmentIsTheFinalOne) {
+  ASSERT_TRUE(bank->closing(0, IN_0));
+  ASSERT_NO_FATAL_FAILURE(closeZero());
+  const auto first = step();
+  ASSERT_TRUE(first.built.commitment) << first.plan.waits << first.plan.stop;
+  EXPECT_TRUE(first.built.commitment->final);
+  EXPECT_TRUE(first.plan.final);
+}
+
 TEST_F(AnchorTest, AnotherRootThanTheBanksIsAStop) {
   ASSERT_NO_FATAL_FAILURE(closeZero());
   const auto first = step();

@@ -29,15 +29,22 @@ namespace {
 /**
  * Why the series' `commit` of `read.state.next` would be refused for rent (pp-ledger Series.cpp, PG046): the series,
  * its bond and its vault each pay their rent from the proven slot through the series' windows, under every config in
- * force. Checked at the proven slot, which asks at least what any later landing slot does. Empty when they can.
+ * force. Checked at the proven slot, which asks at least what any later landing slot does. A final commitment's bound
+ * is its own slot plus the bond's release delay and check window (PG047 (5)): checked at the latest it can land, its
+ * record's window past the proven slot. Empty when they can.
  */
-std::string rentShortOf(const AnchorRead& read, uint64_t checkWindowSlots,
+std::string rentShortOf(const AnchorRead& read, bool final, uint64_t releaseDelaySlots, uint64_t checkWindowSlots,
                         const std::pair<ProvenAccount, ledger::ProgramAccount>& seriesRead,
                         const std::pair<ProvenAccount, ledger::ProgramAccount>& bondRead,
                         const std::optional<std::pair<ProvenAccount, ledger::ProgramAccount>>& vaultRead) {
   for (const auto& config : read.rules.configs) {
     const ledger::program::Network network = networkOf(config);
-    const auto until = series::livesThrough(read.terms, read.state.next + 1, checkWindowSlots, network);
+    const uint64_t slotSeconds = std::max<uint64_t>(config.slotDuration, 1);
+    const uint64_t landing =
+        read.slot +
+        (static_cast<uint64_t>(std::max<int64_t>(read.rules.windowSeconds, 0)) + slotSeconds - 1) / slotSeconds;
+    const auto until = final ? std::optional<uint64_t>(landing + releaseDelaySlots + checkWindowSlots)
+                             : series::livesThrough(read.terms, read.state.next + 1, checkWindowSlots, network);
     if (!until) {
       return "the series' windows run past any slot";
     }
@@ -174,7 +181,10 @@ Roe<AnchorRead> Anchor::read() {
     if (!bondTerms) {
       return RoeErrorBase("bond " + std::to_string(out.terms.bond) + ": " + bondTerms.error().message);
     }
-    out.rentShort = rentShortOf(out, bondTerms.value().checkWindowSlots, s.value(), b.value(), vaultRead);
+    const auto& bt = bondTerms.value();
+    out.rentShort = rentShortOf(out, false, bt.releaseDelaySlots, bt.checkWindowSlots, s.value(), b.value(), vaultRead);
+    out.rentShortFinal =
+        rentShortOf(out, true, bt.releaseDelaySlots, bt.checkWindowSlots, s.value(), b.value(), vaultRead);
   }
   return out;
 }
@@ -267,9 +277,12 @@ AnchorPlan Anchor::plan(const engine::Book& book, const AnchorRead& read) {
                std::to_string(read.depositsDue) + " at least";
     return out;
   }
-  if (!read.rentShort.empty()) {
+  // The closing period's commitment is the series' last (DESIGN § 2, "Closing, step by step").
+  out.final = book.closing() && *book.closing() == n;
+  const std::string& rentShort = out.final ? read.rentShortFinal : read.rentShort;
+  if (!rentShort.empty()) {
     // The series would refuse it: an alarm until the operator pays the rent in, then it goes as it is.
-    out.waits = "period " + std::to_string(n) + "'s commitment waits for rent: " + read.rentShort;
+    out.waits = "period " + std::to_string(n) + "'s commitment waits for rent: " + rentShort;
     return out;
   }
   out.period = std::move(closed);
@@ -301,8 +314,8 @@ Roe<AnchorBuilt> Anchor::build(const AnchorRead& read, const AnchorPlan& plan, i
                " the vault holds for it";
     return out;
   }
-  const programs::Commitment c{period.period,       root.hash, root.sum,     tree.value().depth(),
-                               period.lastSequence, false,     plan.deposits};
+  const programs::Commitment c{period.period,       root.hash,  root.sum,     tree.value().depth(),
+                               period.lastSequence, plan.final, plan.deposits};
   auto built = buildRecord(read.rules, genesisHash_, signer_, programs::commitCall(series_, c), nowS);
   if (!built) {
     return RoeErrorBase(what + "'s commitment: " + built.error().message);

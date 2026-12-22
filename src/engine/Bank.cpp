@@ -284,6 +284,9 @@ Answer Bank::signedCall(CallName name, std::string_view body, int64_t nowMs) {
       return ok(out);
     }
     case CallName::DepositRef: {
+      if (book_.closing()) {
+        return refusal(Refusal::Frozen, "deposit_ref: the bank is closing");
+      }
       const auto& f = std::get<contract::DepositRefFields>(call.fields);
       // Kept before it is answered: only the account can open a reference, so a deposit is credited by it.
       auto choice = book_.decideRef(call.account, f.refNonce);
@@ -423,6 +426,21 @@ ResultOrError<FollowedEffect, RoeErrorBase> Bank::followed(uint64_t height, std:
   auto decided = book_.decideFollowed(height, std::move(hash), std::move(challenges));
   if (!decided) {
     return decided.error();
+  }
+  if (auto written = journal_->append(decided.value()); !written) {
+    return written.error();
+  }
+  book_.apply(decided.value());
+  return decided.value();
+}
+
+ResultOrError<ClosingEffect, RoeErrorBase> Bank::closing(uint64_t last, int64_t nowMs) {
+  auto decided = book_.decideClosing(last, nowMs);
+  if (!decided) {
+    return decided.error();
+  }
+  if (book_.closing()) {
+    return decided.value();
   }
   if (auto written = journal_->append(decided.value()); !written) {
     return written.error();

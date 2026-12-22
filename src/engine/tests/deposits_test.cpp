@@ -314,4 +314,77 @@ TEST(CloseGateTest, AnEmptiedLeafStaysWhileTheSeriesKeepsItsLastPeriod) {
   EXPECT_EQ(chain[0], oldKey);
 }
 
+/** A closing bank (projects/ledger DESIGN § 2, "Closing, step by step"): no new money, entries until its last period. */
+class ClosingTest : public ::testing::Test {
+protected:
+  Book book = makeBook(SERIES, true);
+  Person alice = person('\x21');
+  Person bob = person('\x22');
+
+  void SetUp() override {
+    for (const Person* who : {&alice, &bob}) {
+      auto opened =
+          book.decideOpen(call(*who, OpenFields{std::string(1, '\x01') + who->publicKey, filled('\x31'), ""}), 0);
+      ASSERT_TRUE(opened);
+      book.apply(opened.value());
+    }
+    auto choice = book.decideRef(alice.id, filled('\x61'));
+    book.apply(*choice.keep);
+    reference = choice.reference;
+    auto credited = book.decideSeen(SeenDeposit{0, 900, 40, reference, 700}, 10);
+    ASSERT_TRUE(credited);
+    book.apply(credited.value());
+  }
+  ResultOrError<EntryEffect, Refused> transfer(uint64_t credited, int64_t nowMs, char nonce = '\x62') {
+    OwnedLeaf leaf = book.account(alice.id)->leaf;
+    leaf.bringTo(book.firstOpen());
+    return book.decideEntry(call(alice,
+                                 pp::bank::contract::TransferFields{
+                                     std::string("t") + nonce, bob.id, credited, filled(nonce),
+                                     authorize(alice, leaf, credited + 2,
+                                               owned::creditPurposeToClaim(bob.id.bytes(), credited, filled(nonce)))}),
+                            nowMs);
+  }
+  std::string reference;
+};
+
+TEST_F(ClosingTest, NoNewMoneyAndNoEntryPastItsLastPeriod) {
+  ASSERT_FALSE(makeBook().decideClosing(0, 10)) << "a bank bound to no ledger makes no final commitment";
+  auto closing = book.decideClosing(0, 10);
+  ASSERT_TRUE(closing) << closing.error().message;
+  book.apply(closing.value());
+  EXPECT_EQ(book.closing(), std::optional<uint64_t>(0));
+  EXPECT_TRUE(book.decideClosing(0, 10)) << "the same again";
+  EXPECT_FALSE(book.decideClosing(1, 10)) << "once";
+
+  const Person carol = person('\x23');
+  auto open = book.decideOpen(call(carol, OpenFields{std::string(1, '\x01') + carol.publicKey, filled('\x32'), ""}), 0);
+  ASSERT_FALSE(open);
+  EXPECT_EQ(open.error().code, pp::bank::contract::Refusal::Frozen);
+  EXPECT_TRUE(book.decideOpen(call(alice, OpenFields{std::string(1, '\x01') + alice.publicKey, filled('\x31'), ""}), 0))
+      << "an account's open again answers as before";
+
+  auto deposit = book.decideSeen(SeenDeposit{1, 900, 41, reference, 300}, 10);
+  ASSERT_TRUE(deposit);
+  EXPECT_EQ(deposit.value().credited, 0u) << "returned whole";
+  book.apply(deposit.value());
+
+  auto inLast = transfer(100, 10);
+  ASSERT_TRUE(inLast) << inLast.error().message << ": withdrawals and payments go on in its last period";
+  book.apply(inLast.value());
+
+  ASSERT_TRUE(book.decideClose(book.depositsFrom(), 120, 150'000));
+  book.apply(book.decideClose(book.depositsFrom(), 120, 150'000).value());
+  auto after = transfer(50, 150'000, '\x63');
+  ASSERT_FALSE(after);
+  EXPECT_EQ(after.error().code, pp::bank::contract::Refusal::Frozen);
+}
+
+TEST_F(ClosingTest, ItCanEndOnlyWithAPeriodNotYetClosing) {
+  book.apply(book.decideClose(book.depositsFrom(), 120, 150'000).value());
+  EXPECT_FALSE(book.decideClosing(0, 150'000)) << "period 0 closed";
+  EXPECT_TRUE(book.decideClosing(1, 150'000));
+  EXPECT_TRUE(book.decideClosing(5, 150'000)) << "a later one the operator names";
+}
+
 } // namespace

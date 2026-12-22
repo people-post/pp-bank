@@ -108,6 +108,8 @@ TEST(Effects, AFollowerStepAndAnEndedChallengeRoundTrip) {
   EXPECT_FALSE(decodeEffect(encodeEffect(Effect(FollowedEffect{42, "", {}})))) << "a step names its block";
   const Effect ended(ChallengeEndedEffect{91});
   EXPECT_EQ(decodeEffect(encodeEffect(ended)).value(), ended);
+  const Effect closing(ClosingEffect{12});
+  EXPECT_EQ(decodeEffect(encodeEffect(closing)).value(), closing);
 }
 
 TEST(Journal, AppendsReadsAndReplays) {

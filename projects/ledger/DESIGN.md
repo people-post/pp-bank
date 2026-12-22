@@ -27,8 +27,9 @@ a clock or opens a connection of its own.
 | `Setup` | The operator's command line for the chain: make the series, the vault and the bond (in that order, PG047), keep their rent ahead, the final commitment, drain and close the vault, release the bond. |
 
 The engine stays as it is: `Book` decides and applies, the `Journal` keeps effects, the `Standby` follows. Phase 3
-adds effects (a reference issued, a deposit seen and credited, a commitment made, a payout proposed and paid, a
-challenge answered) and the pieces above, which run only on the primary.
+adds effects (a reference issued, a deposit seen and credited, a period closed, a record built and settled, a payout
+withdrawn, the follower's step with the challenges it found, a challenge ended, the bank closing) and the pieces
+above, which run only on the primary.
 
 ## 2. Rules
 

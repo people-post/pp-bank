@@ -273,6 +273,9 @@ ResultOrError<OpenEffect, Refused> Book::decideOpen(const contract::SignedCall& 
     }
     return OpenEffect{call.account, a->publicKey, a->openState, a->openPeriod};
   }
+  if (closing_) {
+    return refused(Refusal::Frozen, "open: the bank is closing");
+  }
   if (keyTaken(claimIds(call.account), f.state, period)) {
     return refused(Refusal::StateReused, "open: the state gives a leaf key the bank has");
   }
@@ -291,6 +294,9 @@ ResultOrError<EntryEffect, Refused> Book::decideEntry(const contract::SignedCall
     return wait;
   }
   const auto p = *period;
+  if (closing_ && p > *closing_) {
+    return refused(Refusal::Frozen, "the bank closed with period " + std::to_string(*closing_));
+  }
   const Account* caller = account(call.account);
   if (!caller) {
     return refused(Refusal::UnknownAccount, "account: not here");
@@ -708,9 +714,10 @@ ResultOrError<DepositEffect, Refused> Book::decideSeen(const SeenDeposit& d, int
   if (!period) {
     return refused(Refusal::Busy, "deposit: before the series' first period");
   }
-  // The cap counts deposits (BA019): up to it, the rest returned; into an account past it, all returned.
+  // The cap counts deposits (BA019): up to it, the rest returned; into an account past it, all returned. A closing
+  // bank takes no new money: all returned.
   const uint64_t has = leafAt(accountRef(ref->account), *period).amount();
-  effect.credited = has >= config_.cap ? 0 : std::min(d.amount, config_.cap - has);
+  effect.credited = closing_ || has >= config_.cap ? 0 : std::min(d.amount, config_.cap - has);
   if (effect.credited > 0) {
     auto credit = decideDeposit(ref->account, d.number, effect.credited, nowMs);
     if (!credit) {
@@ -813,6 +820,26 @@ ResultOrError<FollowedEffect, RoeErrorBase> Book::decideFollowed(uint64_t height
   return FollowedEffect{height, std::move(hash), std::move(challenges)};
 }
 
+ResultOrError<ClosingEffect, RoeErrorBase> Book::decideClosing(uint64_t last, int64_t nowMs) const {
+  if (!config_.closesByChain) {
+    return RoeErrorBase("closing: the bank commits to no ledger");
+  }
+  if (closing_) {
+    if (*closing_ != last) {
+      return RoeErrorBase("closing: the bank closes with period " + std::to_string(*closing_) + " already");
+    }
+    return ClosingEffect{last};
+  }
+  const uint64_t open = firstOpen();
+  const auto now = bookPeriod(nowMs);
+  if (last < open || (now && last < *now)) {
+    return RoeErrorBase("closing: period " + std::to_string(last) +
+                        " has begun to close; the first it can end with is " +
+                        std::to_string(std::max(open, now.value_or(open))));
+  }
+  return ClosingEffect{last};
+}
+
 ResultOrError<ChallengeEndedEffect, RoeErrorBase> Book::decideChallengeEnded(uint64_t account) const {
   if (challenges_.count(account) == 0) {
     return RoeErrorBase("challenge " + std::to_string(account) + " is not open");
@@ -841,6 +868,10 @@ void Book::apply(const Effect& effect) {
   }
   if (const auto* ended = std::get_if<ChallengeEndedEffect>(&effect)) {
     challenges_.erase(ended->account);
+    return;
+  }
+  if (const auto* closing = std::get_if<ClosingEffect>(&effect)) {
+    closing_ = closing->last;
     return;
   }
   if (const auto* close = std::get_if<CloseEffect>(&effect)) {

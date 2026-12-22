@@ -276,8 +276,18 @@ struct ChallengeEndedEffect {
   bool operator==(const ChallengeEndedEffect&) const = default;
 };
 
+/**
+ * The bank closes with period `last` (projects/ledger DESIGN § 2, "Closing, step by step"): from now no new account,
+ * reference or deposit credited; after `last`, no entry; `last`'s commitment is the final one.
+ */
+struct ClosingEffect {
+  uint64_t last{0};
+
+  bool operator==(const ClosingEffect&) const = default;
+};
+
 using Effect = std::variant<OpenEffect, EntryEffect, RecordEffect, SettledEffect, RefEffect, DepositEffect, CloseEffect,
-                            WithdrawnEffect, FollowedEffect, ChallengeEndedEffect>;
+                            WithdrawnEffect, FollowedEffect, ChallengeEndedEffect, ClosingEffect>;
 
 /** A deposit reference the bank keeps: only its account can open it, so a deposit is credited by it. */
 struct DepositRef {
@@ -378,6 +388,8 @@ public:
   const std::optional<std::pair<uint64_t, std::string>>& followed() const { return followed_; }
   /** The challenges of the bank's bond still open, by account. */
   const std::set<uint64_t>& challenges() const { return challenges_; }
+  /** The period the bank closes with, once closing. */
+  const std::optional<uint64_t>& closing() const { return closing_; }
   /** Withdrawal `seq` → the vault's payout number, once the vault holds it. */
   const std::map<uint64_t, uint64_t>& withdrawn() const { return withdrawn_; }
   /** The journal's last `seq` (0 before the first) and its hash (zeros before the first). */
@@ -476,6 +488,11 @@ public:
   ResultOrError<FollowedEffect, RoeErrorBase> decideFollowed(uint64_t height, std::string hash,
                                                              std::vector<uint64_t> challenges) const;
   ResultOrError<ChallengeEndedEffect, RoeErrorBase> decideChallengeEnded(uint64_t account) const;
+  /**
+   * Closing with period `last`: not before the period open at `nowMs`, and once only (the same again is the same
+   * effect). Refused for a bank bound to no ledger: it has no final commitment to make.
+   */
+  ResultOrError<ClosingEffect, RoeErrorBase> decideClosing(uint64_t last, int64_t nowMs) const;
   ResultOrError<SettledEffect, RoeErrorBase> decideSettled(uint64_t id, SettledEffect::Outcome outcome,
                                                            uint64_t height) const;
 
@@ -516,6 +533,7 @@ private:
   uint64_t lastStatement_{0};
   std::optional<std::pair<uint64_t, std::string>> followed_;
   std::set<uint64_t> challenges_;
+  std::optional<uint64_t> closing_;
   std::map<std::string, DepositRef> refs_;
   /** Raw Account ID → its references, in the order handed out. */
   std::map<std::string, std::vector<std::string>> refsOf_;
