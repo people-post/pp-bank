@@ -17,6 +17,7 @@ constexpr uint8_t KIND_ENTRY = 2;
 constexpr uint8_t KIND_RECORD = 3;
 constexpr uint8_t KIND_SETTLED = 4;
 constexpr uint8_t KIND_REF = 5;
+constexpr uint8_t KIND_DEPOSIT = 6;
 /** Every field the effects hold is far below this. */
 constexpr uint64_t MAX_FIELD = uint64_t{1} << 20;
 
@@ -55,6 +56,16 @@ std::string encodeEffect(const Effect& effect) {
     w.lenBytes(record->bytes).u64(static_cast<uint64_t>(record->untilSec));
     return w.take();
   }
+  if (const auto* seen = std::get_if<DepositEffect>(&effect)) {
+    const auto& d = seen->deposit;
+    w.u8(KIND_DEPOSIT).u64(d.number).u64(d.sender).u64(d.slot).lenBytes(d.reference).u64(d.amount);
+    putAccount(w, seen->account);
+    w.u64(seen->credited).u8(seen->credit ? 1 : 0);
+    if (seen->credit) {
+      w.lenBytes(encodeEffect(Effect(*seen->credit)));
+    }
+    return w.take();
+  }
   if (const auto* ref = std::get_if<RefEffect>(&effect)) {
     w.u8(KIND_REF).lenBytes(ref->account.bytes()).lenBytes(ref->nonce).lenBytes(ref->reference);
     return w.take();
@@ -91,6 +102,16 @@ std::string encodeEffect(const Effect& effect) {
   return w.take();
 }
 
+const EntryEffect* entryIn(const Effect& effect) {
+  if (const auto* entry = std::get_if<EntryEffect>(&effect)) {
+    return entry;
+  }
+  if (const auto* seen = std::get_if<DepositEffect>(&effect); seen != nullptr && seen->credit) {
+    return &*seen->credit;
+  }
+  return nullptr;
+}
+
 ResultOrError<Effect, RoeErrorBase> decodeEffect(std::string_view bytes) {
   Reader r(bytes);
   bool ok = true;
@@ -118,6 +139,30 @@ ResultOrError<Effect, RoeErrorBase> decodeEffect(std::string_view bytes) {
     }
     return Effect(RecordEffect{static_cast<RecordKind>(recordKind), std::move(object), id, std::move(bytes),
                                static_cast<int64_t>(until)});
+  }
+  if (kind == KIND_DEPOSIT) {
+    DepositEffect seen;
+    seen.deposit.number = r.u64();
+    seen.deposit.sender = r.u64();
+    seen.deposit.slot = r.u64();
+    seen.deposit.reference = r.lenBytes(32);
+    seen.deposit.amount = r.u64();
+    seen.account = takeAccount(r, ok);
+    seen.credited = r.u64();
+    if (r.u8() == 1) {
+      auto credit = decodeEffect(r.lenBytes(MAX_FIELD));
+      if (!credit || !std::holds_alternative<EntryEffect>(credit.value())) {
+        return refused("a deposit's credit is not an entry");
+      }
+      seen.credit = std::get<EntryEffect>(std::move(credit.value()));
+    }
+    // Credited and returned add up to the deposit; a credit names an account and has its entry.
+    if (!ok || !r.done() || seen.deposit.reference.size() != 32 || seen.deposit.amount == 0 ||
+        seen.credited > seen.deposit.amount || (seen.credited > 0) != seen.credit.has_value() ||
+        (seen.credited > 0 && !seen.account)) {
+      return refused("not a deposit accounted for");
+    }
+    return Effect(std::move(seen));
   }
   if (kind == KIND_REF) {
     auto account = requiredAccount(r, ok);

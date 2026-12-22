@@ -636,6 +636,43 @@ RefChoice Book::decideRef(const contract::AccountId& id, const std::string& nonc
   return {reference, nonce, RefEffect{id, nonce, reference}};
 }
 
+const DepositEffect* Book::deposit(uint64_t number) const {
+  const auto it = deposits_.find(number);
+  return it == deposits_.end() ? nullptr : &it->second;
+}
+
+ResultOrError<DepositEffect, Refused> Book::decideSeen(const SeenDeposit& d, int64_t nowMs) const {
+  if (d.number != depositsFrom_) {
+    return refused(Refusal::InvalidRequest,
+                   "deposit " + std::to_string(d.number) + ": the next is " + std::to_string(depositsFrom_));
+  }
+  if (d.amount == 0 || d.reference.size() != 32) {
+    return refused(Refusal::InvalidRequest, "deposit " + std::to_string(d.number) + " is not one");
+  }
+  DepositEffect effect;
+  effect.deposit = d;
+  const DepositRef* ref = depositRef(d.reference);
+  if (ref == nullptr || account(ref->account) == nullptr) {
+    return effect;
+  }
+  effect.account = ref->account;
+  const auto period = periods_.periodAt(nowMs);
+  if (!period) {
+    return refused(Refusal::Busy, "deposit: before the series' first period");
+  }
+  // The cap counts deposits (BA019): up to it, the rest returned; into an account past it, all returned.
+  const uint64_t has = leafAt(accountRef(ref->account), *period).amount();
+  effect.credited = has >= config_.cap ? 0 : std::min(d.amount, config_.cap - has);
+  if (effect.credited > 0) {
+    auto credit = decideDeposit(ref->account, d.number, effect.credited, nowMs);
+    if (!credit) {
+      return credit.error();
+    }
+    effect.credit = std::move(credit.value());
+  }
+  return effect;
+}
+
 std::optional<uint64_t> Book::includedAt(uint64_t id) const {
   const auto it = included_.find(id);
   return it == included_.end() ? std::nullopt : std::optional<uint64_t>(it->second);
@@ -665,6 +702,19 @@ ResultOrError<SettledEffect, RoeErrorBase> Book::decideSettled(uint64_t id, Sett
 }
 
 void Book::apply(const Effect& effect) {
+  if (const auto* seen = std::get_if<DepositEffect>(&effect)) {
+    if (seen->credit) {
+      apply(Effect(*seen->credit));
+    }
+    if (seen->account) {
+      if (auto it = refs_.find(seen->deposit.reference); it != refs_.end()) {
+        it->second.used = true;
+      }
+    }
+    depositsFrom_ = std::max(depositsFrom_, seen->deposit.number + 1);
+    deposits_[seen->deposit.number] = *seen;
+    return;
+  }
   if (const auto* ref = std::get_if<RefEffect>(&effect)) {
     if (refs_.emplace(ref->reference, DepositRef{ref->account, ref->nonce, false}).second) {
       refsOf_[ref->account.bytes()].push_back(ref->reference);

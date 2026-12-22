@@ -61,6 +61,12 @@ public:
    */
   ResultOrError<uint64_t, RoeErrorBase> deposit(const contract::AccountId& account, uint64_t number, uint64_t amount,
                                                 int64_t nowMs);
+  /**
+   * A final deposit read from the vault, the next in order, accounted for (projects/ledger DESIGN § 2): credited up to
+   * the cap to the account its reference names, the rest to return; journaled, with the deposit's record, before
+   * anything is sent.
+   */
+  ResultOrError<DepositEffect, RoeErrorBase> depositSeen(const SeenDeposit& deposit, int64_t nowMs);
 
   /** The audience its calls are signed for: the transport PeerId a host serves it under. */
   const std::string& audience() const { return config_.audience; }
@@ -74,6 +80,8 @@ private:
   Answer describe() const;
   Answer signedCall(contract::CallName name, std::string_view body, int64_t nowMs);
   Answer entryCall(const contract::SignedCall& call, int64_t nowMs);
+  /** Signs each leg's statement with the receipt key. */
+  ResultOrError<void, RoeErrorBase> sign(EntryEffect& effect) const;
   /** Signs the statements, writes the effect, applies it. */
   ResultOrError<void, RoeErrorBase> commit(EntryEffect& effect);
   Answer receipt(const EntryEffect& effect, const contract::AccountId& account) const;

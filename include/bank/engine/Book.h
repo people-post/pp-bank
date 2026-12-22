@@ -151,7 +151,38 @@ struct RefEffect {
   bool operator==(const RefEffect&) const = default;
 };
 
-using Effect = std::variant<OpenEffect, EntryEffect, RecordEffect, SettledEffect, RefEffect>;
+/** A final deposit the bank read from the vault (projects/ledger DESIGN § 1, `Deposits`). */
+struct SeenDeposit {
+  /** The vault's number for it: the bank takes them in order. */
+  uint64_t number{0};
+  uint64_t sender{0};
+  uint64_t slot{0};
+  /** 32 bytes: the reference it was paid in under. */
+  std::string reference;
+  /** Its `left` when first read final: what the bank accounts for. */
+  uint64_t amount{0};
+
+  bool operator==(const SeenDeposit&) const = default;
+};
+
+/**
+ * A final deposit accounted for (DESIGN § 2): credited up to the cap to the account its reference names, the rest
+ * returned; all returned when the reference is none of the bank's or its account is gone. What is credited and what
+ * is returned add up to the deposit; the return's `keep` is what was credited (PG050).
+ */
+struct DepositEffect {
+  SeenDeposit deposit;
+  /** The account its reference names, while open. */
+  std::optional<contract::AccountId> account;
+  uint64_t credited{0};
+  /** The entry that credits it, when `credited` is above 0. */
+  std::optional<EntryEffect> credit;
+
+  uint64_t returned() const { return deposit.amount - credited; }
+  bool operator==(const DepositEffect&) const = default;
+};
+
+using Effect = std::variant<OpenEffect, EntryEffect, RecordEffect, SettledEffect, RefEffect, DepositEffect>;
 
 /** A deposit reference the bank keeps: only its account can open it, so a deposit is credited by it. */
 struct DepositRef {
@@ -236,6 +267,10 @@ public:
   const std::string& headHash() const { return headHash_; }
   /** The deposit reference `reference` handed out, or nothing. */
   const DepositRef* depositRef(const std::string& reference) const;
+  /** The next deposit number the vault's deposits are read from. */
+  uint64_t depositsFrom() const { return depositsFrom_; }
+  /** Deposit `number` as the bank accounted for it, or nothing. */
+  const DepositEffect* deposit(uint64_t number) const;
   /** The records sent and not yet settled, by id. */
   const std::map<uint64_t, RecordEffect>& pendingRecords() const { return pending_; }
   /** The height the record of `id` was included at, or nothing. */
@@ -266,6 +301,8 @@ public:
    * the call's own rules (CALLS § Calls that lower a leaf).
    */
   ResultOrError<EntryEffect, Refused> decideEntry(const contract::SignedCall& call, int64_t nowMs) const;
+  /** A final deposit read from the vault, the next in order: credited up to the cap, the rest returned. */
+  ResultOrError<DepositEffect, Refused> decideSeen(const SeenDeposit& deposit, int64_t nowMs) const;
   /** A deposit credited to an account's leaf (phase 3's follower; tests in phase 2). */
   ResultOrError<EntryEffect, Refused> decideDeposit(const contract::AccountId& id, uint64_t number, uint64_t amount,
                                                     int64_t nowMs) const;
@@ -323,6 +360,8 @@ private:
   std::map<std::string, DepositRef> refs_;
   /** Raw Account ID → its references, in the order handed out. */
   std::map<std::string, std::vector<std::string>> refsOf_;
+  uint64_t depositsFrom_{0};
+  std::map<uint64_t, DepositEffect> deposits_;
   std::map<uint64_t, RecordEffect> pending_;
   /** Record id → the height it was included at. */
   std::map<uint64_t, uint64_t> included_;

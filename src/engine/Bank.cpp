@@ -258,7 +258,7 @@ Answer Bank::entryCall(const contract::SignedCall& call, int64_t nowMs) {
   return receipt(decided.value(), call.account);
 }
 
-ResultOrError<void, RoeErrorBase> Bank::commit(EntryEffect& effect) {
+ResultOrError<void, RoeErrorBase> Bank::sign(EntryEffect& effect) const {
   for (size_t i = 0; i < effect.legs.size(); ++i) {
     auto statement = contract::legStatement(effect.entry, i, effect.legs[i].leg);
     if (!statement) {
@@ -268,6 +268,31 @@ ResultOrError<void, RoeErrorBase> Bank::commit(EntryEffect& effect) {
       return signedOk.error();
     }
     effect.legs[i].statement = statement->encode();
+  }
+  return {};
+}
+
+ResultOrError<DepositEffect, RoeErrorBase> Bank::depositSeen(const SeenDeposit& deposit, int64_t nowMs) {
+  auto decided = book_.decideSeen(deposit, nowMs);
+  if (!decided) {
+    return RoeErrorBase(decided.error().message);
+  }
+  DepositEffect effect = std::move(decided.value());
+  if (effect.credit) {
+    if (auto signedOk = sign(*effect.credit); !signedOk) {
+      return signedOk.error();
+    }
+  }
+  if (auto written = journal_->append(effect); !written) {
+    return written.error();
+  }
+  book_.apply(effect);
+  return effect;
+}
+
+ResultOrError<void, RoeErrorBase> Bank::commit(EntryEffect& effect) {
+  if (auto signedOk = sign(effect); !signedOk) {
+    return signedOk;
   }
   if (auto written = journal_->append(effect); !written) {
     return written.error();

@@ -1,6 +1,7 @@
 add_executable(pp_bank_engine_test
   bank_test.cpp
   book_test.cpp
+  deposits_test.cpp
   journal_test.cpp
   periods_test.cpp
   records_test.cpp
