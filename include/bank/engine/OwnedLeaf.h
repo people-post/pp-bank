@@ -13,7 +13,8 @@
 /**
  * One owned leaf across periods (pp-specs contracts/bank FORMATS § 6; pp-ledger PG033, PG039, PG041): an account's
  * claimable leaf or a hold's. In each period it has the key its chain state gives; brought to a later period it keeps
- * its amount and starts the period with nothing lowered, no authorization applied and no credits.
+ * its amount, `debited` (a running total along the chain) and `lastAuth`, and starts the period with no credits,
+ * `creditedBefore` its `amount + debited`.
  */
 namespace pp::bank::engine {
 
@@ -34,9 +35,9 @@ public:
   const std::string& key() const { return key_; }
 
   uint64_t amount() const { return amount_; }
-  /** Lowered so far in `period()`. */
+  /** Lowered so far, in all periods of its chain. */
   uint64_t debited() const { return debited_; }
-  /** The authorization applied last in `period()`, zeros for none. */
+  /** The authorization applied last, in this or an earlier period of its chain; zeros for none. */
   const std::string& lastAuth() const { return lastAuth_; }
   /** `amount + debited` before the period's credits. */
   uint64_t creditedBefore() const { return creditedBefore_; }

@@ -24,9 +24,9 @@ void OwnedLeaf::bringTo(uint64_t period) {
   state_ = owned::stateAfter(state_, period - period_);
   period_ = period;
   key_ = ids_.keyFor(salt());
-  debited_ = 0;
-  lastAuth_ = owned::zeros();
-  creditedBefore_ = amount_;
+  // `debited` is a running total along the chain, and `lastAuth` the authorization that brought it there: a later
+  // leaf below an earlier one's `debited` or floor is a fault (pp-ledger PG033, PG041).
+  creditedBefore_ = amount_ + debited_;
   credits_.clear();
 }
 
