@@ -1,5 +1,6 @@
 add_executable(pp_bank_contract_test
   account_test.cpp
+  calls_test.cpp
   encoding_test.cpp
   journal_test.cpp
   receipt_test.cpp

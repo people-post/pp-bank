@@ -1,0 +1,17 @@
+# The engine (projects/engine DESIGN): the bank's state and the rules of its calls, the journal, the calls' answers.
+add_library(pp_bank_engine STATIC
+  Bank.cpp
+  Book.cpp
+  Effects.cpp
+  Journal.cpp
+  OwnedLeaf.cpp
+  Periods.cpp
+  Standby.cpp)
+add_library(pp::bank_engine ALIAS pp_bank_engine)
+target_include_directories(pp_bank_engine PUBLIC
+  $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/include>
+  $<INSTALL_INTERFACE:include>)
+target_link_libraries(pp_bank_engine PUBLIC pp_bank_contract PRIVATE SQLite::SQLite3)
+pp_bank_apply_warnings(pp_bank_engine)
+
+pp_bank_add_tests(tests)

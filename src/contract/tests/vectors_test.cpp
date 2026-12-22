@@ -500,7 +500,11 @@ TEST(Vectors, MatchThePublishedFile) {
   text << in.rdbuf();
   auto published = common::ParseObject(text.str());
   ASSERT_TRUE(published);
-  expectSame(common::ObjectValue(makeVectors()), common::ObjectValue(*published), "bank_vectors");
+  // The calls' sections are the host tests' (src/host/tests/calls_vectors_test.cpp).
+  auto formats = *published;
+  formats.erase("calls");
+  formats.erase("call_refused");
+  expectSame(common::ObjectValue(makeVectors()), common::ObjectValue(formats), "bank_vectors");
 
   // The hedged signatures as published: each verifies, over the bytes the file states.
   const auto* auth = published->getObject("authorization");

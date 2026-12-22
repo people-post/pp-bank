@@ -1,5 +1,7 @@
 #include "bank/contract/Encoding.h"
 
+#include <sodium.h>
+
 #include <array>
 
 namespace pp::bank::contract {
@@ -66,6 +68,27 @@ std::string base64Url(std::string_view bytes) {
     out += ALPHABET[(n >> 12) & 63];
     out += ALPHABET[(n >> 6) & 63];
   }
+  return out;
+}
+
+std::string base64(std::string_view bytes) {
+  std::string out(sodium_base64_encoded_len(bytes.size(), sodium_base64_VARIANT_ORIGINAL), '\0');
+  sodium_bin2base64(out.data(), out.size(), reinterpret_cast<const unsigned char*>(bytes.data()), bytes.size(),
+                    sodium_base64_VARIANT_ORIGINAL);
+  out.resize(out.size() - 1);
+  return out;
+}
+
+std::optional<std::string> fromBase64(std::string_view text) {
+  std::string out(text.size() / 4 * 3 + 3, '\0');
+  size_t length = 0;
+  const char* end = nullptr;
+  if (sodium_base642bin(reinterpret_cast<unsigned char*>(out.data()), out.size(), text.data(), text.size(), nullptr,
+                        &length, &end, sodium_base64_VARIANT_ORIGINAL) != 0 ||
+      end != text.data() + text.size()) {
+    return std::nullopt;
+  }
+  out.resize(length);
   return out;
 }
 

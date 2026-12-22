@@ -1,0 +1,29 @@
+# The host — design
+
+**Status:** building (phase 2 of pp-specs programs/bank DESIGN § 10, after the engine). The host is `pp-bank` run
+like a node for one purpose (BA014): the engine's bank behind CALLS' two bindings, with pp-node's operator shape.
+
+## 1. Pieces
+
+| Piece | What it is |
+|---|---|
+| `Teller` | Where both bindings hand in their calls: one at a time to the engine's `Bank` (the one writer), at the time the host's clock gives. Phase 3's ledger follower reaches the bank through it too, between calls. |
+| `Ticker` | Ticks the teller on a thread of its own, so the releases signed ahead are applied soon after their period starts even when no call comes. |
+| `HttpBinding` | `POST <base>/<call>`, the request's JSON as the body, the answer's status and JSON back (CALLS § Bindings), on pp-cpp-core's `pp::http` with a bound on each request's size and time. |
+| `AmpBinding` | `/pp/rpc/bank/1.0.0` on pp-cpp-amp's request/reply server: one channel per call, `{ "call", "request" }` in, the answer out, then the close. It serves only on a node whose PeerId is the bank's audience, and runs the calls on a thread of its own, never on the node's io lane. |
+
+## 2. Rules
+
+- **The bank answers, the bindings carry.** A binding never checks a call: an unknown name goes to the bank, which
+  answers `unsupported`. Only the Amp envelope is the binding's, and one that isn't `{ "call", "request" }` with an
+  object for the request answers `invalid_request`.
+- **No local copies.** The environment overrides and the status server (`/status`, `/metrics`) are pp-cpp-core's
+  product capability's, and the mesh's numbers pp-cpp-mesh's; the host takes them at those releases.
+
+## 3. Not yet
+
+- **The binary:** the config file with its environment overrides, the data folder with its single-instance lock, the
+  identity, `/status` and `/metrics`, on pp-cpp-core's product release that carries them.
+- **The node:** the mesh peer the Amp binding serves on, with pp-cpp-mesh's punch target only (mesh v14.8.0).
+- **HTTPS:** pp::http's TLS server, once pp-cpp-core builds it; until then a front terminates TLS.
+- **`watch`:** a held Amp stream; the bank answers `unsupported` until it has one.

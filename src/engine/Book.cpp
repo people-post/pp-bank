@@ -1,0 +1,669 @@
+#include "bank/engine/Book.h"
+
+#include "bank/contract/Encoding.h"
+#include "bank/contract/Receipt.h"
+
+#include "ledger/program/Bytes.h"
+#include "ledger/program/Vault.h" // payoutPurpose: moves to Owner.h with pp-ledger#241's tag
+
+#include <algorithm>
+#include <set>
+#include <utility>
+
+namespace pp::bank::engine {
+
+namespace {
+
+namespace program = ledger::program;
+namespace owned = ledger::program::owned;
+using contract::AccountId;
+using contract::CallName;
+using contract::EntryKind;
+using contract::Refusal;
+
+Refused refused(Refusal code, std::string detail) {
+  return Refused(code, std::move(detail));
+}
+
+owned::Ids claimIds(const AccountId& id) {
+  owned::Ids ids;
+  ids.kind = program::Leaf::KIND_CLAIM;
+  ids.accountId = id.bytes();
+  return ids;
+}
+
+owned::Ids holdIds(const HoldTerms& terms) {
+  owned::Ids ids;
+  ids.kind = program::Leaf::KIND_HOLD;
+  ids.accountId = terms.payee.bytes();
+  ids.payerId = terms.payer.bytes();
+  ids.expirySlot = terms.expirySlot;
+  return ids;
+}
+
+LeafRef accountRef(const AccountId& id) {
+  return LeafRef{LeafRef::Kind::Account, id.bytes(), 0};
+}
+
+LeafRef holdRef(uint64_t seq) {
+  return LeafRef{LeafRef::Kind::Hold, {}, seq};
+}
+
+LeafRef bankRef() {
+  return LeafRef{LeafRef::Kind::Bank, {}, 0};
+}
+
+/** `capture`'s and `release`'s fields alike. */
+struct Spend {
+  std::string key;
+  uint64_t hold{0};
+  uint64_t credited{0};
+  std::string nonce;
+  std::string authorization;
+};
+
+template <CallName CALL>
+Spend spendOf(const contract::HoldSpendFields<CALL>& f) {
+  return Spend{f.key, f.hold, f.credited, f.nonce, f.authorization};
+}
+
+/** `a + b` within a ledger amount, or nothing. */
+std::optional<uint64_t> sumOf(uint64_t a, uint64_t b) {
+  if (a > program::kMaxAmount || b > program::kMaxAmount - a) {
+    return std::nullopt;
+  }
+  return a + b;
+}
+
+/**
+ * The owner's authorization for lowering `leaf` (CALLS § Calls that lower a leaf): for this series and domain, the
+ * leaf's key and `debited` now (else `stale_debit`), `purpose` and `decrease` the call's, signed by `publicKey` (else
+ * `bad_authorization`); then the money there (`insufficient`).
+ */
+ResultOrError<program::Authorization, Refused> authorized(const OwnedLeaf& leaf, std::string_view encoded,
+                                                          uint64_t series, const std::string& purpose,
+                                                          uint64_t decrease, const std::string& publicKey) {
+  auto decoded = program::Authorization::decode(encoded);
+  if (!decoded) {
+    return refused(Refusal::BadAuthorization, "authorization: " + decoded.error().message);
+  }
+  auto auth = std::move(decoded.value());
+  if (!auth.checkShape() || auth.series != series || auth.domain != contract::STATEMENT_DOMAIN) {
+    return refused(Refusal::BadAuthorization, "authorization: not for this series");
+  }
+  if (auth.key != leaf.key() || auth.prevDebited != leaf.debited()) {
+    Refused stale = refused(Refusal::StaleDebit, "authorization: not over the leaf now");
+    stale.period = leaf.period();
+    stale.amount = leaf.amount();
+    stale.debited = leaf.debited();
+    stale.lastAuth = leaf.lastAuth();
+    return stale;
+  }
+  if (auth.purpose != purpose || auth.decrease != decrease) {
+    return refused(Refusal::BadAuthorization, "authorization: another purpose or fee");
+  }
+  if (!auth.verify(publicKey)) {
+    return refused(Refusal::BadAuthorization, "authorization: not the owner's signature");
+  }
+  if (decrease > leaf.amount()) {
+    return refused(Refusal::Insufficient, "available too small");
+  }
+  return auth;
+}
+
+} // namespace
+
+uint64_t BookConfig::feeOf(CallName call) const {
+  const auto it = fees.find(call);
+  return it == fees.end() ? 0 : it->second;
+}
+
+Book::Book(BookConfig config, Periods periods)
+    : config_(std::move(config)),
+      periods_(std::move(periods)),
+      bankLeaf_(claimIds(config_.bankAccount), config_.bankState, config_.openPeriod),
+      headHash_(owned::zeros()) {}
+
+const Account* Book::account(const AccountId& id) const {
+  const auto it = accounts_.find(id.bytes());
+  return it == accounts_.end() ? nullptr : &it->second;
+}
+
+const Hold* Book::hold(uint64_t seq) const {
+  const auto it = holds_.find(seq);
+  return it == holds_.end() ? nullptr : &it->second;
+}
+
+const Movement* Book::movement(uint64_t seq) const {
+  const auto it = movements_.find(seq);
+  return it == movements_.end() ? nullptr : &it->second;
+}
+
+std::vector<uint64_t> Book::entriesOf(const AccountId& id) const {
+  const auto it = entriesOf_.find(id.bytes());
+  return it == entriesOf_.end() ? std::vector<uint64_t>{} : it->second;
+}
+
+Balances Book::balances(const AccountId& id, uint64_t period) const {
+  Balances out;
+  out.period = period;
+  if (account(id)) {
+    out.available = leafAt(accountRef(id), period).amount();
+  }
+  for (const auto& [seq, h] : holds_) {
+    if (h.terms.payer == id) {
+      out.held += h.leaf.amount();
+    }
+  }
+  return out;
+}
+
+std::optional<ResultOrError<uint64_t, Refused>> Book::repeatOf(const AccountId& id, std::string_view key,
+                                                               std::string_view callHash) const {
+  const auto account = keys_.find(id.bytes());
+  if (account == keys_.end()) {
+    return std::nullopt;
+  }
+  const auto seen = account->second.find(std::string(key));
+  if (seen == account->second.end()) {
+    return std::nullopt;
+  }
+  if (seen->second.first != callHash) {
+    return ResultOrError<uint64_t, Refused>(refused(Refusal::KeyReused, "key: used with other fields"));
+  }
+  return ResultOrError<uint64_t, Refused>(seen->second.second);
+}
+
+std::string Book::callHash(const contract::SignedCall& call) {
+  program::Writer w;
+  w.lenUtf8(contract::nameOf(call.call())).lenBytes(call.fieldBytes());
+  return program::taggedHash("pp-bank/call-fields/v1", w.bytes());
+}
+
+OwnedLeaf Book::leafAt(const LeafRef& ref, uint64_t period) const {
+  OwnedLeaf leaf = leafOf(ref);
+  leaf.bringTo(period);
+  return leaf;
+}
+
+OwnedLeaf& Book::leafOf(const LeafRef& ref) {
+  return const_cast<OwnedLeaf&>(std::as_const(*this).leafOf(ref));
+}
+
+const OwnedLeaf& Book::leafOf(const LeafRef& ref) const {
+  switch (ref.kind) {
+    case LeafRef::Kind::Account:
+      return accounts_.at(ref.account).leaf;
+    case LeafRef::Kind::Hold:
+      return holds_.at(ref.hold).leaf;
+    case LeafRef::Kind::Bank:
+      break;
+  }
+  return bankLeaf_;
+}
+
+bool Book::keyTaken(const owned::Ids& ids, const std::string& state, uint64_t period) const {
+  const std::string key = ids.keyFor(owned::saltOf(state));
+  const auto taken = [&](const OwnedLeaf& leaf) {
+    if (leaf.period() > period) {
+      return false;
+    }
+    OwnedLeaf at = leaf;
+    at.bringTo(period);
+    return at.key() == key;
+  };
+  if (taken(bankLeaf_)) {
+    return true;
+  }
+  for (const auto& [id, a] : accounts_) {
+    if (taken(a.leaf)) {
+      return true;
+    }
+  }
+  for (const auto& [seq, h] : holds_) {
+    if (taken(h.leaf)) {
+      return true;
+    }
+  }
+  return std::any_of(retired_.begin(), retired_.end(),
+                     [&](const OwnedLeaf& leaf) { return leaf.period() == period && leaf.key() == key; });
+}
+
+std::optional<uint64_t> Book::firstPeriodAfter(uint64_t slot) const {
+  const auto& terms = periods_.terms();
+  if (terms.periodSlots == 0) {
+    return std::nullopt;
+  }
+  if (slot < terms.startSlot) {
+    return 0;
+  }
+  return (slot - terms.startSlot) / terms.periodSlots + 1;
+}
+
+contract::Entry Book::nextEntry(EntryKind kind, std::string key, std::string reference, int64_t nowMs) const {
+  contract::Entry entry;
+  entry.seq = headSeq_ + 1;
+  entry.prevHash = headHash_;
+  entry.kind = kind;
+  entry.key = std::move(key);
+  entry.reference = std::move(reference);
+  entry.timeMs = nowMs;
+  return entry;
+}
+
+void Book::finish(EntryEffect& effect) const {
+  effect.entry.legHashes.clear();
+  for (const auto& leg : effect.legs) {
+    effect.entry.legHashes.push_back(leg.leg.hash());
+  }
+}
+
+ResultOrError<OpenEffect, Refused> Book::decideOpen(const contract::SignedCall& call, uint64_t period) const {
+  const auto& f = std::get<contract::OpenFields>(call.fields);
+  if (const auto* a = account(call.account)) {
+    if (a->openState != f.state) {
+      return refused(Refusal::KeyReused, "open: this key opened with another state");
+    }
+    return OpenEffect{call.account, a->publicKey, a->openState, a->openPeriod};
+  }
+  if (keyTaken(claimIds(call.account), f.state, period)) {
+    return refused(Refusal::StateReused, "open: the state gives a leaf key the bank has");
+  }
+  return OpenEffect{call.account, f.publicKey.substr(1), f.state, period};
+}
+
+ResultOrError<EntryEffect, Refused> Book::decideEntry(const contract::SignedCall& call, int64_t nowMs) const {
+  const auto period = periods_.periodAt(nowMs);
+  if (!period) {
+    return refused(Refusal::Busy, "before the series' first period");
+  }
+  const auto p = *period;
+  const Account* caller = account(call.account);
+  if (!caller) {
+    return refused(Refusal::UnknownAccount, "account: not here");
+  }
+  const auto fee = config_.feeOf(call.call());
+  const auto& callerId = call.account;
+  const auto& series = config_.series;
+
+  EntryEffect effect;
+  effect.period = p;
+  effect.caller = callerId;
+  effect.callHash = callHash(call);
+
+  // The credit's other side: an account here (`unknown_payee`), never the caller itself (a payment to oneself is a
+  // `move`).
+  const auto payeeAccount = [&](const AccountId& payee) -> ResultOrError<const Account*, Refused> {
+    if (payee == callerId) {
+      return refused(Refusal::InvalidRequest, "payee: the caller itself");
+    }
+    const Account* a = account(payee);
+    if (!a) {
+      return refused(Refusal::UnknownPayee, "payee: not here");
+    }
+    return a;
+  };
+  const auto creditLeg = [&](const LeafRef& ref, uint64_t amount, const std::string& creditId,
+                             bool capped) -> ResultOrError<LegEffect, Refused> {
+    const OwnedLeaf leaf = leafAt(ref, p);
+    const auto after = sumOf(leaf.amount(), amount);
+    if (!after || (capped && *after > config_.cap)) {
+      return refused(Refusal::OverCap, "the payee's balance would pass the cap");
+    }
+    return LegEffect{ref, leaf.creditLeg(amount), creditId, {}};
+  };
+  const auto feeLeg = [&](const std::string& creditId) {
+    return LegEffect{bankRef(), leafAt(bankRef(), p).creditLeg(fee), creditId, {}};
+  };
+
+  switch (call.call()) {
+    case CallName::Transfer:
+    case CallName::Refund: {
+      AccountId payee = callerId;
+      std::string key;
+      std::string nonce;
+      std::string encoded;
+      uint64_t credited = 0;
+      if (const auto* f = std::get_if<contract::TransferFields>(&call.fields)) {
+        payee = f->payee;
+        key = f->key;
+        nonce = f->nonce;
+        encoded = f->authorization;
+        credited = f->credited;
+      } else {
+        const auto& r = std::get<contract::RefundFields>(call.fields);
+        // The original: a movement to the caller, its refunds within what it credited.
+        const Movement* original = movement(r.original);
+        if (!original || original->payee != callerId) {
+          return refused(Refusal::InvalidRequest, "original: not a movement to the caller");
+        }
+        const auto total = sumOf(original->refunded, r.credited);
+        if (!total || *total > original->credited) {
+          return refused(Refusal::InvalidRequest, "credited: past what the original credited");
+        }
+        payee = original->payer;
+        key = r.key;
+        nonce = r.nonce;
+        encoded = r.authorization;
+        credited = r.credited;
+        effect.refundOf = r.original;
+      }
+      auto target = payeeAccount(payee);
+      if (!target) {
+        return target.error();
+      }
+      const auto decrease = sumOf(credited, fee);
+      if (credited == 0 || !decrease) {
+        return refused(Refusal::InvalidRequest, "credited: 1 to a ledger amount");
+      }
+      const OwnedLeaf leaf = leafAt(accountRef(callerId), p);
+      auto auth = authorized(leaf, encoded, series, owned::creditPurposeToClaim(payee.bytes(), credited, nonce),
+                             *decrease, caller->publicKey);
+      if (!auth) {
+        return auth.error();
+      }
+      const auto creditId = owned::authCreditId(auth->id());
+      effect.entry =
+          nextEntry(call.call() == CallName::Transfer ? EntryKind::Transfer : EntryKind::Refund, key, "", nowMs);
+      effect.legs.push_back(LegEffect{accountRef(callerId), leaf.debitLeg(*auth), {}, {}});
+      // A payment in counts against the cap; a refund gives back what the payer had.
+      auto credit = creditLeg(accountRef(payee), credited, creditId, call.call() == CallName::Transfer);
+      if (!credit) {
+        return credit.error();
+      }
+      effect.legs.push_back(std::move(credit.value()));
+      if (call.call() == CallName::Transfer) {
+        effect.payer = callerId;
+        effect.payee = payee;
+      }
+      effect.credited = credited;
+      if (fee > 0) {
+        effect.legs.push_back(feeLeg(creditId));
+      }
+      break;
+    }
+    case CallName::Move: {
+      const auto& f = std::get<contract::MoveFields>(call.fields);
+      const OwnedLeaf leaf = leafAt(accountRef(callerId), p);
+      // The whole leaf moves: what was signed over must be its amount now (else sign again over the latest receipt).
+      if (leaf.amount() < fee || f.credited != leaf.amount() - fee) {
+        Refused stale = refused(Refusal::StaleDebit, "credited: not the leaf's amount less the fee");
+        stale.period = p;
+        stale.amount = leaf.amount();
+        stale.debited = leaf.debited();
+        stale.lastAuth = leaf.lastAuth();
+        return stale;
+      }
+      auto auth =
+          authorized(leaf, f.authorization, series, owned::creditPurposeToClaim(callerId.bytes(), f.credited, f.nonce),
+                     leaf.amount(), caller->publicKey);
+      if (!auth) {
+        return auth.error();
+      }
+      if (keyTaken(claimIds(callerId), f.newState, p)) {
+        return refused(Refusal::StateReused, "new_state: gives a leaf key the bank has");
+      }
+      const auto creditId = owned::authCreditId(auth->id());
+      effect.entry = nextEntry(EntryKind::Move, f.key, "", nowMs);
+      effect.legs.push_back(LegEffect{accountRef(callerId), leaf.debitLeg(*auth), {}, {}});
+      const OwnedLeaf fresh(claimIds(callerId), f.newState, p);
+      effect.legs.push_back(LegEffect{accountRef(callerId), fresh.creditLeg(f.credited), creditId, {}});
+      effect.moveState = f.newState;
+      if (fee > 0) {
+        effect.legs.push_back(feeLeg(creditId));
+      }
+      break;
+    }
+    case CallName::Withdraw: {
+      const auto& f = std::get<contract::WithdrawFields>(call.fields);
+      const auto decrease = sumOf(f.amount, fee);
+      if (f.amount == 0 || !decrease) {
+        return refused(Refusal::InvalidRequest, "amount: 1 to a ledger amount");
+      }
+      const OwnedLeaf leaf = leafAt(accountRef(callerId), p);
+      auto auth = authorized(leaf, f.authorization, series,
+                             program::vault::payoutPurpose(config_.vault, f.amount, f.destination), *decrease,
+                             caller->publicKey);
+      if (!auth) {
+        return auth.error();
+      }
+      effect.entry = nextEntry(EntryKind::Withdraw, f.key, "", nowMs);
+      effect.legs.push_back(LegEffect{accountRef(callerId), leaf.debitLeg(*auth), {}, {}});
+      if (fee > 0) {
+        effect.legs.push_back(feeLeg(owned::authCreditId(auth->id())));
+      }
+      effect.payoutAmount = f.amount;
+      effect.payoutDestination = f.destination;
+      break;
+    }
+    case CallName::Hold: {
+      const auto& f = std::get<contract::HoldFields>(call.fields);
+      auto target = payeeAccount(f.payee);
+      if (!target) {
+        return target.error();
+      }
+      // A hold expires no earlier than the period it is placed in starts, so its release signed ahead is for a period
+      // still to come.
+      const auto releasePeriod = firstPeriodAfter(f.expirySlot);
+      if (!releasePeriod || *releasePeriod <= p) {
+        return refused(Refusal::InvalidRequest, "expiry_slot: before this period");
+      }
+      const auto decrease = sumOf(f.credited, fee);
+      if (f.credited == 0 || !decrease) {
+        return refused(Refusal::InvalidRequest, "credited: 1 to a ledger amount");
+      }
+      HoldTerms terms{callerId, f.payee, f.expirySlot, f.holdState, {}, 0};
+      const auto ids = holdIds(terms);
+      if (keyTaken(ids, f.holdState, p)) {
+        return refused(Refusal::StateReused, "hold_state: gives a leaf key the bank has");
+      }
+      const OwnedLeaf leaf = leafAt(accountRef(callerId), p);
+      auto auth =
+          authorized(leaf, f.authorization, series,
+                     owned::creditPurposeToHold(callerId.bytes(), f.payee.bytes(), f.expirySlot, f.credited, f.nonce),
+                     *decrease, caller->publicKey);
+      if (!auth) {
+        return auth.error();
+      }
+      if (!f.release.empty()) {
+        // The release signed ahead (CALLS): the hold's leaf in its first period after expiry, nothing lowered yet,
+        // all of it, to the payer less the release fee as `describe` states it now, signed by the payer.
+        const auto releaseFee = config_.feeOf(CallName::Release);
+        auto ahead = program::Authorization::decode(f.release);
+        const std::string key = ids.keyFor(owned::saltOf(owned::stateAfter(f.holdState, *releasePeriod - p)));
+        if (!ahead || f.credited < releaseFee || !ahead->checkShape() || ahead->series != series ||
+            ahead->domain != contract::STATEMENT_DOMAIN || ahead->key != key || ahead->prevDebited != 0 ||
+            ahead->decrease != f.credited ||
+            ahead->purpose != owned::creditPurposeToClaim(callerId.bytes(), f.credited - releaseFee, f.releaseNonce) ||
+            !ahead->verify(caller->publicKey)) {
+          return refused(Refusal::BadAuthorization, "release: not the payer's release of this hold");
+        }
+        terms.releaseAhead = f.release;
+        terms.releaseFee = releaseFee;
+      }
+      const auto creditId = owned::authCreditId(auth->id());
+      effect.entry = nextEntry(EntryKind::Hold, f.key, f.reference, nowMs);
+      effect.legs.push_back(LegEffect{accountRef(callerId), leaf.debitLeg(*auth), {}, {}});
+      const OwnedLeaf holdLeaf(ids, f.holdState, p);
+      effect.legs.push_back(LegEffect{holdRef(effect.entry.seq), holdLeaf.creditLeg(f.credited), creditId, {}});
+      if (fee > 0) {
+        effect.legs.push_back(feeLeg(creditId));
+      }
+      effect.newHold = std::move(terms);
+      break;
+    }
+    case CallName::Capture:
+    case CallName::Release: {
+      const bool capture = call.call() == CallName::Capture;
+      const Spend f = capture ? spendOf(std::get<contract::CaptureFields>(call.fields))
+                              : spendOf(std::get<contract::ReleaseFields>(call.fields));
+      const Hold* h = hold(f.hold);
+      if (!h) {
+        return refused(Refusal::HoldGone, "hold: not here");
+      }
+      const OwnedLeaf leaf = leafAt(holdRef(f.hold), p);
+      if (leaf.amount() == 0) {
+        return refused(Refusal::HoldGone, "hold: empty");
+      }
+      // Its payee lowers it; its payer too, to itself, in a period that starts after its expiry (PG034).
+      const auto periodStart = periods_.startOf(p);
+      const bool owner =
+          capture ? h->terms.payee == callerId : periodStart && leaf.ids().ownedBy(caller->publicKey, *periodStart);
+      if (!owner) {
+        return refused(Refusal::BadAuthorization, "hold: not the caller's to lower");
+      }
+      const AccountId& to = capture ? h->terms.payee : h->terms.payer;
+      const auto decrease = sumOf(f.credited, fee);
+      if (f.credited == 0 || !decrease) {
+        return refused(Refusal::InvalidRequest, "credited: 1 to a ledger amount");
+      }
+      auto auth =
+          authorized(leaf, f.authorization, series, owned::creditPurposeToClaim(to.bytes(), f.credited, f.nonce),
+                     *decrease, caller->publicKey);
+      if (!auth) {
+        return auth.error();
+      }
+      const auto creditId = owned::authCreditId(auth->id());
+      effect.entry = nextEntry(capture ? EntryKind::Capture : EntryKind::Release, f.key, "", nowMs);
+      effect.legs.push_back(LegEffect{holdRef(f.hold), leaf.debitLeg(*auth), {}, {}});
+      auto credit = creditLeg(accountRef(to), f.credited, creditId, capture);
+      if (!credit) {
+        return credit.error();
+      }
+      effect.legs.push_back(std::move(credit.value()));
+      if (capture) {
+        effect.payer = h->terms.payer;
+        effect.payee = h->terms.payee;
+      }
+      effect.credited = f.credited;
+      if (fee > 0) {
+        effect.legs.push_back(feeLeg(creditId));
+      }
+      break;
+    }
+    default:
+      return refused(Refusal::InvalidRequest, "not a call that lowers a leaf");
+  }
+  finish(effect);
+  return effect;
+}
+
+ResultOrError<EntryEffect, Refused> Book::decideDeposit(const AccountId& id, uint64_t number, uint64_t amount,
+                                                        int64_t nowMs) const {
+  const auto period = periods_.periodAt(nowMs);
+  if (!period || !account(id)) {
+    return refused(Refusal::UnknownAccount, "deposit: no account or period");
+  }
+  const OwnedLeaf leaf = leafAt(accountRef(id), *period);
+  const auto after = sumOf(leaf.amount(), amount);
+  if (amount == 0 || !after || *after > config_.cap) {
+    return refused(Refusal::OverCap, "deposit: past the cap");
+  }
+  EntryEffect effect;
+  effect.period = *period;
+  effect.entry = nextEntry(EntryKind::Deposit, "", contract::decimal(number), nowMs);
+  effect.legs.push_back(
+      LegEffect{accountRef(id), leaf.creditLeg(amount), owned::depositCreditId(config_.vault, number), {}});
+  finish(effect);
+  return effect;
+}
+
+std::optional<EntryEffect> Book::dueRelease(uint64_t seq, int64_t nowMs) const {
+  const Hold* h = hold(seq);
+  const auto period = periods_.periodAt(nowMs);
+  if (!h || h->terms.releaseAhead.empty() || h->captured || !period ||
+      firstPeriodAfter(h->terms.expirySlot) != period) {
+    return std::nullopt;
+  }
+  const OwnedLeaf leaf = leafAt(holdRef(seq), *period);
+  auto auth = program::Authorization::decode(h->terms.releaseAhead);
+  if (!auth || leaf.debited() != 0 || auth->key != leaf.key() || auth->decrease != leaf.amount() ||
+      leaf.amount() < h->terms.releaseFee) {
+    return std::nullopt;
+  }
+  const auto creditId = owned::authCreditId(auth->id());
+  EntryEffect effect;
+  effect.period = *period;
+  effect.entry = nextEntry(EntryKind::Release, "", "", nowMs);
+  effect.legs.push_back(LegEffect{holdRef(seq), leaf.debitLeg(*auth), {}, {}});
+  const OwnedLeaf payer = leafAt(accountRef(h->terms.payer), *period);
+  effect.legs.push_back(
+      LegEffect{accountRef(h->terms.payer), payer.creditLeg(leaf.amount() - h->terms.releaseFee), creditId, {}});
+  if (h->terms.releaseFee > 0) {
+    effect.legs.push_back(
+        LegEffect{bankRef(), leafAt(bankRef(), *period).creditLeg(h->terms.releaseFee), creditId, {}});
+  }
+  finish(effect);
+  return effect;
+}
+
+std::vector<uint64_t> Book::holdsWithReleaseAhead() const {
+  std::vector<uint64_t> out;
+  for (const auto& [seq, h] : holds_) {
+    if (!h.terms.releaseAhead.empty()) {
+      out.push_back(seq);
+    }
+  }
+  return out;
+}
+
+void Book::apply(const Effect& effect) {
+  if (const auto* open = std::get_if<OpenEffect>(&effect)) {
+    if (!account(open->account)) {
+      accounts_.emplace(open->account.bytes(), Account{open->publicKey, open->state, open->period,
+                                                       OwnedLeaf(claimIds(open->account), open->state, open->period)});
+    }
+    return;
+  }
+  const auto& e = std::get<EntryEffect>(effect);
+  const auto seq = e.entry.seq;
+  const auto entryHash = e.entry.hash();
+  std::erase_if(retired_, [&](const OwnedLeaf& leaf) { return leaf.period() < e.period; });
+  if (e.newHold) {
+    holds_.emplace(seq, Hold{*e.newHold, OwnedLeaf(holdIds(*e.newHold), e.newHold->state, e.period), false});
+  }
+  std::set<std::string> parties;
+  for (size_t i = 0; i < e.legs.size(); ++i) {
+    const auto& leg = e.legs[i];
+    OwnedLeaf& leaf = leafOf(leg.leaf);
+    leaf.bringTo(e.period);
+    leaf.apply(leg.leg, entryHash, leg.creditId);
+    if (i == 0 && e.moveState) {
+      // The old leaf is lowered to nothing and stays to its period's end; the account's leaf is the fresh one.
+      Account& a = accounts_.at(leg.leaf.account);
+      retired_.push_back(a.leaf);
+      a.leaf = OwnedLeaf(a.leaf.ids(), *e.moveState, e.period);
+    }
+    if (leg.leaf.kind == LeafRef::Kind::Account) {
+      parties.insert(leg.leaf.account);
+    } else if (leg.leaf.kind == LeafRef::Kind::Hold) {
+      Hold& h = holds_.at(leg.leaf.hold);
+      parties.insert(h.terms.payer.bytes());
+      parties.insert(h.terms.payee.bytes());
+      if (!e.newHold) {
+        // Anything but its opening ends a release signed ahead: it applies only first, and only to all of it.
+        h.terms.releaseAhead.clear();
+        h.captured = h.captured || e.entry.kind == EntryKind::Capture;
+      }
+    }
+  }
+  if (e.payer && e.payee) {
+    movements_.insert_or_assign(seq, Movement{*e.payer, *e.payee, e.credited, 0});
+  }
+  if (e.refundOf != 0) {
+    movements_.at(e.refundOf).refunded += e.credited;
+  }
+  if (e.entry.kind == EntryKind::Withdraw && e.caller) {
+    owed_.push_back(OwedPayout{seq, *e.caller, e.payoutAmount, e.payoutDestination});
+  }
+  if (e.caller && !e.entry.key.empty()) {
+    keys_[e.caller->bytes()][e.entry.key] = {e.callHash, seq};
+  }
+  for (const auto& party : parties) {
+    entriesOf_[party].push_back(seq);
+  }
+  headSeq_ = seq;
+  headHash_ = entryHash;
+}
+
+} // namespace pp::bank::engine

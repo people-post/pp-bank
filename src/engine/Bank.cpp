@@ -1,0 +1,321 @@
+#include "bank/engine/Bank.h"
+
+#include "bank/contract/Encoding.h"
+#include "bank/contract/Receipt.h"
+
+#include "common/ValueJson.h"
+#include "ledger/program/Vault.h" // depositReference: moves to Owner.h with pp-ledger#241's tag
+
+namespace pp::bank::engine {
+
+namespace {
+
+using contract::AccountId;
+using contract::base64Url;
+using contract::CallName;
+using contract::decimal;
+using contract::Refusal;
+
+Answer refusal(Refusal code, std::string detail = {}) {
+  return refusalAnswer(Refused(code, std::move(detail)));
+}
+
+Answer ok(const common::Object& body) {
+  return Answer{200, common::DumpJson(body)};
+}
+
+/** Whether a leg's leaf is `account`'s, or a hold it is party to. */
+bool partyTo(const Book& book, const LegEffect& leg, const AccountId& account) {
+  if (leg.leaf.kind == LeafRef::Kind::Account) {
+    return leg.leaf.account == account.bytes();
+  }
+  if (leg.leaf.kind == LeafRef::Kind::Hold) {
+    const Hold* h = book.hold(leg.leaf.hold);
+    return h && (h->terms.payer == account || h->terms.payee == account);
+  }
+  return false;
+}
+
+} // namespace
+
+Answer refusalAnswer(const Refused& refused) {
+  common::Object body;
+  body.set("error", std::string(contract::codeOf(refused.code)));
+  if (refused.code == Refusal::StaleDebit) {
+    body.set("period", decimal(refused.period));
+    body.set("amount", decimal(refused.amount));
+    body.set("debited", decimal(refused.debited));
+    body.set("last_auth", base64Url(refused.lastAuth));
+  }
+  return Answer{contract::statusOf(refused.code), common::DumpJson(body)};
+}
+
+ResultOrError<std::unique_ptr<Bank>, RoeErrorBase> Bank::open(BankConfig config, Book book,
+                                                              std::unique_ptr<Journal> journal) {
+  if (!journal) {
+    return RoeErrorBase("bank: no journal");
+  }
+  if (auto replayed = journal->replay(book); !replayed) {
+    return replayed.error();
+  }
+  return std::unique_ptr<Bank>(new Bank(std::move(config), std::move(book), std::move(journal)));
+}
+
+Answer Bank::handle(std::string_view call, std::string_view body, int64_t nowMs) {
+  const auto name = contract::callNamed(call);
+  if (!name) {
+    return refusal(Refusal::Unsupported, "no such call");
+  }
+  switch (*name) {
+    case CallName::Describe:
+      return describe();
+    case CallName::Anchors: {
+      common::Object out;
+      out.set("anchors", common::Object::array({}));
+      return ok(out);
+    }
+    case CallName::Watch:
+      // Amp's alone: the host keeps its channel.
+      return refusal(Refusal::Unsupported, "watch: Amp only");
+    default:
+      return signedCall(*name, body, nowMs);
+  }
+}
+
+Answer Bank::describe() const {
+  const auto& c = book_.config();
+  common::Object out;
+  out.set("profile", std::string("small"));
+  out.set("token", std::string("pp_credit"));
+  out.set("network", config_.network);
+  out.set("audience", config_.audience);
+  out.set("series", decimal(c.series));
+  out.set("vault", decimal(c.vault));
+  out.set("bond", decimal(config_.bond));
+  out.set("receipt_keys",
+          common::Object::array({common::Value(base64Url(std::string(1, '\x01') + config_.receiptPublicKey))}));
+  out.set("period_s", decimal(config_.periodS));
+  out.set("deadline_s", decimal(config_.deadlineS));
+  out.set("grace_s", decimal(config_.graceS));
+  out.set("cap", decimal(c.cap));
+  common::Object fees;
+  for (const auto call : {CallName::Transfer, CallName::Hold, CallName::Capture, CallName::Release, CallName::Refund,
+                          CallName::Withdraw, CallName::Move}) {
+    fees.set(std::string(contract::nameOf(call)), decimal(c.feeOf(call)));
+  }
+  out.set("fees", common::ObjectValue(std::move(fees)));
+  out.set("least_deposit", decimal(config_.leastDeposit));
+  out.set("provider", config_.provider);
+  return ok(out);
+}
+
+Answer Bank::signedCall(CallName name, std::string_view body, int64_t nowMs) {
+  // 1–3: the sign version, the audience (this bank's) and the request's form.
+  auto read = contract::SignedCall::fromJson(name, body, config_.audience);
+  if (!read) {
+    return refusal(read.error().GetCode(), read.error().message);
+  }
+  const auto& call = read.value();
+  // 4: the time window, the account, the signature.
+  if (call.timestamp < nowMs - TIME_WINDOW_MS || call.timestamp > nowMs + TIME_WINDOW_MS) {
+    return refusal(Refusal::StaleTimestamp);
+  }
+  const Account* account = book_.account(call.account);
+  if (name == CallName::Open) {
+    const auto& key = std::get<contract::OpenFields>(call.fields).publicKey;
+    if (!call.accountMatchesOpenKey() || !call.verifies(key.substr(1))) {
+      return refusal(Refusal::BadSignature);
+    }
+  } else if (!account) {
+    return refusal(Refusal::UnknownAccount);
+  } else if (!call.verifies(account->publicKey)) {
+    return refusal(Refusal::BadSignature);
+  }
+  // 5: the ext area (no entry is understood yet).
+  if (call.ext.HasUnknownCritical({})) {
+    return refusal(Refusal::BankUpgradeRequired, "an unknown critical entry");
+  }
+
+  const auto period = book_.periods().periodAt(nowMs);
+  if (!period) {
+    return refusal(Refusal::Busy, "before the series' first period");
+  }
+  switch (name) {
+    case CallName::Open: {
+      auto decided = book_.decideOpen(call, *period);
+      if (!decided) {
+        return refusalAnswer(decided.error());
+      }
+      if (!account) {
+        if (auto written = journal_->append(decided.value()); !written) {
+          return refusal(Refusal::Busy, written.error().message);
+        }
+        book_.apply(decided.value());
+      }
+      common::Object out;
+      out.set("account", call.account.text());
+      out.set("period", decimal(decided->period));
+      return ok(out);
+    }
+    case CallName::Balance: {
+      const auto b = book_.balances(call.account, *period);
+      common::Object out;
+      out.set("available", decimal(b.available));
+      out.set("held", decimal(b.held));
+      out.set("pending", decimal(b.pending));
+      out.set("period", decimal(b.period));
+      return ok(out);
+    }
+    case CallName::Statement: {
+      const auto& f = std::get<contract::StatementFields>(call.fields);
+      std::vector<common::Value> entries;
+      bool more = false;
+      for (const auto seq : book_.entriesOf(call.account)) {
+        if (seq <= f.after) {
+          continue;
+        }
+        if (entries.size() == f.limit) {
+          more = true;
+          break;
+        }
+        auto effect = journal_->entry(seq);
+        if (!effect || !effect->has_value()) {
+          return refusal(Refusal::Busy, "statement: an entry is missing");
+        }
+        auto parsed = common::ParseObject(receipt(**effect, call.account).json);
+        entries.push_back(common::ObjectValue(std::move(parsed.value())));
+      }
+      common::Object out;
+      out.set("entries", common::Object::array(std::move(entries)));
+      out.set("more", more);
+      return ok(out);
+    }
+    case CallName::DepositRef: {
+      const auto& f = std::get<contract::DepositRefFields>(call.fields);
+      common::Object out;
+      out.set("vault", decimal(book_.config().vault));
+      out.set("reference", base64Url(ledger::program::vault::depositReference(call.account.bytes(), f.refNonce)));
+      return ok(out);
+    }
+    case CallName::Proof:
+      // Phase 3's, with the period's tree.
+      return refusal(Refusal::Unsupported, "proof: not yet");
+    default:
+      return entryCall(call, nowMs);
+  }
+}
+
+Answer Bank::entryCall(const contract::SignedCall& call, int64_t nowMs) {
+  // 6: the idempotency key.
+  const auto hash = Book::callHash(call);
+  const auto key = std::visit(
+      [](const auto& f) -> std::string {
+        if constexpr (requires { f.key; }) {
+          return f.key;
+        } else {
+          return {};
+        }
+      },
+      call.fields);
+  if (auto seen = book_.repeatOf(call.account, key, hash)) {
+    if (!*seen) {
+      return refusalAnswer(seen->error());
+    }
+    auto effect = journal_->entry(seen->value());
+    if (!effect || !effect->has_value()) {
+      return refusal(Refusal::Busy, "the first answer is missing");
+    }
+    return receipt(**effect, call.account);
+  }
+  // A hold's release signed ahead goes before any other entry on its leaf in its period.
+  const auto* capture = std::get_if<contract::CaptureFields>(&call.fields);
+  const auto* release = std::get_if<contract::ReleaseFields>(&call.fields);
+  if (capture || release) {
+    if (auto due = book_.dueRelease(capture ? capture->hold : release->hold, nowMs)) {
+      if (auto done = commit(*due); !done) {
+        return refusal(Refusal::Busy, done.error().message);
+      }
+    }
+  }
+  // 7: the call's own rules.
+  auto decided = book_.decideEntry(call, nowMs);
+  if (!decided) {
+    return refusalAnswer(decided.error());
+  }
+  if (auto done = commit(decided.value()); !done) {
+    return refusal(Refusal::Busy, done.error().message);
+  }
+  return receipt(decided.value(), call.account);
+}
+
+ResultOrError<void, RoeErrorBase> Bank::commit(EntryEffect& effect) {
+  for (size_t i = 0; i < effect.legs.size(); ++i) {
+    auto statement = contract::legStatement(effect.entry, i, effect.legs[i].leg);
+    if (!statement) {
+      return RoeErrorBase("bank: no statement for a leg");
+    }
+    if (auto signedOk = statement->sign(config_.receiptSecretKey); !signedOk) {
+      return signedOk.error();
+    }
+    effect.legs[i].statement = statement->encode();
+  }
+  if (auto written = journal_->append(effect); !written) {
+    return written.error();
+  }
+  book_.apply(effect);
+  return {};
+}
+
+ResultOrError<size_t, RoeErrorBase> Bank::tick(int64_t nowMs) {
+  size_t applied = 0;
+  for (const auto seq : book_.holdsWithReleaseAhead()) {
+    if (auto due = book_.dueRelease(seq, nowMs)) {
+      if (auto done = commit(*due); !done) {
+        return done.error();
+      }
+      ++applied;
+    }
+  }
+  return applied;
+}
+
+ResultOrError<uint64_t, RoeErrorBase> Bank::deposit(const AccountId& account, uint64_t number, uint64_t amount,
+                                                    int64_t nowMs) {
+  auto decided = book_.decideDeposit(account, number, amount, nowMs);
+  if (!decided) {
+    return RoeErrorBase(decided.error().message);
+  }
+  if (auto done = commit(decided.value()); !done) {
+    return done.error();
+  }
+  return decided->entry.seq;
+}
+
+Answer Bank::receipt(const EntryEffect& effect, const AccountId& account) const {
+  common::Object out;
+  out.set("entry", base64Url(effect.entry.body()));
+  std::vector<common::Value> legs;
+  for (size_t i = 0; i < effect.legs.size(); ++i) {
+    const auto& leg = effect.legs[i];
+    if (!partyTo(book_, leg, account)) {
+      continue;
+    }
+    common::Object one;
+    one.set("index", static_cast<int64_t>(i));
+    one.set("leg", base64Url(leg.leg.encode()));
+    one.set("statement", base64Url(leg.statement));
+    legs.push_back(common::ObjectValue(std::move(one)));
+  }
+  out.set("legs", common::Object::array(std::move(legs)));
+  if (effect.newHold) {
+    out.set("hold", decimal(effect.entry.seq));
+    if (effect.newHold->payee == account) {
+      out.set("hold_state", base64Url(effect.newHold->state));
+      out.set("payer", effect.newHold->payer.text());
+      out.set("expiry_slot", decimal(effect.newHold->expirySlot));
+    }
+  }
+  return ok(out);
+}
+
+} // namespace pp::bank::engine
