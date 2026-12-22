@@ -87,8 +87,9 @@ challenge answered) and the pieces above, which run only on the primary.
 - **Every record idempotent on the chain.** A commitment is held by its period (PG049), a withdrawal by its debit, a
   `return` by what the deposit keeps (PG050: it names the deposit's `left − returning` after it, accepted only below
   the current one; that amount, which a `credited` challenge may claim, only a return lowers, so a repeat is refused
-  before or after the payout is paid). The bank's `keep` is what it credited. A refusal that says the thing is done already ("period N is due", "nothing to return") is read as
-  done once the bank has confirmed it by a proven read of the series or the deposit; anything else is an alarm.
+  before or after the payout is paid). The bank's `keep` is what it credited. A refusal that says the thing is done
+  already ("period N is due", "nothing to return") is read as done once the bank has confirmed it by a proven read of
+  the series or the deposit; anything else is an alarm.
 - **Returns before the commitment that counts them.** A return of part of a deposit must be in a block before the
   commitment that counts the deposit: until it lands, a `credited` challenge may name the full amount against a leaf
   that lists the capped one. So the anchor sends p's commitment only once every return of a deposit it counts is in a
