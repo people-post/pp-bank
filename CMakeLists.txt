@@ -10,6 +10,7 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 # Tests are this repository's own CI's: on when it is the top-level project, off inside another project's build
 # (pp-specs cpp-source-layout CS014).
 option(PP_BANK_BUILD_TESTS "Build pp-bank's tests" ${PROJECT_IS_TOP_LEVEL})
+option(PP_BANK_BUILD_BINARY "Build the pp-bank binary (src/app)" ${PROJECT_IS_TOP_LEVEL})
 if(DEFINED PP_WARNINGS_AS_ERRORS)
   set(_pp_bank_werror_default ${PP_WARNINGS_AS_ERRORS})
 else()
@@ -97,6 +98,9 @@ endfunction()
 add_subdirectory(src/contract)
 add_subdirectory(src/engine)
 add_subdirectory(src/host)
+if(PP_BANK_BUILD_BINARY)
+  add_subdirectory(src/app)
+endif()
 
 # Fuzz targets of the decoders of outside bytes (CS027): libFuzzer with -DPP_FUZZ=ON (clang), a replay of their seeds
 # in every other build.
@@ -105,6 +109,9 @@ pp_bank_add_tests(tests/fuzz)
 # What CI builds: pp-bank's own targets and what they link, not every library its pins define.
 add_custom_target(pp_bank_all)
 add_dependencies(pp_bank_all pp_bank_contract pp_bank_engine pp_bank_host)
+if(PP_BANK_BUILD_BINARY)
+  add_dependencies(pp_bank_all pp-bank)
+endif()
 if(PP_BANK_BUILD_TESTS)
   add_dependencies(pp_bank_all pp_bank_contract_test pp_bank_engine_test pp_bank_host_test pp_fuzz_targets)
 endif()

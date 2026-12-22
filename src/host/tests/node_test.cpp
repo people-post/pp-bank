@@ -4,10 +4,14 @@
 
 #include "bank/host/BankNode.h"
 #include "bank/host/DataFolder.h"
+#include "bank/host/Host.h"
 #include "bank/host/Teller.h"
 
 #include "common/metrics/MetricsRegistry.h"
 
+#include "common/ValueJson.h"
+
+#include <client.h>
 #include <gtest/gtest.h>
 
 #include <filesystem>
@@ -58,4 +62,45 @@ TEST(BankNodeTest, ItServesUnderTheBanksAudience) {
   for (const char* suffix : {"", "-wal", "-shm"}) {
     std::filesystem::remove(path.string() + suffix);
   }
+}
+
+TEST(HostStartTest, TheBinarysPiecesStartTogether) {
+  const auto dir = std::filesystem::temp_directory_path() / "pp_bank_host_start";
+  std::filesystem::remove_all(dir);
+  HostConfig config;
+  config.dataDir = dir.string();
+  config.http.base = "/bank";
+  config.mesh.reachabilityProbe = false;
+  config.status = StatusOptions{};
+  config.book.series = SERIES;
+  config.book.vault = VAULT;
+  config.book.cap = 5000;
+  config.book.periodSlots = 100;
+  config.book.clock = SlotClock{0, 1000};
+  std::string audience;
+  {
+    auto host = Host::start(config);
+    ASSERT_TRUE(host) << host.error().message;
+    EXPECT_FALSE(host.value()->ampAddress().empty());
+    EXPECT_FALSE(host.value()->statusEndpoint().empty());
+
+    httplib::Client client("127.0.0.1", host.value()->httpPort());
+    auto described = client.Post("/bank/describe", "{}", "application/json");
+    ASSERT_TRUE(described);
+    EXPECT_EQ(described->status, 200);
+    auto body = common::ParseObject(described->body);
+    ASSERT_TRUE(body) << described->body;
+    EXPECT_EQ(body.value().getString("audience"), host.value()->audience());
+    audience = host.value()->audience();
+
+    EXPECT_FALSE(Host::start(config)) << "one process per data folder";
+  }
+  auto again = Host::start(config);
+  ASSERT_TRUE(again) << "the lock goes with the host: " << again.error().message;
+  again.value().reset();
+  auto folder = DataFolder::open(dir.string());
+  ASSERT_TRUE(folder);
+  EXPECT_EQ(audienceOf(folder.value()->seeds().transport).value(), audience) << "the transport seed's PeerId";
+  folder.value().reset();
+  std::filesystem::remove_all(dir);
 }

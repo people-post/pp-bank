@@ -1,5 +1,10 @@
 # Configuring pp-bank
 
+```bash
+pp-bank --config /etc/pp-bank/config.json           # runs until SIGINT or SIGTERM
+pp-bank --config /etc/pp-bank/config.json --check   # reads the settings, exit 0 when they make a bank
+```
+
 `pp-bank` reads one JSON file, named by `--config <path>` or `PP_BANK_CONFIG`, then the environment over it
 (pp-specs programs/bank DESIGN § 8: pp-node's operator shape). A key the file doesn't know is refused, so a misspelt
 one never runs as a default. The settings that make the bank (its series, vault and periods) come from the file;

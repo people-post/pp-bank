@@ -45,8 +45,7 @@ public:
   BankNode& operator=(const BankNode&) = delete;
 
   /** Starts the mesh with the transport seed's key and serves `teller` on it. Once. */
-  Roe<void> start(const MeshOptions& options, const std::string& transportSeed, Teller& teller,
-                  AmpOptions amp = {});
+  Roe<void> start(const MeshOptions& options, const std::string& transportSeed, Teller& teller, AmpOptions amp = {});
   /** Stops the binding, then the mesh. Idempotent. */
   void stop();
 

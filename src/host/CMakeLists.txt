@@ -4,6 +4,7 @@ add_library(pp_bank_host STATIC
   AmpBinding.cpp
   BankNode.cpp
   DataFolder.cpp
+  Host.cpp
   HostConfig.cpp
   HttpBinding.cpp
   StatusPage.cpp

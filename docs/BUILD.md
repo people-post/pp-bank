@@ -26,9 +26,11 @@ target_link_libraries(your_target PRIVATE pp::bank_contract)
 - **pp-cpp-core's base and product capabilities** (the status server `pp_core_product_status`, `pp::http` with TLS),
   **pp-cpp-amp** (`pp_amp_link`) and **pp-cpp-mesh** (`pp_mesh`), for the host: a build that has the targets keeps its
   own. Without them pp-bank adds core's capabilities the way a node's root does, core's tests off.
-- **Options:** `PP_BANK_BUILD_TESTS` (default: on only as the top-level project), `PP_BANK_WARNINGS_AS_ERRORS` (its own
-  targets; default: the shared `PP_WARNINGS_AS_ERRORS` when set, otherwise on only as the top-level project).
-- It sets no cache value of anyone else's and no directory-wide definitions.
+- **Options:** `PP_BANK_BUILD_TESTS` and `PP_BANK_BUILD_BINARY` (the `pp-bank` binary; both default on only as the
+  top-level project), `PP_BANK_WARNINGS_AS_ERRORS` (its own targets; default: the shared `PP_WARNINGS_AS_ERRORS` when
+  set, otherwise on only as the top-level project).
+- It sets no cache value of anyone else's (core's capability root, when pp-bank adds it, keeps its own
+  `PP_CAPABILITIES`) and no directory-wide definitions.
 
 CI's `consumer` job builds [`cmake/consumers/basic`](../cmake/consumers/basic/CMakeLists.txt) this way, and configures
 it again with the tests on.

@@ -165,9 +165,8 @@ Roe<void> readMesh(const Object& file, MeshOptions& mesh) {
     return {};
   }
   const Object& m = *found.value();
-  if (auto known = onlyKnown(m, {"udp_port", "bootstrap_peers", "advertise_multiaddrs", "router_mapping",
-                                 "reachability_probe"},
-                             "mesh");
+  if (auto known = onlyKnown(
+          m, {"udp_port", "bootstrap_peers", "advertise_multiaddrs", "router_mapping", "reachability_probe"}, "mesh");
       !known) {
     return known;
   }
@@ -258,7 +257,8 @@ Roe<HostConfig> parseHostConfig(const std::string& json) {
     return Error("config: not a JSON object: " + parsed.error().message);
   }
   const Object& file = parsed.value();
-  if (auto known = onlyKnown(file, {"config_version", "data_dir", "network", "http", "status", "mesh", "tick_ms", "book"}, "");
+  if (auto known =
+          onlyKnown(file, {"config_version", "data_dir", "network", "http", "status", "mesh", "tick_ms", "book"}, "");
       !known) {
     return known.error();
   }

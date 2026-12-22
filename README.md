@@ -6,4 +6,6 @@ balance. The design is pp-specs [programs/bank](https://github.com/people-post/p
 
 What is here now is the contract (`pp::bank_contract`): the bytes a bank and its customers both make and check; the
 engine (`pp::bank_engine`): the bank's state, journal and calls; and the host's pieces (`pp::bank_host`): the calls'
-HTTP and Amp bindings. The `pp-bank` binary follows. [AGENTS.md](AGENTS.md) and [docs/BUILD.md](docs/BUILD.md) say how to build it.
+HTTP and Amp bindings, the settings, the data folder and the mesh peer; and the `pp-bank` binary, which starts them
+together ([docs/CONFIGURATION.md](docs/CONFIGURATION.md)). [AGENTS.md](AGENTS.md) and [docs/BUILD.md](docs/BUILD.md)
+say how to build it.

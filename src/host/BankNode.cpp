@@ -46,8 +46,8 @@ Roe<void> BankNode::start(const MeshOptions& options, const std::string& transpo
 
   parts_->work = std::make_shared<ThreadExecutor>();
   parts_->blocking = std::make_shared<ThreadExecutor>();
-  auto host = std::make_unique<mesh::MeshHost>(mesh::MeshExecutors{parts_->work, parts_->blocking},
-                                               MetricsRegistry::Global());
+  auto host =
+      std::make_unique<mesh::MeshHost>(mesh::MeshExecutors{parts_->work, parts_->blocking}, MetricsRegistry::Global());
   host->CollectOperatorMetrics({{AMP_PROTOCOL.data(), "bank"}});
   if (auto started = host->Start(config); !started) {
     return Error("the mesh: " + started.error().message);

@@ -24,8 +24,9 @@ By module (`include/bank/<module>/`, `src/<module>/`, `namespace pp::bank::<modu
   ([projects/engine/DESIGN.md](projects/engine/DESIGN.md)).
 - **`host`:** the engine behind CALLS' two bindings: the teller both hand calls to, the tick, HTTP on pp-cpp-core's
   `pp::http`, Amp on pp-cpp-amp's request/reply server, the operator's status page on core's status server
-  ([projects/host/DESIGN.md](projects/host/DESIGN.md)). The settings and the data folder
-  ([docs/CONFIGURATION.md](docs/CONFIGURATION.md)) and the bank's mesh peer are built; the binary's main comes next.
+  ([projects/host/DESIGN.md](projects/host/DESIGN.md)). The settings, the data folder
+  ([docs/CONFIGURATION.md](docs/CONFIGURATION.md)), the bank's mesh peer, and the `pp-bank` binary (`src/app`) that
+  starts them together.
 
 Commitments, the vault and the bond come with phase 3 (programs/bank DESIGN § 10).
 
