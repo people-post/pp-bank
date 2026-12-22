@@ -1,5 +1,6 @@
 # The engine (projects/engine DESIGN): the bank's state and the rules of its calls, the journal, the calls' answers.
 add_library(pp_bank_engine STATIC
+  Bank.cpp
   Book.cpp
   Effects.cpp
   Journal.cpp
