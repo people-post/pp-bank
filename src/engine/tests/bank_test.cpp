@@ -28,12 +28,15 @@ protected:
   Person receiptKey = person('\x55');
   Person alice = person('\x21');
   Person bob = person('\x22');
-  std::filesystem::path path = std::filesystem::temp_directory_path() / "pp_bank_bank_test.sqlite";
+  /** One file per test: ctest runs the tests as parallel processes. */
+  std::filesystem::path path =
+      std::filesystem::temp_directory_path() /
+      (std::string("pp_bank_") + ::testing::UnitTest::GetInstance()->current_test_info()->name() + ".sqlite");
   std::unique_ptr<Bank> bank;
 
   void SetUp() override {
     removeFiles();
-    reopen();
+    ASSERT_NO_FATAL_FAILURE(reopen());
     ASSERT_EQ(send(alice, OpenFields{typed(alice), filled('\x31'), ""}).status, 200);
     ASSERT_EQ(send(bob, OpenFields{typed(bob), filled('\x32'), ""}).status, 200);
     ASSERT_TRUE(bank->deposit(alice.id, 1, 1000, NOW));
@@ -164,7 +167,7 @@ TEST_F(BankTest, RefusedInCallsOrder) {
 TEST_F(BankTest, ARestartReplaysTheJournal) {
   ASSERT_EQ(send(alice, transfer(100)).status, 200);
   const auto head = bank->book().headHash();
-  reopen();
+  ASSERT_NO_FATAL_FAILURE(reopen());
   EXPECT_EQ(bank->book().headHash(), head);
   EXPECT_EQ(json(send(bob, pp::bank::contract::BalanceFields{})).getString("available"), "100");
   // The first answer survives the restart, signatures and all.

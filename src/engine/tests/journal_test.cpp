@@ -110,7 +110,7 @@ TEST(Journal, AStandbyTakesRecordsInOrder) {
 }
 
 TEST(Journal, LastsOnDisk) {
-  const auto path = std::filesystem::temp_directory_path() / "pp_bank_journal_test.sqlite";
+  const auto path = std::filesystem::temp_directory_path() / "pp_bank_journal_lasts_on_disk.sqlite";
   std::filesystem::remove(path);
   {
     auto journal = Journal::open(path.string());
