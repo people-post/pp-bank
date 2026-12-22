@@ -151,7 +151,10 @@ public:
     common::Object refused;
     refused.set("description",
                 "Requests a bank refuses, in CALLS' check order: each sent at `now_ms` to a bank with `calls`' "
-                "audience where `calls`' two `open`s were answered, answering `{ \"error\": error }` with `status`.");
+                "audience where `calls`' two `open`s were answered, answering `{ \"error\": error }` with `status`. "
+                "The bank's newest sign version is 1 (the sign_version cases are true of such a bank). The ext entries "
+                "use id 0x7fff, non-critical in `calls` and critical (0xffff) here: the last id SIGNED_EXTENSIONS' "
+                "next-free rule would assign. A call name that will never be a call is `no_such_call`.");
     refused.set("generator", "pp-bank (src/host/tests/calls_vectors_test.cpp; PP_WRITE_BANK_CALLS)");
     refusals();
     refused.set("cases", array(std::move(refused_)));
@@ -248,7 +251,7 @@ private:
                                          authorize(payer_, leafOf(payer_), 12,
                                                    owned::creditPurposeToClaim(payee_.id.bytes(), 10, filled('\x62')))},
                           bank_.now};
-      auto ext = ExtArea::FromEntries({{0x0002, {9}}});
+      auto ext = ExtArea::FromEntries({{0x7fff, {9}}});
       ASSERT_TRUE(ext);
       c.ext = ext.value();
       ASSERT_TRUE(c.sign(payer_.secretKey));
@@ -358,13 +361,13 @@ private:
     }
     {
       auto c = signedBy(payer_, StatementFields{0, 10});
-      auto ext = ExtArea::FromEntries({{0x8001, {1, 2}}});
+      auto ext = ExtArea::FromEntries({{0xffff, {1, 2}}});
       ASSERT_TRUE(ext);
       c.ext = ext.value();
       ASSERT_TRUE(c.sign(payer_.secretKey));
       refuse("unknown_critical_ext", "statement", parsed(c.toJson()), T0, Refusal::BankUpgradeRequired);
     }
-    refuse("unknown_call", "settle", common::Object(), T0, Refusal::Unsupported);
+    refuse("unknown_call", "no_such_call", common::Object(), T0, Refusal::Unsupported);
   }
 
   std::string payerSeed_ = filled('\x11');
