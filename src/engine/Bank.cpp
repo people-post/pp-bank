@@ -293,6 +293,18 @@ ResultOrError<DepositEffect, RoeErrorBase> Bank::depositSeen(const SeenDeposit& 
   return effect;
 }
 
+ResultOrError<CloseEffect, RoeErrorBase> Bank::closePeriod(uint64_t due, uint64_t readSlot, int64_t nowMs) {
+  auto decided = book_.decideClose(due, readSlot, nowMs);
+  if (!decided) {
+    return RoeErrorBase(decided.error().message);
+  }
+  if (auto written = journal_->append(decided.value()); !written) {
+    return written.error();
+  }
+  book_.apply(decided.value());
+  return decided.value();
+}
+
 ResultOrError<void, RoeErrorBase> Bank::commit(EntryEffect& effect) {
   if (auto signedOk = sign(effect); !signedOk) {
     return signedOk;

@@ -67,6 +67,8 @@ public:
    * anything is sent.
    */
   ResultOrError<DepositEffect, RoeErrorBase> depositSeen(const SeenDeposit& deposit, int64_t nowMs);
+  /** Closes the first open period (Book::decideClose), journaled: the vault read at `readSlot` counts `due`. */
+  ResultOrError<CloseEffect, RoeErrorBase> closePeriod(uint64_t due, uint64_t readSlot, int64_t nowMs);
 
   /** The audience its calls are signed for: the transport PeerId a host serves it under. */
   const std::string& audience() const { return config_.audience; }
