@@ -1,0 +1,250 @@
+#ifndef PP_BANK_ENGINE_BOOK_H
+#define PP_BANK_ENGINE_BOOK_H
+
+#include "bank/contract/Account.h"
+#include "bank/contract/Calls.h"
+#include "bank/contract/Journal.h"
+#include "bank/contract/Refusal.h"
+#include "bank/engine/OwnedLeaf.h"
+#include "bank/engine/Periods.h"
+
+#include "common/ResultOrError.hpp"
+
+#include <cstdint>
+#include <map>
+#include <optional>
+#include <string>
+#include <variant>
+#include <vector>
+
+/**
+ * The bank's state and the rules of its calls (projects/engine DESIGN § 1): it decides a call, changing nothing, and
+ * applies the effect it decided. Live calls, a replay and a standby all change it by `apply`.
+ */
+namespace pp::bank::engine {
+
+/** What a bank states and keeps to (`describe`): limits are policy, not API. */
+struct BookConfig {
+  /** The series' ledger account number, which authorizations name. */
+  uint64_t series{0};
+  /** The vault's, which payouts name. */
+  uint64_t vault{0};
+  /** The fee each call that lowers a leaf takes; a call not named takes none. */
+  std::map<contract::CallName, uint64_t> fees;
+  /** No account's available money passes it. */
+  uint64_t cap{0};
+  /** The bank's own account, whose leaf takes the fees, and its leaf's chain state in `openPeriod`. */
+  contract::AccountId bankAccount;
+  std::string bankState;
+  /** The period the bank's own leaf opens in. */
+  uint64_t openPeriod{0};
+
+  uint64_t feeOf(contract::CallName call) const;
+};
+
+/** Which leaf a leg changes. */
+struct LeafRef {
+  enum class Kind : uint8_t { Account = 1, Hold = 2, Bank = 3 };
+  Kind kind{Kind::Account};
+  /** Raw Account ID, for an account's leaf. */
+  std::string account;
+  /** The hold's `seq`, for a hold's leaf. */
+  uint64_t hold{0};
+  bool operator==(const LeafRef&) const = default;
+};
+
+/** One leg of an entry: the leaf, the leg, the credit's id (empty for a debit), and its signed leaf statement. */
+struct LegEffect {
+  LeafRef leaf;
+  contract::Leg leg;
+  std::string creditId;
+  /** pp-ledger's encoded statement, signed by a receipt key; set by the bank once decided. */
+  std::string statement;
+  bool operator==(const LegEffect&) const = default;
+};
+
+/** An account opened: its key (raw ML-DSA-65), and its leaf's chain state in `period`. */
+struct OpenEffect {
+  contract::AccountId account;
+  std::string publicKey;
+  std::string state;
+  uint64_t period{0};
+  bool operator==(const OpenEffect&) const = default;
+};
+
+/** A hold as the book keeps it, beside its leaf. */
+struct HoldTerms {
+  contract::AccountId payer;
+  contract::AccountId payee;
+  uint64_t expirySlot{0};
+  /** Its leaf's chain state in the period it opened in. */
+  std::string state;
+  /** The release signed ahead (an encoded authorization), empty for none or once dead; and the fee it carries. */
+  std::string releaseAhead;
+  uint64_t releaseFee{0};
+  bool operator==(const HoldTerms&) const = default;
+};
+
+/** An entry the book decided: the entry, its legs, and what else it changes. */
+struct EntryEffect {
+  contract::Entry entry;
+  /** The period the entry is in: every leaf it changes is brought to it first. */
+  uint64_t period{0};
+  std::vector<LegEffect> legs;
+  /** The caller and the idempotency hash of its call, when a call made it. */
+  std::optional<contract::AccountId> caller;
+  std::string callHash;
+  /** `hold`: the hold opened, named by this entry's `seq`. */
+  std::optional<HoldTerms> newHold;
+  /** `move`: the account's fresh leaf's chain state in `period`; the first leg lowers the old leaf. */
+  std::optional<std::string> moveState;
+  /** A movement a `refund` may name: who paid, who gained, how much. */
+  std::optional<contract::AccountId> payer;
+  std::optional<contract::AccountId> payee;
+  uint64_t credited{0};
+  /** `refund`: the original movement's `seq`. */
+  uint64_t refundOf{0};
+  /** `withdraw`: what is owed out of the vault, and where. */
+  uint64_t payoutAmount{0};
+  uint64_t payoutDestination{0};
+  bool operator==(const EntryEffect&) const = default;
+};
+
+using Effect = std::variant<OpenEffect, EntryEffect>;
+
+/** A refusal, and for `stale_debit` what to sign over: the period, the leaf's `debited` and `lastAuth` now. */
+struct Refused : RoeErrorBase {
+  Refused() : RoeErrorBase(std::string()) {}
+  Refused(contract::Refusal refusal, std::string detail) : RoeErrorBase(std::move(detail)), code(refusal) {}
+
+  contract::Refusal code{contract::Refusal::InvalidRequest};
+  uint64_t period{0};
+  uint64_t debited{0};
+  std::string lastAuth;
+};
+
+struct Account {
+  std::string publicKey;
+  /** What `open` gave, so an `open` again is answered the same. */
+  std::string openState;
+  uint64_t openPeriod{0};
+  OwnedLeaf leaf;
+};
+
+struct Hold {
+  HoldTerms terms;
+  OwnedLeaf leaf;
+  bool captured{false};
+};
+
+/** A movement to an account, and what its refunds have given back so far. */
+struct Movement {
+  contract::AccountId payer;
+  contract::AccountId payee;
+  uint64_t credited{0};
+  uint64_t refunded{0};
+};
+
+/** A payout the bank owes out of the vault (proposed to it in phase 3). */
+struct OwedPayout {
+  uint64_t seq{0};
+  contract::AccountId account;
+  uint64_t amount{0};
+  uint64_t destination{0};
+};
+
+/** Balances (pp-specs programs/bank DESIGN § 3.2). */
+struct Balances {
+  uint64_t available{0};
+  uint64_t held{0};
+  uint64_t pending{0};
+  uint64_t period{0};
+};
+
+class Book {
+public:
+  Book(BookConfig config, Periods periods);
+
+  const BookConfig& config() const { return config_; }
+  const Periods& periods() const { return periods_; }
+
+  // Reads.
+  const Account* account(const contract::AccountId& id) const;
+  const Hold* hold(uint64_t seq) const;
+  const OwnedLeaf& bankLeaf() const { return bankLeaf_; }
+  const Movement* movement(uint64_t seq) const;
+  const std::vector<OwedPayout>& owedPayouts() const { return owed_; }
+  /** The journal's last `seq` (0 before the first) and its hash (zeros before the first). */
+  uint64_t headSeq() const { return headSeq_; }
+  const std::string& headHash() const { return headHash_; }
+  /** The `seq`s of the entries an account is party to, oldest first. */
+  std::vector<uint64_t> entriesOf(const contract::AccountId& id) const;
+  /** The account's balances as of `period` (leaves read as brought to it). */
+  Balances balances(const contract::AccountId& id, uint64_t period) const;
+
+  /**
+   * An idempotency key seen before (BA004): the entry it made when `callHash` is the same, `key_reused` when not,
+   * nothing for a new key.
+   */
+  std::optional<ResultOrError<uint64_t, Refused>> repeatOf(const contract::AccountId& id, std::string_view key,
+                                                           std::string_view callHash) const;
+  /** `H` of the call's name and its own fields: what an idempotency key binds. */
+  static std::string callHash(const contract::SignedCall& call);
+
+  // Deciding: nothing changes.
+  /**
+   * An `open` (its envelope checked): the account and its leaf in the current period, or `key_reused` for another
+   * state with the same key, `state_reused` for a state that gives a key the bank has. An `open` again with the same
+   * key and state decides the same effect, which `apply` takes as already done.
+   */
+  ResultOrError<OpenEffect, Refused> decideOpen(const contract::SignedCall& call, uint64_t period) const;
+  /**
+   * A call that lowers a leaf (its envelope checked, its account known and its key new): the entry, or the refusal of
+   * the call's own rules (CALLS § Calls that lower a leaf).
+   */
+  ResultOrError<EntryEffect, Refused> decideEntry(const contract::SignedCall& call, int64_t nowMs) const;
+  /** A deposit credited to an account's leaf (phase 3's follower; tests in phase 2). */
+  ResultOrError<EntryEffect, Refused> decideDeposit(const contract::AccountId& id, uint64_t number, uint64_t amount,
+                                                    int64_t nowMs) const;
+  /**
+   * The release signed ahead of hold `seq`, when it is due at `nowMs`: in the first period that starts after its
+   * expiry, nothing captured and nothing else on its leaf in that period.
+   */
+  std::optional<EntryEffect> dueRelease(uint64_t seq, int64_t nowMs) const;
+  /** The holds with a release signed ahead still alive. */
+  std::vector<uint64_t> holdsWithReleaseAhead() const;
+
+  // Applying.
+  /** Takes an effect this book (or the one it replicates) decided, in journal order. */
+  void apply(const Effect& effect);
+
+private:
+  /** The leaf a leg names, brought to `period`, for deciding. */
+  OwnedLeaf leafAt(const LeafRef& ref, uint64_t period) const;
+  OwnedLeaf& leafOf(const LeafRef& ref);
+  const OwnedLeaf& leafOf(const LeafRef& ref) const;
+  bool keyTaken(const ledger::program::owned::Ids& ids, const std::string& state, uint64_t period) const;
+  /** The first period that starts after `slot`. */
+  std::optional<uint64_t> firstPeriodAfter(uint64_t slot) const;
+  contract::Entry nextEntry(contract::EntryKind kind, std::string key, std::string reference, int64_t nowMs) const;
+  void finish(EntryEffect& effect) const;
+
+  BookConfig config_;
+  Periods periods_;
+  std::map<std::string, Account> accounts_;
+  std::map<uint64_t, Hold> holds_;
+  OwnedLeaf bankLeaf_;
+  /** Leaves an account moved away from, kept to the end of the period they were left in. */
+  std::vector<OwnedLeaf> retired_;
+  std::map<uint64_t, Movement> movements_;
+  std::vector<OwedPayout> owed_;
+  /** Raw Account ID → (key → (call hash, seq)). */
+  std::map<std::string, std::map<std::string, std::pair<std::string, uint64_t>>> keys_;
+  std::map<std::string, std::vector<uint64_t>> entriesOf_;
+  uint64_t headSeq_{0};
+  std::string headHash_;
+};
+
+} // namespace pp::bank::engine
+
+#endif

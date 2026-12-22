@@ -196,6 +196,11 @@ struct SignedCall {
   CallName call() const { return static_cast<CallName>(fields.index()); }
   /** The bytes the signature covers. */
   std::string signedBytes() const;
+  /**
+   * The call's own fields alone, as the signature covers them: what an idempotency key binds (CALLS § Calls that lower
+   * a leaf), so a retry signed again with another timestamp is the same call.
+   */
+  std::string fieldBytes() const;
   /** Signs `signedBytes()` with the account's raw ML-DSA-65 secret key. False if the key is refused. */
   bool sign(std::string_view secretKey);
   /**

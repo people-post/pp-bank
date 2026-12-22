@@ -418,6 +418,13 @@ std::string SignedCall::signedBytes() const {
   return w.take();
 }
 
+std::string SignedCall::fieldBytes() const {
+  Writer w;
+  common::Object unused;
+  std::visit(FieldWriter{w, unused}, fields);
+  return w.take();
+}
+
 bool SignedCall::sign(std::string_view secretKey) {
   auto signed_ = crypto::MlDsa::Sign(bytesOf(secretKey), bytesOf(signedBytes()));
   if (signed_.isError()) {

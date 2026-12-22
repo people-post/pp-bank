@@ -59,6 +59,7 @@ function(pp_bank_add_tests dir)
 endfunction()
 
 add_subdirectory(src/contract)
+add_subdirectory(src/engine)
 
 # Fuzz targets of the decoders of outside bytes (CS027): libFuzzer with -DPP_FUZZ=ON (clang), a replay of their seeds
 # in every other build.
@@ -66,7 +67,7 @@ pp_bank_add_tests(tests/fuzz)
 
 # What CI builds: pp-bank's own targets and what they link, not every library its pins define.
 add_custom_target(pp_bank_all)
-add_dependencies(pp_bank_all pp_bank_contract)
+add_dependencies(pp_bank_all pp_bank_contract pp_bank_engine)
 if(PP_BANK_BUILD_TESTS)
-  add_dependencies(pp_bank_all pp_bank_contract_test pp_fuzz_targets)
+  add_dependencies(pp_bank_all pp_bank_contract_test pp_bank_engine_test pp_fuzz_targets)
 endif()
