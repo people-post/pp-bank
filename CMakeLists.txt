@@ -50,6 +50,17 @@ if(NOT TARGET SQLite::SQLite3)
   include("${_pp_bank_third_party}/cmake/PpThirdPartySqlite.cmake")
 endif()
 
+# The host's HTTP: pp-cpp-core's pp::http alone (its sources only, cmake/PpCoreHttp.cmake), plain HTTP. The Amp
+# binding's request/reply server is pp-cpp-amp's, which pp-ledger's library brings.
+if(NOT TARGET pp::http)
+  pp_pin_make_available(pp-cpp-core FILES_ONLY)
+  pp_pin_source_dir(pp-cpp-core _pp_bank_core)
+  include("${_pp_bank_core}/cmake/PpCoreHttp.cmake")
+endif()
+if(NOT TARGET pp_amp_link)
+  pp_pin_make_available(pp-cpp-amp)
+endif()
+
 if(PP_BANK_BUILD_TESTS)
   enable_testing()
   if(NOT TARGET GTest::gtest)
@@ -71,6 +82,7 @@ endfunction()
 
 add_subdirectory(src/contract)
 add_subdirectory(src/engine)
+add_subdirectory(src/host)
 
 # Fuzz targets of the decoders of outside bytes (CS027): libFuzzer with -DPP_FUZZ=ON (clang), a replay of their seeds
 # in every other build.
@@ -78,7 +90,7 @@ pp_bank_add_tests(tests/fuzz)
 
 # What CI builds: pp-bank's own targets and what they link, not every library its pins define.
 add_custom_target(pp_bank_all)
-add_dependencies(pp_bank_all pp_bank_contract pp_bank_engine)
+add_dependencies(pp_bank_all pp_bank_contract pp_bank_engine pp_bank_host)
 if(PP_BANK_BUILD_TESTS)
-  add_dependencies(pp_bank_all pp_bank_contract_test pp_bank_engine_test pp_fuzz_targets)
+  add_dependencies(pp_bank_all pp_bank_contract_test pp_bank_engine_test pp_bank_host_test pp_fuzz_targets)
 endif()

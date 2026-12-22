@@ -62,6 +62,8 @@ public:
   ResultOrError<uint64_t, RoeErrorBase> deposit(const contract::AccountId& account, uint64_t number, uint64_t amount,
                                                 int64_t nowMs);
 
+  /** The audience its calls are signed for: the transport PeerId a host serves it under. */
+  const std::string& audience() const { return config_.audience; }
   const Book& book() const { return book_; }
   const Journal& journal() const { return *journal_; }
 

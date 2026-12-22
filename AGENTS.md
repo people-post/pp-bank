@@ -20,13 +20,19 @@ By module (`include/bank/<module>/`, `src/<module>/`, `namespace pp::bank::<modu
   pp-cpp-core's payment capability with them. Until pp-ledger moves `depositReference` and `payoutPurpose` into
   Owner.h, those two come from Vault.h, and each include says so.
 
-The engine (journal, receipts, holds, deposits and withdrawals, commitments) and the host (`pp-bank`, run like a node)
-come next (programs/bank DESIGN § 10).
+- **`engine`:** the bank's state and the rules of its calls, the journal (SQLite), the receipts it signs, the standby
+  ([projects/engine/DESIGN.md](projects/engine/DESIGN.md)).
+- **`host`:** the engine behind CALLS' two bindings: the teller both hand calls to, the tick, HTTP on pp-cpp-core's
+  `pp::http`, Amp on pp-cpp-amp's request/reply server ([projects/host/DESIGN.md](projects/host/DESIGN.md)). The
+  binary (config, data folder, status) and the mesh node come next.
+
+Commitments, the vault and the bond come with phase 3 (programs/bank DESIGN § 10).
 
 ## What it builds on
 
-pp-ledger's library at a `lib-v*` tag, with pp-cpp-common and pp-cpp-crypto, pinned in `cmake/PpPins.cmake`; the rest
-of pp-ledger's tested set through `pp_pins_from(pp-ledger)`. Tests use pp-cpp-third-party's googletest.
+pp-ledger's library at a `lib-v*` tag, with pp-cpp-common and pp-cpp-crypto, pinned in `cmake/PpPins.cmake`; the
+host adds pp-cpp-core's `pp::http` alone (its sources only) and pp-cpp-amp; the rest of pp-ledger's tested set through
+`pp_pins_from(pp-ledger)`. The journal is pp-cpp-third-party's SQLite, and the tests use its googletest.
 
 ## Docs
 
