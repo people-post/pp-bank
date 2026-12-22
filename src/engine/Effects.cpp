@@ -2,6 +2,8 @@
 
 #include "ledger/program/Bytes.h"
 
+#include <limits>
+
 namespace pp::bank::engine {
 
 namespace {
@@ -12,6 +14,8 @@ using ledger::program::Writer;
 
 constexpr uint8_t KIND_OPEN = 1;
 constexpr uint8_t KIND_ENTRY = 2;
+constexpr uint8_t KIND_RECORD = 3;
+constexpr uint8_t KIND_SETTLED = 4;
 /** Every field the effects hold is far below this. */
 constexpr uint64_t MAX_FIELD = uint64_t{1} << 20;
 
@@ -45,6 +49,15 @@ RoeErrorBase refused(std::string message) {
 
 std::string encodeEffect(const Effect& effect) {
   Writer w;
+  if (const auto* record = std::get_if<RecordEffect>(&effect)) {
+    w.u8(KIND_RECORD).u8(static_cast<uint8_t>(record->kind)).lenBytes(record->object).u64(record->id);
+    w.lenBytes(record->bytes).u64(static_cast<uint64_t>(record->untilSec));
+    return w.take();
+  }
+  if (const auto* settled = std::get_if<SettledEffect>(&effect)) {
+    w.u8(KIND_SETTLED).u64(settled->id).u8(static_cast<uint8_t>(settled->outcome)).u64(settled->height);
+    return w.take();
+  }
   if (const auto* open = std::get_if<OpenEffect>(&effect)) {
     w.u8(KIND_OPEN).lenBytes(open->account.bytes()).lenBytes(open->publicKey).lenBytes(open->state).u64(open->period);
     return w.take();
@@ -86,6 +99,29 @@ ResultOrError<Effect, RoeErrorBase> decodeEffect(std::string_view bytes) {
       return refused("not an account opened");
     }
     return Effect(OpenEffect{std::move(account), std::move(publicKey), std::move(state), period});
+  }
+  if (kind == KIND_RECORD) {
+    const auto recordKind = r.u8();
+    auto object = r.lenBytes(MAX_FIELD);
+    const auto id = r.u64();
+    auto bytes = r.lenBytes(MAX_FIELD);
+    const auto until = r.u64();
+    if (!r.done() || !knownRecordKind(recordKind) || until == 0 ||
+        until > static_cast<uint64_t>(std::numeric_limits<int64_t>::max()) ||
+        id != recordId(static_cast<RecordKind>(recordKind), object)) {
+      return refused("not a record");
+    }
+    return Effect(RecordEffect{static_cast<RecordKind>(recordKind), std::move(object), id, std::move(bytes),
+                               static_cast<int64_t>(until)});
+  }
+  if (kind == KIND_SETTLED) {
+    const auto id = r.u64();
+    const auto outcome = r.u8();
+    const auto height = r.u64();
+    if (!r.done() || outcome < 1 || outcome > 2) {
+      return refused("not a record settled");
+    }
+    return Effect(SettledEffect{id, static_cast<SettledEffect::Outcome>(outcome), height});
   }
   if (kind != KIND_ENTRY) {
     return refused("unknown kind");

@@ -7,6 +7,7 @@
 #include "bank/contract/Refusal.h"
 #include "bank/engine/OwnedLeaf.h"
 #include "bank/engine/Periods.h"
+#include "bank/engine/Records.h"
 
 #include "common/ResultOrError.hpp"
 
@@ -110,7 +111,35 @@ struct EntryEffect {
   bool operator==(const EntryEffect&) const = default;
 };
 
-using Effect = std::variant<OpenEffect, EntryEffect>;
+/** A ledger record the bank sends, journaled before its first send (Records.h). */
+struct RecordEffect {
+  RecordKind kind{RecordKind::Commit};
+  /** What it is for: its id's input. */
+  std::string object;
+  /** recordId(kind, object). */
+  uint64_t id{0};
+  /** The signed record, as sent every time until it settles. */
+  std::string bytes;
+  /** Its window's end (Unix seconds): past it, without it in a block, it is dead. */
+  int64_t untilSec{0};
+
+  bool operator==(const RecordEffect&) const = default;
+};
+
+/** A record settled: in a block at `height`, or dead, its window past without it. */
+struct SettledEffect {
+  enum class Outcome : uint8_t {
+    Included = 1,
+    Dead = 2,
+  };
+  uint64_t id{0};
+  Outcome outcome{Outcome::Included};
+  uint64_t height{0};
+
+  bool operator==(const SettledEffect&) const = default;
+};
+
+using Effect = std::variant<OpenEffect, EntryEffect, RecordEffect, SettledEffect>;
 
 /** A refusal, and for `stale_debit` what to sign over: the period, the leaf's amount, `debited` and `lastAuth` now. */
 struct Refused : RoeErrorBase {
@@ -178,6 +207,10 @@ public:
   /** The journal's last `seq` (0 before the first) and its hash (zeros before the first). */
   uint64_t headSeq() const { return headSeq_; }
   const std::string& headHash() const { return headHash_; }
+  /** The records sent and not yet settled, by id. */
+  const std::map<uint64_t, RecordEffect>& pendingRecords() const { return pending_; }
+  /** The height the record of `id` was included at, or nothing. */
+  std::optional<uint64_t> includedAt(uint64_t id) const;
   /** The `seq`s of the entries an account is party to, oldest first. */
   std::vector<uint64_t> entriesOf(const contract::AccountId& id) const;
   /** The account's balances as of `period` (leaves read as brought to it). */
@@ -214,6 +247,15 @@ public:
   std::optional<EntryEffect> dueRelease(uint64_t seq, int64_t nowMs) const;
   /** The holds with a release signed ahead still alive. */
   std::vector<uint64_t> holdsWithReleaseAhead() const;
+  /**
+   * A record to send for `kind` and `object`: refused while one with its id is pending, or once one is in a block
+   * (its thing is done); after a dead one, a new one may go.
+   */
+  ResultOrError<RecordEffect, RoeErrorBase> decideRecord(RecordKind kind, std::string object, std::string bytes,
+                                                         int64_t untilSec) const;
+  /** Record `id`, pending, settled. */
+  ResultOrError<SettledEffect, RoeErrorBase> decideSettled(uint64_t id, SettledEffect::Outcome outcome,
+                                                           uint64_t height) const;
 
   // Applying.
   /** Takes an effect this book (or the one it replicates) decided, in journal order. */
@@ -244,6 +286,9 @@ private:
   std::map<std::string, std::vector<uint64_t>> entriesOf_;
   uint64_t headSeq_{0};
   std::string headHash_;
+  std::map<uint64_t, RecordEffect> pending_;
+  /** Record id → the height it was included at. */
+  std::map<uint64_t, uint64_t> included_;
 };
 
 } // namespace pp::bank::engine

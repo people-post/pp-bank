@@ -3,6 +3,7 @@ add_library(pp_bank_engine STATIC
   Bank.cpp
   Book.cpp
   Effects.cpp
+  Records.cpp
   Journal.cpp
   OwnedLeaf.cpp
   Periods.cpp

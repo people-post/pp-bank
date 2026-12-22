@@ -608,7 +608,45 @@ std::vector<uint64_t> Book::holdsWithReleaseAhead() const {
   return out;
 }
 
+std::optional<uint64_t> Book::includedAt(uint64_t id) const {
+  const auto it = included_.find(id);
+  return it == included_.end() ? std::nullopt : std::optional<uint64_t>(it->second);
+}
+
+ResultOrError<RecordEffect, RoeErrorBase> Book::decideRecord(RecordKind kind, std::string object, std::string bytes,
+                                                             int64_t untilSec) const {
+  const uint64_t id = recordId(kind, object);
+  if (pending_.count(id) != 0) {
+    return RoeErrorBase("record " + std::to_string(id) + " is pending: it is sent again as it is, not rebuilt");
+  }
+  if (included_.count(id) != 0) {
+    return RoeErrorBase("record " + std::to_string(id) + " is in block " + std::to_string(included_.at(id)));
+  }
+  if (bytes.empty() || untilSec <= 0) {
+    return RoeErrorBase("a record has its bytes and its window's end");
+  }
+  return RecordEffect{kind, std::move(object), id, std::move(bytes), untilSec};
+}
+
+ResultOrError<SettledEffect, RoeErrorBase> Book::decideSettled(uint64_t id, SettledEffect::Outcome outcome,
+                                                               uint64_t height) const {
+  if (pending_.count(id) == 0) {
+    return RoeErrorBase("record " + std::to_string(id) + " is not pending");
+  }
+  return SettledEffect{id, outcome, outcome == SettledEffect::Outcome::Included ? height : 0};
+}
+
 void Book::apply(const Effect& effect) {
+  if (const auto* record = std::get_if<RecordEffect>(&effect)) {
+    pending_.emplace(record->id, *record);
+    return;
+  }
+  if (const auto* settled = std::get_if<SettledEffect>(&effect)) {
+    if (pending_.erase(settled->id) != 0 && settled->outcome == SettledEffect::Outcome::Included) {
+      included_.emplace(settled->id, settled->height);
+    }
+    return;
+  }
   if (const auto* open = std::get_if<OpenEffect>(&effect)) {
     if (!account(open->account)) {
       accounts_.emplace(open->account.bytes(), Account{open->publicKey, open->state, open->period,
