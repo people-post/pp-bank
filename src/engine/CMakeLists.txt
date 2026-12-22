@@ -11,7 +11,8 @@ add_library(pp::bank_engine ALIAS pp_bank_engine)
 target_include_directories(pp_bank_engine PUBLIC
   $<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/include>
   $<INSTALL_INTERFACE:include>)
-target_link_libraries(pp_bank_engine PUBLIC pp_bank_contract PRIVATE SQLite::SQLite3)
+# The series' periods (ledger/program Series.h) are the programs' own, so the engine, unlike the contract, links them.
+target_link_libraries(pp_bank_engine PUBLIC pp_bank_contract pp::program PRIVATE SQLite::SQLite3)
 pp_bank_apply_warnings(pp_bank_engine)
 
 pp_bank_add_tests(tests)

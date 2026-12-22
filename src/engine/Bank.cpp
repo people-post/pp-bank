@@ -4,7 +4,7 @@
 #include "bank/contract/Receipt.h"
 
 #include "common/ValueJson.h"
-#include "ledger/program/Vault.h" // depositReference: moves to Owner.h with pp-ledger#241's tag
+#include "ledger/program/Owner.h"
 
 namespace pp::bank::engine {
 
@@ -194,7 +194,7 @@ Answer Bank::signedCall(CallName name, std::string_view body, int64_t nowMs) {
       const auto& f = std::get<contract::DepositRefFields>(call.fields);
       common::Object out;
       out.set("vault", decimal(book_.config().vault));
-      out.set("reference", base64Url(ledger::program::vault::depositReference(call.account.bytes(), f.refNonce)));
+      out.set("reference", base64Url(ledger::program::owned::depositReference(call.account.bytes(), f.refNonce)));
       return ok(out);
     }
     case CallName::Proof:
