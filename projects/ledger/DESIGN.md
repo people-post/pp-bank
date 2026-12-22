@@ -36,8 +36,8 @@ challenge answered) and the pieces above, which run only on the primary.
   genesis hash, and checks block 0's hash itself (SERVICE_API § Trust). A wrong genesis stops it before anything else.
 - **Proven reads for money.** What decides money is checked, not taken on the relay's word, as `pp-client` checks it:
   the blocks the follower reads, under the signed tip and the beacon's authority trail (`checkBlocksUnderTip`); and a
-  program account (the series, the vault and its deposits, the bond, a challenge) by its account proof against a checked block
-  (`verify::checkAccountProof`), its attachment hashing to the proven `attachmentHash`. The account read alone
+  program account (the series, the vault and its deposits, the bond, a challenge) by its account proof against a checked
+  block (`verify::checkAccountProof`), its attachment hashing to the proven `attachmentHash`. The account read alone
   (`ACCOUNT_GET`) is for display. So a relay that is wrong, or not the operator's, can stop the bank but not move its
   money.
 - **Final before credit** (BA018). A deposit not yet final (its slot less than `finalitySlots` behind the proven
@@ -163,10 +163,10 @@ What first use must not find open:
 
 - Each adapter: the bank's values encode to bytes pp-ledger's decoders take and back, and a record the operation
   library builds is one the chain's handlers accept.
-- `Follower`, `Deposits`, `Anchor`, `Payouts` and `Answers` against a `ChainView` of a test chain: pp-ledger's test-chain target,
-  one process with the programs on from genesis and a step to make the next block, which pp-ledger builds after its
-  pricing work; until then a scripted `ChainView` for the units, and the L1 smoke's way (pp-ledger's binaries,
-  `op programs-on`) for one end-to-end script.
+- `Follower`, `Deposits`, `Anchor`, `Payouts` and `Answers` against a `ChainView` of a test chain: pp-ledger's
+  test-chain target, one process with the programs on from genesis and a step to make the next block, which pp-ledger
+  builds after its pricing work; until then a scripted `ChainView` for the units, and the L1 smoke's way (pp-ledger's
+  binaries, `op programs-on`) for one end-to-end script.
 - End to end on the test chain: open, deposit, credited once final, transfer, commit, withdraw, paid after the check
   window; a deposit past the cap and one with an unknown reference, returned; a challenge of each kind, answered; a
   rewind above finality; a restart and a standby takeover at each step's edge; the follower stopped across a period's
