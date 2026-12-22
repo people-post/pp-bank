@@ -91,6 +91,15 @@ challenge answered) and the pieces above, which run only on the primary.
   the bank sends those same bytes again until one is in a block (a later copy is refused as a duplicate: done, once),
   and counts it dead once its window's last slot is past without it. Only then does it build another. On start and on
   a takeover, the follower reads to the tip before any record is built.
+- **A record's id, window and fee, exactly.** The id is the first 8 bytes, big-endian, of SHA-256 over `pp-bank record
+  v1`, a byte naming the kind (1 commit, 2 return, 3 payout, 4 answer, 5 rent) and the object's numbers, each 8 bytes
+  big-endian: the series and the period; the vault and the deposit; the vault and the debit's journal position; the
+  challenge; the account and the period. An id of 0 (which asks the chain for none) is 1. The window opens a minute
+  before the bank's clock and lasts the network's `maxValidationTimespanSeconds`; the fee is pp-ledger's
+  `minimumFeeFor` the record plus the method's cost (`programs.costOf`). Both from the chain's config as the genesis
+  account proves it; with a change pending, the shorter window and the larger fee, so neither config refuses it. The
+  records are built with pp-ledger's operation library (`programCall`, `sign`, `signedRecord`), signed by the ledger
+  key, and packed as a node takes them; the adapters are the only code that names a program's method or arguments.
 - **Every record idempotent on the chain.** A commitment is held by its period (PG049), a withdrawal by its debit, a
   `return` by what the deposit keeps (PG050: it names the deposit's `left − returning` after it, accepted only below
   the current one; that amount, which a `credited` challenge may claim, only a return lowers, so a repeat is refused

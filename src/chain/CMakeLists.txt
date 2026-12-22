@@ -5,10 +5,13 @@ add_library(pp_bank_chain STATIC
   Deposits.cpp
   Follower.cpp
   LinkedRun.cpp
-  Proven.cpp)
+  Proven.cpp
+  Records.cpp
+  programs/Series.cpp
+  programs/Vault.cpp)
 # The binary's internals, like the host: no pp:: alias, no install interface.
 target_include_directories(pp_bank_chain PUBLIC $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>)
-target_link_libraries(pp_bank_chain PUBLIC pp_bank_engine pp_client pp_chain)
+target_link_libraries(pp_bank_chain PUBLIC pp_bank_engine pp_client pp_chain pp_operation)
 pp_bank_apply_warnings(pp_bank_chain)
 
 pp_bank_add_tests(tests)
