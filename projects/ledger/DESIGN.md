@@ -85,8 +85,9 @@ challenge answered) and the pieces above, which run only on the primary.
   and counts it dead once its window's last slot is past without it. Only then does it build another. On start and on
   a takeover, the follower reads to the tip before any record is built.
 - **Every record idempotent on the chain.** A commitment is held by its period (PG049), a withdrawal by its debit, a
-  `return` by the deposit's total returning (PG050: it names the total after it, accepted only above the current
-  one). A refusal that says the thing is done already ("period N is due", "deposit D returns T already") is read as
+  `return` by what the deposit keeps (PG050: it names the deposit's `left − returning` after it, accepted only below
+  the current one; that amount, which a `credited` challenge may claim, only a return lowers, so a repeat is refused
+  before or after the payout is paid). The bank's `keep` is what it credited. A refusal that says the thing is done already ("period N is due", "nothing to return") is read as
   done once the bank has confirmed it by a proven read of the series or the deposit; anything else is an alarm.
 - **Returns before the commitment that counts them.** A return of part of a deposit must be in a block before the
   commitment that counts the deposit: until it lands, a `credited` challenge may name the full amount against a leaf
@@ -189,7 +190,7 @@ One branch and one PR, a commit per step, draft until the end-to-end passes:
   idempotency id and window (§ 2); program accounts are read with their account proof, `ACCOUNT_GET` alone for
   display; a vault `return` checks no reference, so a whole unknown deposit can go back, before its due period ends.
 - **pp-ledger** (answered 2026-12-22, pp-ledger#245): PG049, a commitment names its period; PG050, a `return` names
-  the deposit's total returning; derived ids fit the dedup (by sender and id within the window); a rewind re-includes
+  what the deposit keeps; derived ids fit the dedup (by sender and id within the window); a rewind re-includes
   nothing on its own, so the bank waits for its returns to be final, with nothing from the chain (§ 2).
 - **Open:** who keeps a customer's last proof after a bank fails, and deriving `refNonce` from the identity seed so a
   restored identity can open an uncredited deposit, stay with the watcher's design (pp-specs CURRENT_STATE).
