@@ -5,6 +5,7 @@
 #include "bank/chain/ClientChainView.h"
 
 #include "common/Logger.h"
+#include "crypto/MlDsa.h"
 #include "common/ThreadExecutor.h"
 #include "ledger/client/Client.h"
 #include "ledger/network/HostedAmpRuntime.h"
@@ -59,11 +60,18 @@ struct LedgerLink::Stepper {
   }
 };
 
-Roe<std::unique_ptr<LedgerLink>> LedgerLink::start(Teller& teller, BankNode& node, const LedgerSettings& settings) {
+Roe<std::unique_ptr<LedgerLink>> LedgerLink::start(Teller& teller, BankNode& node, const LedgerSettings& settings,
+                                                   const std::string& ledgerSeed) {
   auto genesis = genesisHashBytes(settings.genesisHash);
   if (!genesis) {
     return genesis.error();
   }
+  auto pair = crypto::MlDsa::GenerateKeyPairFromSeed(crypto::ByteVector(ledgerSeed.begin(), ledgerSeed.end()));
+  if (!pair) {
+    return Error("the ledger key: " + pair.error().message);
+  }
+  LedgerKey key{std::string(pair->public_key.begin(), pair->public_key.end()),
+                std::string(pair->secret_key.begin(), pair->secret_key.end()), genesis.value()};
   auto guest = node.ampGuest();
   if (!guest) {
     return Error("the ledger link: the bank's node has no Amp");
@@ -78,22 +86,26 @@ Roe<std::unique_ptr<LedgerLink>> LedgerLink::start(Teller& teller, BankNode& nod
     return Error("the ledger link: the relay " + settings.relay + ": " + peer.error().message);
   }
   parts->view = std::make_unique<chain::ClientChainView>(*parts->client, genesis.value());
-  auto link = std::make_unique<LedgerLink>(teller, *parts->view, settings.relay);
+  auto link = std::make_unique<LedgerLink>(teller, *parts->view, settings.relay, std::move(key));
   link->client_ = std::move(parts);
   link->stepper_ = std::make_unique<Stepper>(*link, settings.step);
   return link;
 }
 
-LedgerLink::LedgerLink(Teller& teller, chain::ChainView& chain, std::string relay)
+LedgerLink::LedgerLink(Teller& teller, chain::ChainView& chain, std::string relay, std::optional<LedgerKey> key)
     : teller_(teller),
+      chain_(chain),
       binding_(std::make_unique<chain::Binding>(
-          chain, teller.withBank([](engine::Bank& bank, int64_t) { return bank.book().config().vault; }))) {
+          chain, teller.withBank([](engine::Bank& bank, int64_t) { return bank.book().config().vault; }))),
+      key_(std::move(key)) {
   state_.relay = std::move(relay);
 }
 
 LedgerLink::~LedgerLink() {
   // The stepper first, so no step runs on the binding or the client as they go.
   stepper_.reset();
+  anchor_.reset();
+  returns_.reset();
   binding_.reset();
   client_.reset();
 }
@@ -118,6 +130,11 @@ LedgerState LedgerLink::step() {
       failed = applied.error().message;
     }
   }
+  // The records once the deposits are read: a return or a commitment is built from what the book holds after them.
+  std::optional<Records> records;
+  if (tick && tick->stop.empty()) {
+    records = stepRecords();
+  }
   std::lock_guard lock(mutex_);
   if (!tick) {
     ++state_.readErrors;
@@ -135,7 +152,123 @@ LedgerState LedgerLink::step() {
     ledgerLog().info << "the ledger: " << tick->deposits << " deposits accounted for"
                      << (tick->closed ? ", period " + std::to_string(*tick->closed) + " closed" : "");
   }
+  if (!records) {
+    return state_;
+  }
+  state_.waits = records->waits;
+  state_.recordsPending = records->pending;
+  for (const chain::SendResult& sent : records->sent) {
+    if (sent.sent == chain::Sent::Refused) {
+      ++state_.refused;
+      state_.lastRefusal = sent.message;
+      ledgerLog().warning << "the ledger refused a record of the bank's: " << sent.message;
+    }
+  }
+  if (!records->failed.empty()) {
+    ++state_.readErrors;
+    state_.lastError = records->failed;
+    ledgerLog().warning << "the ledger: " << records->failed;
+  }
+  if (!records->stop.empty()) {
+    state_.stop = records->stop;
+    ledgerLog().error << "the ledger link stops until a restart: " << state_.stop;
+  }
   return state_;
+}
+
+LedgerLink::Records LedgerLink::stepRecords() {
+  Records out;
+  if (!key_) {
+    return out;
+  }
+  const auto countPending = [&] {
+    out.pending = teller_.withBank([](engine::Bank& bank, int64_t) { return bank.book().pendingRecords().size(); });
+  };
+  if (!anchor_) {
+    const auto [series, vault] = teller_.withBank([](engine::Bank& bank, int64_t) {
+      return std::make_pair(bank.book().config().series, bank.book().config().vault);
+    });
+    auto read = chain::readSigner(chain_, series, key_->publicKey, key_->secretKey);
+    if (!read) {
+      out.failed = read.error().message;
+      return out;
+    }
+    if (!read.value().stop.empty() || !read.value().signer) {
+      out.stop = read.value().stop;
+      out.waits = read.value().waits;
+      return out;
+    }
+    const chain::LedgerSigner& signer = *read.value().signer;
+    returns_ = std::make_unique<chain::Returns>(chain_, vault, signer, key_->genesisHash);
+    anchor_ = std::make_unique<chain::Anchor>(chain_, series, signer, key_->genesisHash);
+    std::lock_guard lock(mutex_);
+    state_.ledgerAccount = signer.account;
+  }
+
+  // The returns first: a period's commitment waits for the returns of the deposits it counts.
+  const auto [returnsPlan, returnsNowMs] = teller_.withBank(
+      [](engine::Bank& bank, int64_t nowMs) { return std::make_pair(chain::Returns::plan(bank.book()), nowMs); });
+  auto returnsRead = returns_->read(returnsPlan, returnsNowMs / 1000);
+  if (!returnsRead) {
+    out.failed = returnsRead.error().message;
+    countPending();
+    return out;
+  }
+  if (!returnsRead.value().stop.empty()) {
+    out.stop = returnsRead.value().stop;
+    return out;
+  }
+  auto returnsToSend =
+      teller_.withBank([&](engine::Bank& bank, int64_t) { return chain::Returns::apply(bank, returnsRead.value()); });
+  if (!returnsToSend) {
+    out.failed = returnsToSend.error().message;
+    countPending();
+    return out;
+  }
+  for (const chain::ReturnSent& sent : returns_->send(returnsToSend.value())) {
+    out.sent.push_back(sent.result);
+  }
+
+  auto anchorRead = anchor_->read();
+  if (!anchorRead) {
+    out.failed = anchorRead.error().message;
+    countPending();
+    return out;
+  }
+  const auto [plan, anchorNowMs] = teller_.withBank([&](engine::Bank& bank, int64_t nowMs) {
+    return std::make_pair(chain::Anchor::plan(bank.book(), anchorRead.value()), nowMs);
+  });
+  out.waits = plan.waits;
+  if (!plan.stop.empty()) {
+    out.stop = plan.stop;
+    return out;
+  }
+  auto built = anchor_->build(anchorRead.value(), plan, anchorNowMs / 1000);
+  if (!built) {
+    out.failed = built.error().message;
+    countPending();
+    return out;
+  }
+  if (!built.value().stop.empty()) {
+    out.stop = built.value().stop;
+    return out;
+  }
+  auto commitsToSend =
+      teller_.withBank([&](engine::Bank& bank, int64_t) { return chain::Anchor::apply(bank, plan, built.value()); });
+  if (!commitsToSend) {
+    out.failed = commitsToSend.error().message;
+    countPending();
+    return out;
+  }
+  for (const chain::SendResult& sent : anchor_->send(commitsToSend.value())) {
+    out.sent.push_back(sent);
+  }
+  if (built.value().commitment) {
+    ledgerLog().info << "the ledger: period " << built.value().commitment->period << "'s commitment built, total "
+                     << built.value().commitment->total;
+  }
+  countPending();
+  return out;
 }
 
 LedgerState LedgerLink::state() const {

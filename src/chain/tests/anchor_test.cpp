@@ -11,8 +11,6 @@
 
 #include "crypto/MlDsa.h"
 #include "ledger/ledger/AccountIds.h"
-#include "ledger/program/Bond.h"
-#include "ledger/program/Bytes.h"
 #include "ledger/program/Owner.h"
 #include "ledger/program/Tree.h"
 
@@ -33,7 +31,6 @@ using pp::bank::contract::OpenFields;
 namespace {
 
 const std::string AUDIENCE = "12D3KooWBank";
-constexpr uint64_t BOND = 11;
 constexpr uint64_t BOND_HELD = 50'000;
 constexpr int64_t IN_0 = 50'000;
 constexpr int64_t IN_1 = 150'000;
@@ -44,57 +41,6 @@ LedgerSigner ledgerSigner() {
   EXPECT_TRUE(pair);
   return LedgerSigner{1'000'123, std::string(pair->public_key.begin(), pair->public_key.end()),
                       std::string(pair->secret_key.begin(), pair->secret_key.end())};
-}
-
-/** The test book's series: periods of 100 slots, a bond and the vault; on time far into the future unless set. */
-series::Terms seriesTerms(uint64_t deadlineSlots = 1'000'000) {
-  series::Terms t;
-  t.owner = 1'000'123;
-  t.startSlot = 0;
-  t.periodSlots = 100;
-  t.deadlineSlots = deadlineSlots;
-  t.graceSlots = 50;
-  t.kept = 16;
-  t.domain = "pp-bank";
-  t.bond = BOND;
-  t.lateFee = 100;
-  t.vault = VAULT;
-  return t;
-}
-
-/** A series as proven at `slot`, its storage as pp-ledger's WIRE_SCHEMA lays it out (§ Programs: the series). */
-ProvenAccount seriesWith(const series::Terms& terms, uint64_t next, const std::vector<series::Kept>& kept,
-                         uint64_t slot) {
-  ledger::ProgramAccount account;
-  account.program = ledger::program::BuiltIn::SERIES;
-  account.terms = terms.encode();
-  account.capacity = 1 << 20;
-  ledger::program::Writer state;
-  state.u64(next).u8(0).u64(0);
-  account.storage["state"] = state.take();
-  std::string ring(static_cast<size_t>(terms.kept) * series::Kept::BYTES, '\0');
-  for (const series::Kept& k : kept) {
-    ring.replace((k.period % terms.kept) * series::Kept::BYTES, series::Kept::BYTES, k.encode());
-  }
-  account.storage["ring"] = ring;
-  ProvenAccount proven;
-  proven.block = slot;
-  proven.slot = slot;
-  proven.wallet = ledger::Wallet{};
-  proven.attachment = account.ltsToString();
-  return proven;
-}
-
-ProvenAccount bondWith(uint64_t held) {
-  ledger::ProgramAccount account;
-  account.program = ledger::program::BuiltIn::BOND;
-  account.capacity = 1 << 10;
-  account.held = held;
-  account.storage["state"] = ledger::program::bond::State{}.encode();
-  ProvenAccount proven;
-  proven.wallet = ledger::Wallet{};
-  proven.attachment = account.ltsToString();
-  return proven;
 }
 
 class AnchorTest : public ::testing::Test {
@@ -108,7 +54,7 @@ protected:
       (std::string("pp_bank_anchor_") + ::testing::UnitTest::GetInstance()->current_test_info()->name() + ".sqlite");
   std::unique_ptr<Bank> bank;
   Anchor anchor{view, SERIES, ledgerSigner(), std::string(32, '\x01')};
-  series::Terms terms = seriesTerms();
+  series::Terms terms = seriesTerms(VAULT);
 
   struct Step {
     AnchorPlan plan;
@@ -269,7 +215,7 @@ TEST_F(AnchorTest, DeadPastItsWindowItIsBuiltAgain) {
 }
 
 TEST_F(AnchorTest, OneThatMayLandLatePaysTheFeeForTheWholeGrace) {
-  terms = seriesTerms(20);
+  terms = seriesTerms(VAULT, 20);
   seriesAt(0, {}, 140);
   ASSERT_NO_FATAL_FAILURE(closeZero());
   const auto late = step();

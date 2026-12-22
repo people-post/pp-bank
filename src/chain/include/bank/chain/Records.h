@@ -9,6 +9,7 @@
 #include "ledger/chain/Types.h"
 
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -37,6 +38,23 @@ struct LedgerSigner {
   std::string publicKey;
   std::string secretKey;
 };
+
+/** What the chain says of the bank's ledger key, read holding nothing. */
+struct SignerRead {
+  /** The series' owner, whose one key is the bank's: set when it is. */
+  std::optional<LedgerSigner> signer;
+  /** The series isn't on the chain yet (the operator's setup makes it): nothing is signed until it is. */
+  std::string waits;
+  /** The owner's keys are not the bank's ledger key alone: another could commit for the bank. */
+  std::string stop;
+};
+
+/**
+ * The bank's ledger account (projects/ledger DESIGN § 2, "The ledger key"): the owner of `series`, whose one key, one
+ * signature, must be `publicKey`.
+ */
+Roe<SignerRead> readSigner(ChainView& chain, uint64_t series, const std::string& publicKey,
+                           const std::string& secretKey);
 
 /** A program and one of its methods: a frame a call runs, which the chain charges its cost (`programs.costOf`). */
 struct Frame {

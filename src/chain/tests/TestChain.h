@@ -7,7 +7,10 @@
 #include "bank/chain/ChainView.h"
 
 #include "ledger/chain/Types.h"
+#include "ledger/program/Bond.h"
 #include "ledger/program/BuiltIn.h"
+#include "ledger/program/Bytes.h"
+#include "ledger/program/Series.h"
 #include "ledger/program/Vault.h"
 
 #include "ledger/common/BinaryPack.hpp"
@@ -154,6 +157,73 @@ inline ProvenAccount vaultWith(const std::vector<ledger::program::vault::Deposit
   proven.slot = slot;
   proven.wallet = ledger::Wallet{};
   proven.attachment = account.ltsToString();
+  return proven;
+}
+
+/** The bond the test series names. */
+constexpr uint64_t BOND = 11;
+/** The test series' owner: the bank's ledger account. */
+constexpr uint64_t LEDGER_ACCOUNT = 1'000'123;
+
+/** The test book's series: periods of 100 slots, a bond and the vault; on time far into the future unless set. */
+inline ledger::program::series::Terms seriesTerms(uint64_t vaultId, uint64_t deadlineSlots = 1'000'000) {
+  ledger::program::series::Terms t;
+  t.owner = LEDGER_ACCOUNT;
+  t.startSlot = 0;
+  t.periodSlots = 100;
+  t.deadlineSlots = deadlineSlots;
+  t.graceSlots = 50;
+  t.kept = 16;
+  t.domain = "pp-bank";
+  t.bond = BOND;
+  t.lateFee = 100;
+  t.vault = vaultId;
+  return t;
+}
+
+/** A series as proven at `slot`, its storage as pp-ledger's WIRE_SCHEMA lays it out (§ Programs: the series). */
+inline ProvenAccount seriesWith(const ledger::program::series::Terms& terms, uint64_t next,
+                                const std::vector<ledger::program::series::Kept>& kept, uint64_t slot) {
+  ledger::ProgramAccount account;
+  account.program = ledger::program::BuiltIn::SERIES;
+  account.terms = terms.encode();
+  account.capacity = 1 << 20;
+  ledger::program::Writer state;
+  state.u64(next).u8(0).u64(0);
+  account.storage["state"] = state.take();
+  std::string ring(static_cast<size_t>(terms.kept) * ledger::program::series::Kept::BYTES, '\0');
+  for (const ledger::program::series::Kept& k : kept) {
+    ring.replace((k.period % terms.kept) * ledger::program::series::Kept::BYTES, ledger::program::series::Kept::BYTES,
+                 k.encode());
+  }
+  account.storage["ring"] = ring;
+  ProvenAccount proven;
+  proven.block = slot;
+  proven.slot = slot;
+  proven.wallet = ledger::Wallet{};
+  proven.attachment = account.ltsToString();
+  return proven;
+}
+
+/** An open bond as proven, holding `held`. */
+inline ProvenAccount bondWith(uint64_t held) {
+  ledger::ProgramAccount account;
+  account.program = ledger::program::BuiltIn::BOND;
+  account.capacity = 1 << 10;
+  account.held = held;
+  account.storage["state"] = ledger::program::bond::State{}.encode();
+  ProvenAccount proven;
+  proven.wallet = ledger::Wallet{};
+  proven.attachment = account.ltsToString();
+  return proven;
+}
+
+/** An account as proven, `publicKey` its one key. */
+inline ProvenAccount keyedBy(const std::string& publicKey) {
+  ProvenAccount proven;
+  proven.wallet = ledger::Wallet{};
+  proven.wallet->publicKeys = {publicKey};
+  proven.wallet->minSignatures = 1;
   return proven;
 }
 

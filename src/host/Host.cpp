@@ -61,7 +61,7 @@ Roe<std::unique_ptr<Host>> Host::start(const HostConfig& config) {
   }
 
   if (config.ledger) {
-    auto link = LedgerLink::start(*parts->teller, *parts->node, *config.ledger);
+    auto link = LedgerLink::start(*parts->teller, *parts->node, *config.ledger, parts->folder->seeds().ledger);
     if (!link) {
       return link.error();
     }

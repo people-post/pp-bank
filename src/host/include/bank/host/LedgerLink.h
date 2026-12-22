@@ -4,7 +4,9 @@
 #include "bank/host/HostConfig.h"
 #include "bank/host/Teller.h"
 
+#include "bank/chain/Anchor.h"
 #include "bank/chain/Binding.h"
+#include "bank/chain/Returns.h"
 
 #include "common/Error.h"
 
@@ -12,7 +14,9 @@
 #include <cstdint>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
+#include <vector>
 
 namespace pp::bank::host {
 
@@ -29,20 +33,43 @@ struct LedgerState {
   /** Reads that failed (the relay unreached, a reply refused), each tried again at the next step. */
   uint64_t readErrors{0};
   std::string lastError;
+  /** The bank's ledger account, the series' owner, once read and its key checked; 0 before. */
+  uint64_t ledgerAccount{0};
+  /** What the returns and the anchor wait for (the series not made yet, a period not closed); empty when nothing. */
+  std::string waits;
+  /** The bank's records not in a block yet: returns and commitments, sent again each step. */
+  size_t recordsPending{0};
+  /** Sends the chain refused, and the last one's reason: an alarm (a fee the ledger account can't pay). */
+  uint64_t refused{0};
+  std::string lastRefusal;
+};
+
+/** The bank's ledger key (projects/ledger DESIGN § 2, "The ledger key"), and the chain it signs for. */
+struct LedgerKey {
+  /** Raw ML-DSA-65. */
+  std::string publicKey;
+  std::string secretKey;
+  /** Raw 32 bytes: block 0's hash, which every record names. */
+  std::string genesisHash;
 };
 
 /**
  * Phase 3's link to the chain (projects/host DESIGN § 1, § 2): pp-ledger's client on the bank's mesh peer, its one
- * peer the operator's relay, under the checks of `ClientChainView`; and the deposits' `Binding`, stepped on a thread
- * of its own. Each step plans from the book and applies to it through the teller, and reads the chain between,
- * holding nothing, so a call never waits on the relay.
+ * peer the operator's relay, under the checks of `ClientChainView`; the deposits' `Binding`, then, with the ledger key,
+ * the `Returns` and the `Anchor`, stepped on a thread of its own. Each step plans from the book and applies to it
+ * through the teller, and reads the chain, builds and sends between, holding nothing, so a call never waits on the
+ * relay.
  */
 class LedgerLink {
 public:
-  /** The client on `node`'s Amp, its peer `settings.relay`, block 0 checked against the pinned hash; steps. */
-  static Roe<std::unique_ptr<LedgerLink>> start(Teller& teller, BankNode& node, const LedgerSettings& settings);
-  /** Over `chain`, stepped by `step()` alone: tests. */
-  LedgerLink(Teller& teller, chain::ChainView& chain, std::string relay = {});
+  /**
+   * The client on `node`'s Amp, its peer `settings.relay`, block 0 checked against the pinned hash; the ledger key from
+   * `ledgerSeed`; steps.
+   */
+  static Roe<std::unique_ptr<LedgerLink>> start(Teller& teller, BankNode& node, const LedgerSettings& settings,
+                                                const std::string& ledgerSeed);
+  /** Over `chain`, stepped by `step()` alone: tests. With no key it only reads the deposits. */
+  LedgerLink(Teller& teller, chain::ChainView& chain, std::string relay = {}, std::optional<LedgerKey> key = {});
   /** Stops: no step after it returns. */
   ~LedgerLink();
   LedgerLink(const LedgerLink&) = delete;
@@ -53,13 +80,28 @@ public:
   LedgerState state() const;
 
 private:
+  /** The records' part of a step: what it found, folded into the state. */
+  struct Records {
+    std::string stop;
+    std::string waits;
+    std::string failed;
+    std::vector<chain::SendResult> sent;
+    size_t pending{0};
+  };
+  Records stepRecords();
+
   struct Client;
   struct Stepper;
 
   Teller& teller_;
   /** The client parts when it made them (start); nothing over a chain handed in. */
   std::unique_ptr<Client> client_;
+  chain::ChainView& chain_;
   std::unique_ptr<chain::Binding> binding_;
+  std::optional<LedgerKey> key_;
+  /** Made once the series' owner is read and its key is the bank's. */
+  std::unique_ptr<chain::Returns> returns_;
+  std::unique_ptr<chain::Anchor> anchor_;
   mutable std::mutex mutex_;
   LedgerState state_;
   /** Last, so it stops first. */

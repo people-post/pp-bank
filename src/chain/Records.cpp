@@ -1,9 +1,13 @@
 #include "bank/chain/Records.h"
 
+#include "bank/chain/Proven.h"
+
 #include "ledger/chain/RecordHandler.h"
 #include "ledger/chain/TxFees.h"
 #include "ledger/common/BinaryPack.hpp"
 #include "ledger/operation/Operation.h"
+#include "ledger/program/BuiltIn.h"
+#include "ledger/program/Series.h"
 
 #include <algorithm>
 #include <limits>
@@ -120,6 +124,45 @@ Roe<BuiltRecord> buildRecord(const RecordRules& rules, const std::string& genesi
     return RoeErrorBase("the record: " + record.error().message);
   }
   return BuiltRecord{ledger::utl::binaryPack(record.value()), common.idempotentId, common.window.until};
+}
+
+Roe<SignerRead> readSigner(ChainView& chain, uint64_t series, const std::string& publicKey,
+                           const std::string& secretKey) {
+  namespace s = ledger::program::series;
+  SignerRead out;
+  const std::string what = "series " + std::to_string(series);
+  auto proven = chain.account(series);
+  if (!proven) {
+    return proven.error();
+  }
+  auto program = programOf(proven.value());
+  if (!program) {
+    return RoeErrorBase(what + ": " + program.error().message);
+  }
+  if (!program.value()) {
+    out.waits = what + " is not on the chain yet";
+    return out;
+  }
+  if (program.value()->program != ledger::program::BuiltIn::SERIES) {
+    out.stop = what + " is not a series";
+    return out;
+  }
+  auto terms = s::Terms::decode(program.value()->terms);
+  if (!terms) {
+    return RoeErrorBase(what + ": " + terms.error().message);
+  }
+  const uint64_t owner = terms.value().owner;
+  auto account = chain.account(owner);
+  if (!account) {
+    return account.error();
+  }
+  const auto& wallet = account.value().wallet;
+  if (!wallet || wallet->publicKeys != std::vector<std::string>{publicKey} || wallet->minSignatures != 1) {
+    out.stop = what + "'s owner, account " + std::to_string(owner) + ", is not the bank's ledger key alone";
+    return out;
+  }
+  out.signer = LedgerSigner{owner, publicKey, secretKey};
+  return out;
 }
 
 } // namespace pp::bank::chain

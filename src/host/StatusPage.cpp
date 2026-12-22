@@ -42,6 +42,11 @@ struct StatusPage::Server {
     out.set("pending", static_cast<uint64_t>(state.pending));
     out.set("read_errors", state.readErrors);
     out.set("last_error", state.lastError);
+    out.set("ledger_account", state.ledgerAccount);
+    out.set("waits", state.waits);
+    out.set("records_pending", static_cast<uint64_t>(state.recordsPending));
+    out.set("refused", state.refused);
+    out.set("last_refusal", state.lastRefusal);
     out.set("deposits_from", place.depositsFrom);
     out.set("open_period", place.openPeriod);
     out.set("overdue", place.overdue);
@@ -91,6 +96,10 @@ Roe<std::string> StatusPage::start(const StatusOptions& options) {
         .Set(static_cast<double>(state.pending));
     metrics.Counter("pp_bank_ledger_read_errors", "Reads of the chain that failed, each tried again.")
         .Mirror(state.readErrors);
+    metrics.Gauge("pp_bank_records_pending", "The bank's returns and commitments not in a block yet.")
+        .Set(static_cast<double>(state.recordsPending));
+    metrics.Counter("pp_bank_records_refused", "Records of the bank's the chain refused: an alarm.")
+        .Mirror(state.refused);
   });
   core::StatusHttpBind bind;
   bind.host = options.host;

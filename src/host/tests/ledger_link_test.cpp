@@ -9,6 +9,7 @@
 
 #include "amp/L1/Types.h"
 #include "common/ValueJson.h"
+#include "crypto/MlDsa.h"
 #include "ledger/ledger/AccountIds.h"
 
 #include <gtest/gtest.h>
@@ -53,6 +54,14 @@ private:
   ScriptedView& view_;
 };
 
+/** The bank's ledger key, from a seed of `fill`. */
+LedgerKey ledgerKey(uint8_t fill) {
+  auto pair = crypto::MlDsa::GenerateKeyPairFromSeed(crypto::ByteVector(32, fill));
+  EXPECT_TRUE(pair);
+  return LedgerKey{std::string(pair->public_key.begin(), pair->public_key.end()),
+                   std::string(pair->secret_key.begin(), pair->secret_key.end()), std::string(32, '\x01')};
+}
+
 class LedgerLinkTest : public ::testing::Test {
 protected:
   TestChain testChain{1};
@@ -65,6 +74,8 @@ protected:
       (std::string("pp_bank_link_") + ::testing::UnitTest::GetInstance()->current_test_info()->name() + ".sqlite");
   std::unique_ptr<Teller> teller;
   std::string reference;
+  /** The teller's clock. */
+  int64_t nowMs = IN_0;
 
   void SetUp() override {
     removeFiles();
@@ -78,7 +89,7 @@ protected:
     config.network = "testnet";
     auto opened = Bank::open(config, makeBook(SERIES, true), std::move(journal.value()));
     ASSERT_TRUE(opened) << opened.error().message;
-    teller = std::make_unique<Teller>(std::move(opened.value()), [] { return IN_0; });
+    teller = std::make_unique<Teller>(std::move(opened.value()), [this] { return nowMs; });
     ASSERT_EQ(send(OpenFields{std::string(1, '\x01') + alice.publicKey, filled('\x31'), ""}).status, 200);
     const auto answer = send(DepositRefFields{filled('\x61')});
     ASSERT_EQ(answer.status, 200);
@@ -146,6 +157,54 @@ TEST_F(LedgerLinkTest, AStopHoldsUntilARestart) {
   const LedgerState state = link.step();
   EXPECT_FALSE(state.stop.empty()) << "the operator restarts it";
   EXPECT_EQ(aliceHas(), 400u) << "nothing moves after a stop";
+}
+
+TEST_F(LedgerLinkTest, WithItsKeyItWaitsForTheSeries) {
+  LedgerLink link(*teller, flaky, RELAY, ledgerKey(0x5d));
+  vaultAt(50, {to(400, 10)});
+  const LedgerState state = link.step();
+  EXPECT_TRUE(state.stop.empty()) << state.stop;
+  EXPECT_EQ(state.waits, "series 7 is not on the chain yet");
+  EXPECT_EQ(state.ledgerAccount, 0u);
+  EXPECT_EQ(aliceHas(), 400u) << "the deposits are read all the same";
+}
+
+TEST_F(LedgerLinkTest, ASeriesOwnedByAnotherKeyIsAStop) {
+  LedgerLink link(*teller, flaky, RELAY, ledgerKey(0x5d));
+  vaultAt(50, {to(400, 10)});
+  view.accounts[SERIES] = seriesWith(seriesTerms(VAULT), 0, {}, 50);
+  view.accounts[LEDGER_ACCOUNT] = keyedBy(ledgerKey(0x5e).publicKey);
+  EXPECT_EQ(link.step().stop, "series 7's owner, account 1000123, is not the bank's ledger key alone");
+}
+
+TEST_F(LedgerLinkTest, WithTheSeriesOwnedByItsKeyAClosedPeriodIsCommitted) {
+  const LedgerKey key = ledgerKey(0x5d);
+  LedgerLink link(*teller, flaky, RELAY, key);
+  view.accounts[SERIES] = seriesWith(seriesTerms(VAULT), 0, {}, 50);
+  view.accounts[LEDGER_ACCOUNT] = keyedBy(key.publicKey);
+  view.accounts[BOND] = bondWith(50'000);
+  view.accounts[VAULT] = vaultWith({to(400, 10)}, 50, 16, 400);
+  LedgerState state = link.step();
+  EXPECT_TRUE(state.stop.empty()) << state.stop;
+  EXPECT_EQ(state.ledgerAccount, LEDGER_ACCOUNT);
+  EXPECT_EQ(state.waits, "period 0 has not closed");
+  EXPECT_EQ(aliceHas(), 400u);
+  EXPECT_TRUE(view.sent.empty());
+
+  // In period 1, the vault read past its start: period 0 closes, and its commitment goes out in the same step.
+  nowMs = 150'000;
+  view.accounts[VAULT] = vaultWith({to(400, 10)}, 120, 16, 400);
+  view.accounts[SERIES] = seriesWith(seriesTerms(VAULT), 0, {}, 120);
+  state = link.step();
+  EXPECT_TRUE(state.stop.empty()) << state.stop;
+  EXPECT_EQ(state.readErrors, 0u) << state.lastError;
+  EXPECT_EQ(state.recordsPending, 1u);
+  ASSERT_EQ(view.sent.size(), 1u);
+  const auto commitment = chain::programs::commitmentIn(view.sent[0]);
+  ASSERT_TRUE(commitment);
+  EXPECT_EQ(commitment.value().period, 0u);
+  EXPECT_EQ(commitment.value().total, 400u);
+  EXPECT_EQ(commitment.value().deposits, 1u);
 }
 
 } // namespace
