@@ -6,6 +6,10 @@
 
 #include "bank/chain/ChainView.h"
 
+#include "ledger/chain/Types.h"
+#include "ledger/program/BuiltIn.h"
+#include "ledger/program/Vault.h"
+
 #include "ledger/common/BinaryPack.hpp"
 #include "ledger/common/Utilities.h"
 
@@ -96,6 +100,56 @@ public:
 private:
   TestChain& chain_;
 };
+
+/** The genesis account as proven, its config's slot duration and finality (and a change pending). */
+inline ProvenAccount genesisWith(uint64_t slotDuration, uint64_t finalitySeconds,
+                                 std::optional<uint64_t> pending = {}) {
+  ledger::GenesisAccountMeta meta;
+  meta.config.slotDuration = slotDuration;
+  meta.config.finalitySeconds = finalitySeconds;
+  if (pending) {
+    meta.hasPending = true;
+    meta.pending.activationEpoch = 9;
+    meta.pending.config = meta.config;
+    meta.pending.config.finalitySeconds = *pending;
+  }
+  ProvenAccount account;
+  account.wallet = ledger::Wallet{};
+  account.attachment = meta.ltsToString();
+  return account;
+}
+
+/** A vault as proven at `slot`, its storage as pp-ledger's WIRE_SCHEMA lays it out (§ Programs: the vault). */
+inline ProvenAccount vaultWith(const std::vector<ledger::program::vault::Deposit>& deposits, uint64_t slot,
+                               uint32_t kept = 16) {
+  namespace vault = ledger::program::vault;
+  vault::Terms terms;
+  terms.owner = 3;
+  terms.series = 4;
+  terms.bond = 5;
+  terms.seriesTerms = std::string(32, 's');
+  terms.depositsKept = kept;
+  terms.payoutsKept = kept;
+  terms.minDeposit = 100;
+  vault::State state;
+  state.deposits = deposits.size();
+  ledger::ProgramAccount account;
+  account.program = ledger::program::BuiltIn::VAULT;
+  account.terms = terms.encode();
+  account.capacity = 1 << 20;
+  account.storage["state"] = state.encode();
+  std::string ring(static_cast<size_t>(kept) * vault::Deposit::BYTES, '\0');
+  for (size_t n = 0; n < deposits.size(); ++n) {
+    ring.replace((n % kept) * vault::Deposit::BYTES, vault::Deposit::BYTES, deposits[n].encode());
+  }
+  account.storage["deposits"] = ring;
+  ProvenAccount proven;
+  proven.block = slot;
+  proven.slot = slot;
+  proven.wallet = ledger::Wallet{};
+  proven.attachment = account.ltsToString();
+  return proven;
+}
 
 } // namespace pp::bank::chain::test_chain
 

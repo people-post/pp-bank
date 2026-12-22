@@ -1,6 +1,7 @@
 # The bank's view of the chain (projects/ledger DESIGN § 1): pp-ledger's client with its checks, behind ChainView.
 add_library(pp_bank_chain STATIC
   ClientChainView.cpp
+  Deposits.cpp
   Follower.cpp
   LinkedRun.cpp
   Proven.cpp)

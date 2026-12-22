@@ -1,5 +1,7 @@
 // What the bank reads from proven accounts: a program's attachment, and the finality distance from the chain's config.
 
+#include "TestChain.h"
+
 #include "bank/chain/Proven.h"
 
 #include "ledger/chain/Types.h"
@@ -8,24 +10,9 @@
 
 using namespace pp;
 using namespace pp::bank::chain;
+using pp::bank::chain::test_chain::genesisWith;
 
 namespace {
-
-ProvenAccount genesisWith(uint64_t slotDuration, uint64_t finalitySeconds, std::optional<uint64_t> pending = {}) {
-  ledger::GenesisAccountMeta meta;
-  meta.config.slotDuration = slotDuration;
-  meta.config.finalitySeconds = finalitySeconds;
-  if (pending) {
-    meta.hasPending = true;
-    meta.pending.activationEpoch = 9;
-    meta.pending.config = meta.config;
-    meta.pending.config.finalitySeconds = *pending;
-  }
-  ProvenAccount account;
-  account.wallet = ledger::Wallet{};
-  account.attachment = meta.ltsToString();
-  return account;
-}
 
 TEST(ProvenTest, FinalityIsCountedInWholeSlots) {
   auto f = finalityOf(genesisWith(5, 61));
