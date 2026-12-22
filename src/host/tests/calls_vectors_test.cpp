@@ -1,6 +1,7 @@
-// The calls' vector cases (pp-specs contracts/bank CALLS § Vector cases), kept here until pp-specs takes them: every
-// request a customer's round trip sent through the HTTP binding, and the refusals in CALLS' order. The file is
-// src/host/tests/bank_calls.json; PP_WRITE_BANK_CALLS=<path> writes a fresh one. The test checks the file against the
+// The calls' vector cases (pp-specs contracts/bank CALLS § Vector cases), bank_vectors.json's `calls` and
+// `call_refused`: every request a customer's round trip sent through the HTTP binding, and the refusals in CALLS'
+// order. Until pp-specs publishes them the file is src/host/tests/bank_calls.json, those two sections alone;
+// PP_WRITE_BANK_CALLS=<path> writes them. The test checks the file against the
 // cases it makes (signatures and authorizations are hedged, so those are as written), then checks the file alone:
 // each signed case's bytes and signature by the codec, and each refusal over HTTP.
 
@@ -128,26 +129,36 @@ common::Object parsed(const std::string& json) {
 /** Makes the cases: a customer's round trip of every phase-2 call, then the refusals. */
 class CallVectors {
 public:
+  /** The two sections bank_vectors.json gains: `calls` and `call_refused`. */
   common::Object make() {
-    common::Object root;
-    root.set("description",
-             "The calls' requests (pp-specs contracts/bank CALLS), each sent through a bank's HTTP binding in this "
-             "order and answered 200, and requests the bank refuses, in CALLS' check order. Signers are the account "
-             "keys of bank_vectors.json's account_keys (identity seeds 0x11 and 0x12, series 4242); signatures and "
-             "authorizations are hedged, so they are as written. A refused case is sent at `now_ms` to a bank where "
-             "the `calls` cases' two `open`s were answered.");
-    root.set("format", uint64_t{1});
-    root.set("generator", "pp-bank (src/host/tests/calls_vectors_test.cpp; PP_WRITE_BANK_CALLS)");
-    root.set("audience", bank_.teller().audience());
-    root.set("series", std::to_string(VECTOR_SERIES));
+    common::Object calls;
+    calls.set("description",
+              "The calls' requests (contracts/bank CALLS), each sent in this order through a bank's HTTP binding and "
+              "answered 200: open, balance, statement, transfer, refund, hold, capture, release and move so far. "
+              "Signers are account_keys' keys (identity seeds 0x11 and 0x12, series 4242). Signatures and "
+              "authorizations are hedged, so they are as written: a reader checks signed_bytes_hex from the request "
+              "and the signature over it. A field the bank doesn't know (`note`) is read and dropped.");
+    calls.set("generator", "pp-bank (src/host/tests/calls_vectors_test.cpp; PP_WRITE_BANK_CALLS)");
+    calls.set("audience", bank_.teller().audience());
+    calls.set("series", std::to_string(VECTOR_SERIES));
     common::Object signers;
     signers.set("payer", hex(payerSeed_));
     signers.set("payee", hex(payeeSeed_));
-    root.set("signer_identity_seeds_hex", common::ObjectValue(std::move(signers)));
+    calls.set("signer_identity_seeds_hex", common::ObjectValue(std::move(signers)));
     scenario();
-    root.set("calls", array(std::move(calls_)));
+    calls.set("cases", array(std::move(calls_)));
+
+    common::Object refused;
+    refused.set("description",
+                "Requests a bank refuses, in CALLS' check order: each sent at `now_ms` to a bank with `calls`' "
+                "audience where `calls`' two `open`s were answered, answering `{ \"error\": error }` with `status`.");
+    refused.set("generator", "pp-bank (src/host/tests/calls_vectors_test.cpp; PP_WRITE_BANK_CALLS)");
     refusals();
-    root.set("call_refused", array(std::move(refused_)));
+    refused.set("cases", array(std::move(refused_)));
+
+    common::Object root;
+    root.set("calls", common::ObjectValue(std::move(calls)));
+    root.set("call_refused", common::ObjectValue(std::move(refused)));
     return root;
   }
 
@@ -425,16 +436,23 @@ TEST(CallVectors, MatchTheFile) {
     out << common::DumpJson(made, 2) << "\n";
     ASSERT_TRUE(out.good());
   }
-  expectSame(common::ObjectValue(made), common::ObjectValue(readFile(PP_BANK_CALLS_PATH)), "bank_calls");
+  const auto file = readFile(PP_BANK_CALLS_PATH);
+  for (const char* section : {"calls", "call_refused"}) {
+    const auto* published = file.getObject(section);
+    ASSERT_TRUE(published) << section;
+    expectSame(common::ObjectValue(*made.getObject(section)), common::ObjectValue(*published), section);
+  }
 }
 
 // The file alone: each signed case reads back to its request, its signed bytes are the file's and its signature is
 // its signer's.
 TEST(CallVectors, TheSignedCasesCheck) {
   const auto file = readFile(PP_BANK_CALLS_PATH);
-  const auto* seeds = file.getObject("signer_identity_seeds_hex");
+  const auto* section = file.getObject("calls");
+  ASSERT_TRUE(section);
+  const auto* seeds = section->getObject("signer_identity_seeds_hex");
   ASSERT_TRUE(seeds);
-  const auto* calls = file.getArray("calls");
+  const auto* calls = section->getArray("cases");
   ASSERT_TRUE(calls);
   for (const auto& element : calls->elements) {
     const auto* c = common::asObject(element);
@@ -461,14 +479,17 @@ TEST(CallVectors, TheSignedCasesCheck) {
 TEST(CallVectors, TheRefusalsCheckOverHttp) {
   const auto file = readFile(PP_BANK_CALLS_PATH);
   VectorBank bank("check");
-  ASSERT_EQ(file.getString("audience"), bank.teller().audience());
-  for (const auto& element : file.getArray("calls")->elements) {
+  const auto* calls = file.getObject("calls");
+  const auto* refused = file.getObject("call_refused");
+  ASSERT_TRUE(calls && refused);
+  ASSERT_EQ(calls->getString("audience"), bank.teller().audience());
+  for (const auto& element : calls->getArray("cases")->elements) {
     const auto* c = common::asObject(element);
     if (c->getString("call") == "open") {
       ASSERT_EQ(bank.post("open", common::DumpJson(*c->getObject("request"))).first, 200);
     }
   }
-  for (const auto& element : file.getArray("call_refused")->elements) {
+  for (const auto& element : refused->getArray("cases")->elements) {
     const auto* c = common::asObject(element);
     const auto name = c->getString("name").value_or("");
     bank.now = std::stoll(c->getString("now_ms").value_or("0"));
