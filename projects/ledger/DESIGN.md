@@ -19,7 +19,8 @@ a clock or opens a connection of its own.
 |---|---|
 | `programs/` adapters | One file per program (series, vault, bond, challenge): the bank's values to pp-ledger's formats and back, and each record built with pp-ledger's operation library (`programCreate`, `programCall`). The only place the programs' bytes appear, so a change before pg8 lands in one file. |
 | `ChainView` | What the bank reads from the chain, behind an interface: a block by height, the status (`finalizedHeight`, equivocation, a takeover under way), a program account (its terms and state), submit a record. Its one implementation is pp-ledger's client over Amp to the bank's **own relay**, with the client's checks (below); the hashes it has checked under the signed tip are kept as one linked run, so a new tip costs only its new blocks and a rewind only what is above the meeting point. Tests give it a test chain. |
-| `Follower` | Follows blocks in order from the height it holds, as pp-ledger's SERVICE_API says a service does: each block links to the last hash it holds, a rewind above the finalized height walks back, and a rewind of a final block, an equivocation or a takeover **stops** it for the operator. It picks out what concerns the bank (deposits into its vault, payouts, challenges against its series and bond) and hands each to the engine as an effect once final. Its position (height, hash) is written in the same transaction as the effects that came from it. |
+| `Follower` | Follows blocks in order from the height it holds, as pp-ledger's SERVICE_API says a service does: each block links to the last hash it holds, a rewind above the finalized height walks back, and a rewind of a final block, an equivocation or a takeover **stops** it for the operator. It picks out what the bank's programs hold no list of (challenges against its series and bond) and hands each to the engine as an effect once final. Its position (height, hash) is written in the same transaction as the effects that came from it. |
+| `Deposits` | Reads the deposits from the vault, not from blocks: the vault numbers each one in order with its sender, amount, slot and reference (`vault::depositAt`), and keeps its record until a commitment that counts it has stood its check window, so none the bank still has to credit or return is gone. From the proven vault, by number from the one it holds, each once final; `vault::dueBefore` gives the count a period's commitment must reach, by the series' own rule. The number it holds is written in the same transaction as the effects from it, with each deposit's record, which a later read must still show (§ 3, case 2). Payouts are read the same way (`vault::payoutAt`). |
 | `Anchor` | At each period's end: every leaf brought to it, the period's tree built (FORMATS § 6), the cover checked, the series' `commit` submitted, and the tree kept for the series' `kept` periods. |
 | `Payouts` | What the vault still owes: withdrawals (`withdraw` with the debit's statement) and returns (`return`), each proposed once its commitment exists, and followed to `Paid` or refused. |
 | `Answers` | Every challenge against the bank's series, answered from the kept trees and the journal within its answer window. |
@@ -34,14 +35,14 @@ challenge answered) and the pieces above, which run only on the primary.
 - **Your own relay, pinned.** The bank reads the chain only from a relay its operator runs, started with the network's
   genesis hash, and checks block 0's hash itself (SERVICE_API § Trust). A wrong genesis stops it before anything else.
 - **Proven reads for money.** What decides money is checked, not taken on the relay's word, as `pp-client` checks it:
-  the blocks the follower credits from, under the signed tip and the beacon's authority trail (`checkBlocksUnderTip`);
-  and a program account (the series, the vault, the bond, a challenge) by its account proof against a checked block
+  the blocks the follower reads, under the signed tip and the beacon's authority trail (`checkBlocksUnderTip`); and a
+  program account (the series, the vault and its deposits, the bond, a challenge) by its account proof against a checked block
   (`verify::checkAccountProof`), its attachment hashing to the proven `attachmentHash`. The account read alone
   (`ACCOUNT_GET`) is for display. So a relay that is wrong, or not the operator's, can stop the bank but not move its
   money.
-- **Final before credit** (BA018). A deposit in a block above the finalized height is shown as pending in `balance`
-  and moves nothing. It is credited by an effect only once its block is final, so a rewind above finality has nothing
-  to undo: the follower drops what it saw above the new tip and sees it again, or not.
+- **Final before credit** (BA018). A deposit not yet final (its slot less than `finalitySlots` behind the proven
+  block's, the rule `dueBefore` counts by) is shown as pending in `balance` and moves nothing. It is credited by an
+  effect only once final, so a rewind above finality has nothing to undo: a later read shows it again, or not.
 - **Stop, don't guess.** A rewind of a block at or below the finalized height last read, an equivocation, or a
   takeover with a cutover stops the follower, the anchor and the payouts. `/status` says why, and the operator
   restarts them. Nothing is credited or committed across a stop. The calls go on only as far as the next rule lets
@@ -127,6 +128,8 @@ What first use must not find open:
 1. **A deposit seen, then rewound** (above finality): never credited, so nothing to undo; shown pending, then not.
 2. **A final block rewound** (the emergency): everything stops for the operator; the bank credited only final
    deposits, so its books are right for the chain it followed, and the operator decides with the network's operators.
+   The follower sees it by hash; the deposits see it when a deposit the bank holds reads back other than its journaled
+   record (each read checks the newest one it holds while the vault keeps it).
 3. **A deposit with no reference of the bank's**, or one of an account that has since closed: returned whole.
 4. **A deposit past the cap**: credited up to it, the rest returned (BA007, BA019); into an account already past it,
    returned whole.
@@ -160,7 +163,7 @@ What first use must not find open:
 
 - Each adapter: the bank's values encode to bytes pp-ledger's decoders take and back, and a record the operation
   library builds is one the chain's handlers accept.
-- `Follower`, `Anchor`, `Payouts` and `Answers` against a `ChainView` of a test chain: pp-ledger's test-chain target,
+- `Follower`, `Deposits`, `Anchor`, `Payouts` and `Answers` against a `ChainView` of a test chain: pp-ledger's test-chain target,
   one process with the programs on from genesis and a step to make the next block, which pp-ledger builds after its
   pricing work; until then a scripted `ChainView` for the units, and the L1 smoke's way (pp-ledger's binaries,
   `op programs-on`) for one end-to-end script.
@@ -177,7 +180,7 @@ What first use must not find open:
 One branch and one PR, a commit per step, draft until the end-to-end passes:
 
 1. The adapters and `ChainView`, with the ledger seed.
-2. The follower, the references journaled, deposits credited once final, the cap's returns.
+2. The follower and the deposits, the references journaled, deposits credited once final, the cap's returns.
 3. The anchor: trees kept, cover, commit.
 4. The payouts: withdrawals and returns proposed and followed.
 5. `proof`, and the answers.
