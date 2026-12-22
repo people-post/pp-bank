@@ -8,6 +8,8 @@
 #include <initializer_list>
 #include <limits>
 #include <sstream>
+#include <variant>
+#include <vector>
 #include <string_view>
 
 namespace pp::bank::host {
@@ -55,6 +57,41 @@ Roe<void> readString(const Object& object, const std::string& key, const std::st
     return Error("config: " + where + key + " is not text");
   }
   out = *value;
+  return {};
+}
+
+Roe<void> readBool(const Object& object, const std::string& key, const std::string& where, bool& out) {
+  const auto slot = object.fields().tryGet(key);
+  if (!slot) {
+    return {};
+  }
+  const auto* value = std::get_if<bool>(&slot->get());
+  if (value == nullptr) {
+    return Error("config: " + where + key + " is not true or false");
+  }
+  out = *value;
+  return {};
+}
+
+Roe<void> readStrings(const Object& object, const std::string& key, const std::string& where,
+                      std::vector<std::string>& out) {
+  const auto slot = object.fields().tryGet(key);
+  if (!slot) {
+    return {};
+  }
+  const auto* array = common::asArray(slot->get());
+  if (array == nullptr) {
+    return Error("config: " + where + key + " is not a list");
+  }
+  std::vector<std::string> values;
+  for (const auto& element : array->elements) {
+    const auto text = common::asString(element);
+    if (!text) {
+      return Error("config: " + where + key + " holds something not text");
+    }
+    values.push_back(*text);
+  }
+  out = std::move(values);
   return {};
 }
 
@@ -117,6 +154,41 @@ Roe<void> readStatus(const Object& file, HostConfig& config) {
   }
   config.status = options;
   return {};
+}
+
+Roe<void> readMesh(const Object& file, MeshOptions& mesh) {
+  auto found = readObject(file, "mesh");
+  if (!found) {
+    return found.error();
+  }
+  if (found.value() == nullptr) {
+    return {};
+  }
+  const Object& m = *found.value();
+  if (auto known = onlyKnown(m, {"udp_port", "bootstrap_peers", "advertise_multiaddrs", "router_mapping",
+                                 "reachability_probe"},
+                             "mesh");
+      !known) {
+    return known;
+  }
+  uint64_t port = mesh.udpPort;
+  if (auto read = readU64(m, "udp_port", "mesh.", port); !read) {
+    return read;
+  }
+  if (port > std::numeric_limits<uint16_t>::max()) {
+    return Error("config: mesh.udp_port is past 65535");
+  }
+  mesh.udpPort = static_cast<uint16_t>(port);
+  if (auto read = readStrings(m, "bootstrap_peers", "mesh.", mesh.bootstrapPeers); !read) {
+    return read;
+  }
+  if (auto read = readStrings(m, "advertise_multiaddrs", "mesh.", mesh.advertiseMultiaddrs); !read) {
+    return read;
+  }
+  if (auto read = readBool(m, "router_mapping", "mesh.", mesh.routerMapping); !read) {
+    return read;
+  }
+  return readBool(m, "reachability_probe", "mesh.", mesh.reachabilityProbe);
 }
 
 Roe<void> readBook(const Object& file, BookSettings& book) {
@@ -186,7 +258,7 @@ Roe<HostConfig> parseHostConfig(const std::string& json) {
     return Error("config: not a JSON object: " + parsed.error().message);
   }
   const Object& file = parsed.value();
-  if (auto known = onlyKnown(file, {"config_version", "data_dir", "network", "http", "status", "tick_ms", "book"}, "");
+  if (auto known = onlyKnown(file, {"config_version", "data_dir", "network", "http", "status", "mesh", "tick_ms", "book"}, "");
       !known) {
     return known.error();
   }
@@ -232,6 +304,9 @@ Roe<HostConfig> parseHostConfig(const std::string& json) {
   if (auto read = readStatus(file, config); !read) {
     return read.error();
   }
+  if (auto read = readMesh(file, config.mesh); !read) {
+    return read.error();
+  }
   if (auto read = readBook(file, config.book); !read) {
     return read.error();
   }
@@ -254,6 +329,13 @@ Roe<void> applyHostEnvironment(HostConfig& config) {
       return Error(std::string("PP_BANK_HTTP_PORT is not a port: ") + value);
     }
     config.http.port = static_cast<int>(*port);
+  }
+  if (const char* value = core::EnvOrNull("PP_BANK_MESH_UDP_PORT")) {
+    const auto port = core::ParseLimit(value, core::LimitRange::NonNegative, std::numeric_limits<uint16_t>::max());
+    if (!port) {
+      return Error(std::string("PP_BANK_MESH_UDP_PORT is not a port: ") + value);
+    }
+    config.mesh.udpPort = static_cast<uint16_t>(*port);
   }
   if (const char* value = core::EnvOrNull("PP_BANK_STATUS")) {
     if (std::string_view(value) == "off") {

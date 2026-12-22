@@ -3,6 +3,7 @@
 
 #include "bank/contract/Calls.h"
 #include "bank/engine/Periods.h"
+#include "bank/host/BankNode.h"
 #include "bank/host/HttpBinding.h"
 #include "bank/host/StatusPage.h"
 
@@ -45,6 +46,8 @@ struct HostConfig {
   HttpOptions http;
   /** The operator's status page; nothing: off. */
   std::optional<StatusOptions> status{StatusOptions{}};
+  /** The bank's mesh peer, where CALLS' Amp binding serves. */
+  MeshOptions mesh;
   /** How often the ticker runs. */
   std::chrono::milliseconds tick{1000};
   BookSettings book;
@@ -55,7 +58,8 @@ Roe<HostConfig> parseHostConfig(const std::string& json);
 
 /**
  * The environment over `config`: PP_BANK_DATA_DIR, PP_BANK_NETWORK, PP_BANK_HTTP_HOST, PP_BANK_HTTP_PORT,
- * PP_BANK_STATUS (`host:port`, a bare port for loopback, `off`), PP_BANK_STATUS_TOKEN. A bad value is refused.
+ * PP_BANK_STATUS (`host:port`, a bare port for loopback, `off`), PP_BANK_STATUS_TOKEN, PP_BANK_MESH_UDP_PORT. A bad value
+ * is refused.
  */
 Roe<void> applyHostEnvironment(HostConfig& config);
 

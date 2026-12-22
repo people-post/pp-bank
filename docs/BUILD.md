@@ -23,9 +23,9 @@ target_link_libraries(your_target PRIVATE pp::bank_contract)
 
 - **CMake** 3.24 or newer; C and C++ enabled; **C++20**, which it requires of its own targets only.
 - **pp-ledger** (`pp_program`): a build that already has it keeps its own; one that pinned pp-ledger first keeps its tag.
-- **pp-cpp-core's base and product capabilities** (the status server `pp_core_product_status`, `pp::http` with TLS)
-  and **pp-cpp-amp** (`pp_amp_link`), for the host: a build that has the targets keeps its own. Without them pp-bank
-  adds core's capabilities the way a node's root does, core's tests off.
+- **pp-cpp-core's base and product capabilities** (the status server `pp_core_product_status`, `pp::http` with TLS),
+  **pp-cpp-amp** (`pp_amp_link`) and **pp-cpp-mesh** (`pp_mesh`), for the host: a build that has the targets keeps its
+  own. Without them pp-bank adds core's capabilities the way a node's root does, core's tests off.
 - **Options:** `PP_BANK_BUILD_TESTS` (default: on only as the top-level project), `PP_BANK_WARNINGS_AS_ERRORS` (its own
   targets; default: the shared `PP_WARNINGS_AS_ERRORS` when set, otherwise on only as the top-level project).
 - It sets no cache value of anyone else's and no directory-wide definitions.

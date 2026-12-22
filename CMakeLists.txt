@@ -70,6 +70,10 @@ endif()
 if(NOT TARGET pp_amp_link)
   pp_pin_make_available(pp-cpp-amp)
 endif()
+# The bank's mesh peer: pp-cpp-mesh's host, on the amp above.
+if(NOT TARGET pp_mesh)
+  pp_pin_make_available(pp-cpp-mesh)
+endif()
 
 if(PP_BANK_BUILD_TESTS)
   enable_testing()

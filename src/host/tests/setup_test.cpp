@@ -24,6 +24,7 @@ const char* const FILE_TEXT = R"({
   "network": "testnet",
   "http": { "host": "0.0.0.0", "port": 8443, "base": "/bank" },
   "status": { "bind": "127.0.0.1:18531", "token": "t" },
+  "mesh": { "udp_port": 4433, "bootstrap_peers": ["/ip4/192.0.2.1/udp/443/adp"], "router_mapping": true },
   "tick_ms": 500,
   "book": {
     "series": 7, "vault": 9, "cap": "5000", "least_deposit": 10,
@@ -83,6 +84,10 @@ TEST(HostConfigTest, TheFileIsRead) {
   ASSERT_TRUE(c.status);
   EXPECT_EQ(c.status->port, 18531);
   EXPECT_EQ(c.status->token, "t");
+  EXPECT_EQ(c.mesh.udpPort, 4433);
+  ASSERT_EQ(c.mesh.bootstrapPeers.size(), 1u);
+  EXPECT_TRUE(c.mesh.routerMapping);
+  EXPECT_TRUE(c.mesh.reachabilityProbe) << "the default";
   EXPECT_EQ(c.tick.count(), 500);
   EXPECT_EQ(c.book.series, 7u);
   EXPECT_EQ(c.book.cap, 5000u) << "an amount as decimal text, as describe states it";
@@ -97,6 +102,8 @@ TEST(HostConfigTest, AnUnknownKeyIsRefused) {
   EXPECT_FALSE(parseHostConfig(R"({"book": {"seris": 7}})"));
   EXPECT_FALSE(parseHostConfig(R"({"book": {"fees": {"settle_up": 1}}})"));
   EXPECT_FALSE(parseHostConfig(R"({"http": {"port": 70000}})"));
+  EXPECT_FALSE(parseHostConfig(R"({"mesh": {"router_mapping": "yes"}})"));
+  EXPECT_FALSE(parseHostConfig(R"({"mesh": {"bootstrap_peers": [1]}})"));
   EXPECT_FALSE(parseHostConfig(R"({"config_version": 2})")) << "a newer file than the build";
   EXPECT_FALSE(parseHostConfig("[]"));
 }
