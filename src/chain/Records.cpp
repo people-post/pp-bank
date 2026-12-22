@@ -165,4 +165,34 @@ Roe<SignerRead> readSigner(ChainView& chain, uint64_t series, const std::string&
   return out;
 }
 
+std::vector<engine::RecordEffect> stillOpen(std::vector<engine::RecordEffect> records, int64_t nowS) {
+  std::erase_if(records, [nowS](const engine::RecordEffect& r) { return r.untilSec < nowS; });
+  return records;
+}
+
+void UntilFinal::offer(const ReadAt& at, Concluded concluded) {
+  if (concluded.empty() || (!held_.empty() && held_.back().second == concluded)) {
+    return;
+  }
+  held_.emplace_back(at, std::move(concluded));
+}
+
+Roe<Concluded> UntilFinal::take(ChainView& chain, uint64_t finalized) {
+  Concluded out;
+  while (!held_.empty() && held_.front().first.height <= finalized) {
+    const auto& [at, concluded] = held_.front();
+    auto block = chain.blocks(at.height, 1);
+    if (!block) {
+      return block.error();
+    }
+    // Rewound since (another block there now): a later read concludes from the chain as it is.
+    if (!block.value().empty() && block.value().front().hash == at.hash) {
+      out.settle.insert(out.settle.end(), concluded.settle.begin(), concluded.settle.end());
+      out.withdrawn.insert(out.withdrawn.end(), concluded.withdrawn.begin(), concluded.withdrawn.end());
+    }
+    held_.pop_front();
+  }
+  return out;
+}
+
 } // namespace pp::bank::chain

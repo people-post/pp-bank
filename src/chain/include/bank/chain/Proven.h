@@ -3,7 +3,9 @@
 
 #include "bank/chain/ChainView.h"
 
+#include "ledger/chain/Types.h"
 #include "ledger/ledger/ProgramAccount.h"
+#include "ledger/program/Program.h"
 
 #include <cstdint>
 #include <optional>
@@ -36,6 +38,12 @@ struct Finality {
 
 /** From the genesis account (ledger::AccountIds::ID_GENESIS), proven. */
 Roe<Finality> finalityOf(const ProvenAccount& genesis);
+
+/** The network's parameters as a program reads them under `config` (pp-ledger's program engine reads the same). */
+ledger::program::Network networkOf(const ledger::BlockChainConfig& config);
+
+/** An account as a program reads it, from its proof and the program account it is. */
+ledger::program::AccountView viewOf(const ProvenAccount& proven, const ledger::ProgramAccount& program);
 
 } // namespace pp::bank::chain
 

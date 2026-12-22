@@ -2,6 +2,7 @@
 
 #include "bank/chain/Proven.h"
 
+#include "ledger/chain/TxFees.h"
 #include "ledger/ledger/AccountIds.h"
 #include "ledger/program/Bond.h"
 #include "ledger/program/BuiltIn.h"
@@ -20,6 +21,57 @@ namespace distribution = ledger::program::distribution;
 using engine::RecordKind;
 using engine::SettledEffect;
 using ledger::program::BuiltIn;
+
+namespace {
+
+/**
+ * Why the series' `commit` of `read.state.next` would be refused for rent (pp-ledger Series.cpp, PG046): the series,
+ * its bond and its vault each pay their rent from the proven slot through the series' windows, under every config in
+ * force. Checked at the proven slot, which asks at least what any later landing slot does. Empty when they can.
+ */
+std::string rentShortOf(const AnchorRead& read, uint64_t checkWindowSlots,
+                        const std::pair<ProvenAccount, ledger::ProgramAccount>& seriesRead,
+                        const std::pair<ProvenAccount, ledger::ProgramAccount>& bondRead,
+                        const std::optional<std::pair<ProvenAccount, ledger::ProgramAccount>>& vaultRead) {
+  for (const auto& config : read.rules.configs) {
+    const ledger::program::Network network = networkOf(config);
+    const auto until = series::livesThrough(read.terms, read.state.next + 1, checkWindowSlots, network);
+    if (!until) {
+      return "the series' windows run past any slot";
+    }
+    const auto rentOf = [&config](const ledger::program::NewAccount& asked) -> ledger::program::Roe<uint64_t> {
+      ledger::ProgramAccount made;
+      made.program = asked.program;
+      made.terms = asked.terms;
+      made.onEnd = asked.onEnd;
+      made.capacity = asked.capacity;
+      made.held = asked.held;
+      auto rent = ledger::chain_tx::programRentFee(config, made);
+      if (!rent) {
+        return ledger::program::Error(rent.error().message);
+      }
+      return rent.value();
+    };
+    const auto check = [&](std::string_view who, const std::pair<ProvenAccount, ledger::ProgramAccount>& account) {
+      return series::checkAccountRentThrough(who, viewOf(account.first, account.second), *until, read.slot, rentOf,
+                                             network);
+    };
+    if (auto paid = check("The series", seriesRead); !paid) {
+      return paid.error().message;
+    }
+    if (auto paid = check("The bond", bondRead); !paid) {
+      return paid.error().message;
+    }
+    if (vaultRead) {
+      if (auto paid = check("The vault", *vaultRead); !paid) {
+        return paid.error().message;
+      }
+    }
+  }
+  return {};
+}
+
+} // namespace
 
 Anchor::Anchor(ChainView& chain, uint64_t seriesId, LedgerSigner signer, std::string genesisHash)
     : chain_(chain), series_(seriesId), signer_(std::move(signer)), genesisHash_(std::move(genesisHash)) {}
@@ -73,15 +125,18 @@ Roe<AnchorRead> Anchor::read() {
   out.terms = terms.value();
   out.state = std::move(state.value());
   out.block = provenSeries.block;
+  out.at = ReadAt{provenSeries.block, provenSeries.blockHash};
   out.slot = provenSeries.slot;
   const auto& config = out.rules.configs.front();
   out.blockStartS = config.genesisTime + static_cast<int64_t>(provenSeries.slot * config.slotDuration);
 
+  std::optional<std::pair<ProvenAccount, ledger::ProgramAccount>> vaultRead;
   if (out.terms.vault != 0) {
     auto v = programAt(chain_, out.terms.vault, BuiltIn::VAULT, "vault");
     if (!v) {
       return v.error();
     }
+    vaultRead = v.value();
     const ledger::ProgramAccount& account = v.value().second;
     auto vaultTerms = vault::Terms::decode(account.terms);
     auto vaultState = vault::State::read(account);
@@ -113,6 +168,11 @@ Roe<AnchorRead> Anchor::read() {
       return RoeErrorBase("bond " + std::to_string(out.terms.bond) + " is not open: the series commits no more");
     }
     out.bondHeld = b.value().second.held;
+    auto bondTerms = bond::Terms::decode(b.value().second.terms);
+    if (!bondTerms) {
+      return RoeErrorBase("bond " + std::to_string(out.terms.bond) + ": " + bondTerms.error().message);
+    }
+    out.rentShort = rentShortOf(out, bondTerms.value().checkWindowSlots, s.value(), b.value(), vaultRead);
   }
   return out;
 }
@@ -152,7 +212,10 @@ AnchorPlan Anchor::plan(const engine::Book& book, const AnchorRead& read) {
       }
       out.settle.push_back(Settle{id, SettledEffect::Outcome::Included, kept->height});
     } else if (read.blockStartS > record.untilSec) {
+      // Built again once it is journaled dead, which waits for this read to be final.
       out.settle.push_back(Settle{id, SettledEffect::Outcome::Dead, 0});
+      out.waits = "period " + std::to_string(*period) + "'s commitment is built again once its window's end is final";
+      sending = true;
     } else {
       sending = true;
     }
@@ -199,6 +262,11 @@ AnchorPlan Anchor::plan(const engine::Book& book, const AnchorRead& read) {
     out.stop = "period " + std::to_string(n) + " closed counting " + std::to_string(deposits) +
                " deposits; the vault has " + std::to_string(read.vaultDeposits) + " and asks " +
                std::to_string(read.depositsDue) + " at least";
+    return out;
+  }
+  if (!read.rentShort.empty()) {
+    // The series would refuse it: an alarm until the operator pays the rent in, then it goes as it is.
+    out.waits = "period " + std::to_string(n) + "'s commitment waits for rent: " + read.rentShort;
     return out;
   }
   out.period = std::move(closed);
@@ -268,6 +336,9 @@ Roe<std::vector<engine::RecordEffect>> Anchor::apply(engine::Bank& bank, const A
     return std::vector<engine::RecordEffect>();
   }
   for (const Settle& s : plan.settle) {
+    if (bank.book().pendingRecords().count(s.id) == 0) {
+      continue; // settled by an earlier read
+    }
     if (auto settled = bank.recordSettled(s.id, s.outcome, s.height); !settled) {
       return RoeErrorBase("record " + std::to_string(s.id) + ": " + settled.error().message);
     }

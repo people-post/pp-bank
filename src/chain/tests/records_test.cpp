@@ -201,3 +201,62 @@ TEST(RecordsTest, AdaptersRefuseOtherBytes) {
   EXPECT_FALSE(returnOf("x"));
   EXPECT_FALSE(commitmentOf(""));
 }
+
+namespace {
+
+using test_chain::ScriptedView;
+using test_chain::TestChain;
+
+Concluded included(uint64_t id, uint64_t height) {
+  return Concluded{{Settle{id, engine::SettledEffect::Outcome::Included, height}}, {}};
+}
+
+} // namespace
+
+TEST(UntilFinalTest, AReadIsTakenOnceItsBlockIsFinalAndStillTheChains) {
+  TestChain chain(20);
+  ScriptedView view(chain);
+  view.state.tip = 20;
+  UntilFinal held;
+  held.offer(ReadAt{12, chain.at(12).hash}, included(1, 12));
+  held.offer(ReadAt{15, chain.at(15).hash}, Concluded{{}, {Withdrawn{4, 2}}});
+
+  auto early = held.take(view, 11);
+  ASSERT_TRUE(early);
+  EXPECT_TRUE(early.value().empty()) << "not final yet";
+  EXPECT_EQ(held.held(), 2u);
+
+  auto first = held.take(view, 14);
+  ASSERT_TRUE(first);
+  EXPECT_EQ(first.value(), included(1, 12));
+  auto second = held.take(view, 20);
+  ASSERT_TRUE(second);
+  const std::vector<Withdrawn> withdrawn{Withdrawn{4, 2}};
+  EXPECT_EQ(second.value().withdrawn, withdrawn);
+  EXPECT_EQ(held.held(), 0u);
+}
+
+TEST(UntilFinalTest, AReadOfABlockRewoundIsDropped) {
+  TestChain chain(20);
+  ScriptedView view(chain);
+  view.state.tip = 20;
+  UntilFinal held;
+  held.offer(ReadAt{15, chain.at(15).hash}, included(1, 15));
+  chain.rewind(13, 20);
+  auto taken = held.take(view, 18);
+  ASSERT_TRUE(taken);
+  EXPECT_TRUE(taken.value().empty()) << "block 15 is another now: a later read concludes again";
+  EXPECT_EQ(held.held(), 0u);
+}
+
+TEST(UntilFinalTest, NothingOrTheSameAgainIsNotHeld) {
+  TestChain chain(20);
+  UntilFinal held;
+  held.offer(ReadAt{12, chain.at(12).hash}, Concluded{});
+  EXPECT_EQ(held.held(), 0u);
+  held.offer(ReadAt{12, chain.at(12).hash}, included(1, 12));
+  held.offer(ReadAt{13, chain.at(13).hash}, included(1, 12));
+  EXPECT_EQ(held.held(), 1u) << "the same conclusion waits once, at its first read";
+  held.offer(ReadAt{14, chain.at(14).hash}, included(2, 14));
+  EXPECT_EQ(held.held(), 2u);
+}

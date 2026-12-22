@@ -96,6 +96,7 @@ Roe<PayoutsRead> Payouts::read(const PayoutsPlan& plan, int64_t nowS) {
   }
   const auto& [provenVault, account] = v.value();
   const std::string what = "vault " + std::to_string(vault_);
+  out.at = ReadAt{provenVault.block, provenVault.blockHash};
   auto terms = vault::Terms::decode(account.terms);
   auto state = vault::State::read(account);
   if (!terms || !state) {
@@ -189,6 +190,11 @@ Roe<PayoutsRead> Payouts::read(const PayoutsPlan& plan, int64_t nowS) {
       out.waits = which + " waits: the vault was drained or closed";
       continue;
     }
+    // The vault takes a withdrawal only while its bond is open (its `readLive`).
+    if (rule.bondStatus != bond::Status::Open) {
+      out.waits = which + " waits: the bond is not open";
+      continue;
+    }
     auto statement = ledger::program::Statement::decode(owed.statement);
     if (!statement) {
       return RoeErrorBase(which + "'s statement: " + statement.error().message);
@@ -226,6 +232,7 @@ Roe<PayoutsRead> Payouts::read(const PayoutsPlan& plan, int64_t nowS) {
       out.settle.push_back(Settle{record.id, SettledEffect::Outcome::Dead, 0});
     }
   }
+  uint64_t holds = account.held;
   for (const auto& [number, p] : kept) {
     if (p.status != vault::PayoutStatus::Owed || plan.paying.count(number) != 0) {
       continue;
@@ -234,9 +241,33 @@ Roe<PayoutsRead> Payouts::read(const PayoutsPlan& plan, int64_t nowS) {
     if (st.phase == vault::Phase::Open && !rule.payable(p)) {
       continue;
     }
+    // What `pay` would refuse at run time, leaving the payout owed: checked first, so no record dies of it.
+    const std::string which = "payout " + std::to_string(number);
+    if (holds < p.amount) {
+      out.waits =
+          which + " waits: the vault holds " + std::to_string(holds) + ", less than its " + std::to_string(p.amount);
+      continue;
+    }
+    auto destination = chain_.account(p.destination);
+    if (!destination) {
+      return destination.error();
+    }
+    if (!destination.value().wallet) {
+      out.waits = which + " waits: its destination " + std::to_string(p.destination) +
+                  " is not on the ledger, until its owner redirects it";
+      continue;
+    }
+    // Any other refusal: a few records, then the operator (a restart tries again).
+    if (payBuilt_[number] >= MAX_PAYS_UNPAID) {
+      out.waits =
+          which + ": " + std::to_string(MAX_PAYS_UNPAID) + " records went unpaid; the operator looks, then restarts";
+      continue;
+    }
+    ++payBuilt_[number];
+    holds -= p.amount;
     auto built = buildRecord(rules.value(), genesisHash_, signer_, programs::payCall(vault_, number), nowS);
     if (!built) {
-      return RoeErrorBase("payout " + std::to_string(number) + ": " + built.error().message);
+      return RoeErrorBase(which + ": " + built.error().message);
     }
     out.built.push_back(BuiltPayoutRecord{RecordKind::Pay, engine::objectOf(number), std::move(built.value())});
   }
@@ -248,11 +279,18 @@ Roe<std::vector<engine::RecordEffect>> Payouts::apply(engine::Bank& bank, const 
     return std::vector<engine::RecordEffect>();
   }
   for (const Settle& s : read.settle) {
+    if (bank.book().pendingRecords().count(s.id) == 0) {
+      continue; // settled by an earlier read
+    }
     if (auto settled = bank.recordSettled(s.id, s.outcome, s.height); !settled) {
       return RoeErrorBase("record " + std::to_string(s.id) + ": " + settled.error().message);
     }
   }
   for (const Withdrawn& w : read.withdrawn) {
+    const auto& owed = bank.book().owedPayouts();
+    if (std::none_of(owed.begin(), owed.end(), [&](const engine::OwedPayout& o) { return o.seq == w.seq; })) {
+      continue; // marked by an earlier read
+    }
     if (auto held = bank.withdrawn(w.seq, w.payout); !held) {
       return RoeErrorBase("withdrawal " + std::to_string(w.seq) + ": " + held.error().message);
     }

@@ -70,6 +70,8 @@ protected:
     removeFiles();
     view.accounts[ledger::AccountIds::ID_GENESIS] = genesisWith(1, 12);
     view.accounts[BOND] = bondWith(50'000, CHECK_WINDOW);
+    view.accounts[1234] = keyedBy("destination");
+    view.accounts[901] = keyedBy("sender");
     auto journal = Journal::open(path.string());
     ASSERT_TRUE(journal);
     BankConfig config;
@@ -263,3 +265,54 @@ TEST_F(PayoutsTest, AWithdrawalWhosePeriodLeftTheRingIsAStop) {
 }
 
 } // namespace
+
+TEST_F(PayoutsTest, AWithdrawalWaitsWhileTheBondIsNotOpen) {
+  seriesAt(1, {periodZero(145)}, 150);
+  vaultAt(150, {});
+  auto proven = bondWith(50'000, CHECK_WINDOW);
+  ledger::ProgramAccount account;
+  ASSERT_TRUE(account.ltsFromString(proven.attachment));
+  ledger::program::bond::State slashed;
+  slashed.status = ledger::program::bond::Status::Slashed;
+  account.storage["state"] = slashed.encode();
+  proven.attachment = account.ltsToString();
+  view.accounts[BOND] = proven;
+  const auto waiting = step();
+  EXPECT_EQ(waiting.read.waits, "withdrawal " + std::to_string(seq) + " waits: the bond is not open");
+  EXPECT_TRUE(waiting.sent.empty());
+}
+
+TEST_F(PayoutsTest, APayTheVaultWouldRefuseWaitsUnbuilt) {
+  const vault::Payout back{vault::PayoutStatus::Owed, 300, 901, std::string(32, '\0'), 9, 1};
+  vaultAt(150, {back}, vault::Phase::Drained);
+  view.accounts.erase(901);
+  auto gone = step();
+  EXPECT_EQ(gone.read.waits, "payout 0 waits: its destination 901 is not on the ledger, until its owner redirects it");
+  EXPECT_TRUE(gone.sent.empty());
+
+  view.accounts[901] = keyedBy("sender");
+  view.accounts[VAULT] = vaultOf(
+      VaultSpec{{vault::Deposit{900, 700, 0, 10, std::string(32, 'r')}}, 150, 16, 200, {back}, vault::Phase::Drained});
+  auto short_ = step();
+  EXPECT_EQ(short_.read.waits, "payout 0 waits: the vault holds 200, less than its 300");
+  EXPECT_TRUE(short_.sent.empty());
+}
+
+TEST_F(PayoutsTest, PaysThatDieUnpaidStopAfterAFewForTheOperator) {
+  vaultAt(150, {vault::Payout{vault::PayoutStatus::Owed, 300, 901, std::string(32, '\0'), 9, 1}},
+          vault::Phase::Drained);
+  for (uint32_t n = 0; n < Payouts::MAX_PAYS_UNPAID; ++n) {
+    const auto built = step(NOW_S + n * 100'000);
+    ASSERT_EQ(built.read.built.size(), 1u) << n;
+    // Its window past with the payout still owed: dead, settled at once here (the link waits for it to be final).
+    const int64_t until = bank->book().pendingRecords().begin()->second.untilSec;
+    vaultAt(static_cast<uint64_t>(until) + 1,
+            {vault::Payout{vault::PayoutStatus::Owed, 300, 901, std::string(32, '\0'), 9, 1}}, vault::Phase::Drained);
+    const auto dead = step(until + 10);
+    ASSERT_EQ(dead.read.settle.size(), 1u);
+    EXPECT_EQ(dead.read.settle[0].outcome, SettledEffect::Outcome::Dead);
+  }
+  const auto stopped = step(NOW_S + 1'000'000);
+  EXPECT_TRUE(stopped.read.built.empty());
+  EXPECT_EQ(stopped.read.waits, "payout 0: 3 records went unpaid; the operator looks, then restarts");
+}

@@ -22,12 +22,6 @@ struct PayoutsPlan {
   std::map<uint64_t, engine::RecordEffect> paying;
 };
 
-/** A withdrawal the vault holds a payout of. */
-struct Withdrawn {
-  uint64_t seq{0};
-  uint64_t payout{0};
-};
-
 /** A record built for a payout with none pending: journaled before its first send. */
 struct BuiltPayoutRecord {
   engine::RecordKind kind{engine::RecordKind::Payout};
@@ -37,6 +31,8 @@ struct BuiltPayoutRecord {
 
 /** What a read of the vault found, and the records built from it: no bank held. */
 struct PayoutsRead {
+  /** The vault's block: `withdrawn` and `settle` are journaled once it is final (`UntilFinal`). */
+  ReadAt at;
   std::vector<Withdrawn> withdrawn;
   std::vector<Settle> settle;
   std::vector<BuiltPayoutRecord> built;
@@ -64,11 +60,16 @@ public:
   static Roe<std::vector<engine::RecordEffect>> apply(engine::Bank& bank, const PayoutsRead& read);
   std::vector<SendResult> send(const std::vector<engine::RecordEffect>& records);
 
+  /** How many `pay` records of one payout a run builds before it waits for the operator. */
+  static constexpr uint32_t MAX_PAYS_UNPAID = 3;
+
 private:
   ChainView& chain_;
   uint64_t vault_;
   LedgerSigner signer_;
   std::string genesisHash_;
+  /** The `pay` records built this run, by payout number: memory only, so a restart tries again. */
+  std::map<uint64_t, uint32_t> payBuilt_;
 };
 
 } // namespace pp::bank::chain

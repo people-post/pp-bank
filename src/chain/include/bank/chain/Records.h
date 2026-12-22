@@ -9,6 +9,7 @@
 #include "ledger/chain/Types.h"
 
 #include <cstdint>
+#include <deque>
 #include <optional>
 #include <string>
 #include <vector>
@@ -108,11 +109,63 @@ struct BuiltRecord {
 Roe<BuiltRecord> buildRecord(const RecordRules& rules, const std::string& genesisHash, const LedgerSigner& signer,
                              const CallRecord& call, int64_t nowS);
 
+/** The records whose window is still open at `nowS`: one past it is not sent again, it waits to be settled. */
+std::vector<engine::RecordEffect> stillOpen(std::vector<engine::RecordEffect> records, int64_t nowS);
+
 /** A pending record to settle. */
 struct Settle {
   uint64_t id{0};
   engine::SettledEffect::Outcome outcome{engine::SettledEffect::Outcome::Included};
   uint64_t height{0};
+
+  bool operator==(const Settle&) const = default;
+};
+
+/** A withdrawal the vault holds a payout of. */
+struct Withdrawn {
+  uint64_t seq{0};
+  uint64_t payout{0};
+
+  bool operator==(const Withdrawn&) const = default;
+};
+
+/** The block a read was proven at. */
+struct ReadAt {
+  uint64_t height{0};
+  std::string hash;
+
+  bool operator==(const ReadAt&) const = default;
+};
+
+/** What a read concluded of the bank's records and withdrawals: what the engine journals once it is final. */
+struct Concluded {
+  std::vector<Settle> settle;
+  std::vector<Withdrawn> withdrawn;
+
+  bool empty() const { return settle.empty() && withdrawn.empty(); }
+  bool operator==(const Concluded&) const = default;
+};
+
+/**
+ * Conclusions held until final (projects/ledger DESIGN § 2, "Settled on final reads"). A read is proven at the newest
+ * block, which a rewind above finality may still undo; what it shows done stops a record being sent or built again at
+ * once, but the engine journals it, for good, only once the read's block is final and still the chain's. Each read's
+ * conclusions wait in order; one whose block was rewound is dropped, as a later read concludes again from the chain
+ * as it is. Memory only: after a restart the reads conclude again.
+ */
+class UntilFinal {
+public:
+  /** Holds what a read at `at` concluded, unless it is nothing or what the newest held read concluded. */
+  void offer(const ReadAt& at, Concluded concluded);
+  /**
+   * What every held read concluded whose block is now final (at most `finalized`) and still the chain's, oldest
+   * first, each dropped once taken or rewound.
+   */
+  Roe<Concluded> take(ChainView& chain, uint64_t finalized);
+  size_t held() const { return held_.size(); }
+
+private:
+  std::deque<std::pair<ReadAt, Concluded>> held_;
 };
 
 } // namespace pp::bank::chain

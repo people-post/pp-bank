@@ -104,6 +104,10 @@ private:
   std::unique_ptr<chain::Returns> returns_;
   std::unique_ptr<chain::Anchor> anchor_;
   std::unique_ptr<chain::Payouts> payouts_;
+  /** Each step's conclusions, journaled once final; only `stepRecords` touches them. */
+  chain::UntilFinal returnsFinal_;
+  chain::UntilFinal anchorFinal_;
+  chain::UntilFinal payoutsFinal_;
   mutable std::mutex mutex_;
   LedgerState state_;
   /** Last, so it stops first. */

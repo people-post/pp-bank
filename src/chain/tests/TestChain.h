@@ -8,6 +8,7 @@
 
 #include "crypto/MlDsa.h"
 #include "ledger/chain/Types.h"
+#include "ledger/ledger/AccountIds.h"
 #include "ledger/program/Bond.h"
 #include "ledger/program/BuiltIn.h"
 #include "ledger/program/Bytes.h"
@@ -91,7 +92,11 @@ public:
     if (it == accounts.end()) {
       return ProvenAccount{};
     }
-    return it->second;
+    ProvenAccount out = it->second;
+    if (out.block <= chain_.tip()) {
+      out.blockHash = chain_.at(out.block).hash;
+    }
+    return out;
   }
   SendResult send(const std::string& record) override {
     sent.push_back(record);
@@ -143,6 +148,16 @@ struct VaultSpec {
   ledger::program::vault::Phase phase{ledger::program::vault::Phase::Open};
 };
 
+/** What a program account the tests make holds above its `held` for rent: years of it at the test genesis. */
+constexpr int64_t RENT_AHEAD = 1'000'000'000'000;
+
+/** A program account's balances: `held` and its rent ahead in the native token. */
+inline ledger::Wallet fundedWallet(uint64_t held, int64_t rent = RENT_AHEAD) {
+  ledger::Wallet wallet;
+  wallet.mBalances[ledger::AccountIds::ID_GENESIS] = static_cast<int64_t>(held) + rent;
+  return wallet;
+}
+
 /** The vault, its storage as pp-ledger's WIRE_SCHEMA lays it out (§ Programs: the vault). */
 inline ProvenAccount vaultOf(const VaultSpec& spec) {
   namespace vault = ledger::program::vault;
@@ -161,7 +176,7 @@ inline ProvenAccount vaultOf(const VaultSpec& spec) {
   ledger::ProgramAccount account;
   account.program = ledger::program::BuiltIn::VAULT;
   account.terms = terms.encode();
-  account.capacity = 1 << 20;
+  account.capacity = 1 << 16;
   account.held = spec.held;
   account.storage["state"] = state.encode();
   std::string deposits(static_cast<size_t>(spec.kept) * vault::Deposit::BYTES, '\0');
@@ -179,7 +194,7 @@ inline ProvenAccount vaultOf(const VaultSpec& spec) {
   ProvenAccount proven;
   proven.block = spec.slot;
   proven.slot = spec.slot;
-  proven.wallet = ledger::Wallet{};
+  proven.wallet = fundedWallet(spec.held);
   proven.attachment = account.ltsToString();
   return proven;
 }
@@ -212,7 +227,7 @@ inline ProvenAccount seriesWith(const ledger::program::series::Terms& terms, uin
   ledger::ProgramAccount account;
   account.program = ledger::program::BuiltIn::SERIES;
   account.terms = terms.encode();
-  account.capacity = 1 << 20;
+  account.capacity = 1 << 16;
   ledger::program::Writer state;
   state.u64(next).u8(0).u64(0);
   account.storage["state"] = state.take();
@@ -225,7 +240,7 @@ inline ProvenAccount seriesWith(const ledger::program::series::Terms& terms, uin
   ProvenAccount proven;
   proven.block = slot;
   proven.slot = slot;
-  proven.wallet = ledger::Wallet{};
+  proven.wallet = fundedWallet(0);
   proven.attachment = account.ltsToString();
   return proven;
 }
@@ -255,7 +270,7 @@ inline ProvenAccount bondWith(uint64_t held, uint64_t checkWindowSlots = 0, cons
     account.storage["timely"] = open.encode();
   }
   ProvenAccount proven;
-  proven.wallet = ledger::Wallet{};
+  proven.wallet = fundedWallet(held);
   proven.attachment = account.ltsToString();
   return proven;
 }

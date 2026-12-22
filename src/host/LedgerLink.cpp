@@ -207,6 +207,19 @@ LedgerLink::Records LedgerLink::stepRecords() {
     state_.ledgerAccount = signer.account;
   }
 
+  // What a read concludes is journaled once its block is final (`chain::UntilFinal`).
+  auto status = chain_.status();
+  if (!status) {
+    out.failed = status.error().message;
+    countPending();
+    return out;
+  }
+  const uint64_t finalized = status.value().finalized;
+  const auto onceFinal = [&](chain::UntilFinal& held, const chain::ReadAt& at, chain::Concluded concluded) {
+    held.offer(at, std::move(concluded));
+    return held.take(chain_, finalized);
+  };
+
   // The returns first: a period's commitment waits for the returns of the deposits it counts.
   const auto [returnsPlan, returnsNowMs] = teller_.withBank(
       [](engine::Bank& bank, int64_t nowMs) { return std::make_pair(chain::Returns::plan(bank.book()), nowMs); });
@@ -220,8 +233,20 @@ LedgerLink::Records LedgerLink::stepRecords() {
     out.stop = returnsRead.value().stop;
     return out;
   }
-  auto returnsToSend =
-      teller_.withBank([&](engine::Bank& bank, int64_t) { return chain::Returns::apply(bank, returnsRead.value()); });
+  auto returnsFinal = onceFinal(returnsFinal_, returnsRead.value().at, {returnsRead.value().settle, {}});
+  if (!returnsFinal) {
+    out.failed = returnsFinal.error().message;
+    countPending();
+    return out;
+  }
+  returnsRead.value().settle = std::move(returnsFinal.value().settle);
+  auto returnsToSend = teller_.withBank([&](engine::Bank& bank, int64_t nowMs) {
+    auto records = chain::Returns::apply(bank, returnsRead.value());
+    if (records) {
+      records.value() = chain::stillOpen(std::move(records.value()), nowMs / 1000);
+    }
+    return records;
+  });
   if (!returnsToSend) {
     out.failed = returnsToSend.error().message;
     countPending();
@@ -237,7 +262,7 @@ LedgerLink::Records LedgerLink::stepRecords() {
     countPending();
     return out;
   }
-  const auto [plan, anchorNowMs] = teller_.withBank([&](engine::Bank& bank, int64_t nowMs) {
+  auto [plan, anchorNowMs] = teller_.withBank([&](engine::Bank& bank, int64_t nowMs) {
     return std::make_pair(chain::Anchor::plan(bank.book(), anchorRead.value()), nowMs);
   });
   out.waits = plan.waits;
@@ -255,8 +280,20 @@ LedgerLink::Records LedgerLink::stepRecords() {
     out.stop = built.value().stop;
     return out;
   }
-  auto commitsToSend =
-      teller_.withBank([&](engine::Bank& bank, int64_t) { return chain::Anchor::apply(bank, plan, built.value()); });
+  auto anchorFinal = onceFinal(anchorFinal_, anchorRead.value().at, {plan.settle, {}});
+  if (!anchorFinal) {
+    out.failed = anchorFinal.error().message;
+    countPending();
+    return out;
+  }
+  plan.settle = std::move(anchorFinal.value().settle);
+  auto commitsToSend = teller_.withBank([&](engine::Bank& bank, int64_t nowMs) {
+    auto records = chain::Anchor::apply(bank, plan, built.value());
+    if (records) {
+      records.value() = chain::stillOpen(std::move(records.value()), nowMs / 1000);
+    }
+    return records;
+  });
   if (!commitsToSend) {
     out.failed = commitsToSend.error().message;
     countPending();
@@ -286,8 +323,22 @@ LedgerLink::Records LedgerLink::stepRecords() {
   if (out.waits.empty()) {
     out.waits = payoutsRead.value().waits;
   }
-  auto payoutsToSend =
-      teller_.withBank([&](engine::Bank& bank, int64_t) { return chain::Payouts::apply(bank, payoutsRead.value()); });
+  auto payoutsFinal =
+      onceFinal(payoutsFinal_, payoutsRead.value().at, {payoutsRead.value().settle, payoutsRead.value().withdrawn});
+  if (!payoutsFinal) {
+    out.failed = payoutsFinal.error().message;
+    countPending();
+    return out;
+  }
+  payoutsRead.value().settle = std::move(payoutsFinal.value().settle);
+  payoutsRead.value().withdrawn = std::move(payoutsFinal.value().withdrawn);
+  auto payoutsToSend = teller_.withBank([&](engine::Bank& bank, int64_t nowMs) {
+    auto records = chain::Payouts::apply(bank, payoutsRead.value());
+    if (records) {
+      records.value() = chain::stillOpen(std::move(records.value()), nowMs / 1000);
+    }
+    return records;
+  });
   if (!payoutsToSend) {
     out.failed = payoutsToSend.error().message;
     countPending();

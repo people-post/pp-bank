@@ -189,6 +189,7 @@ Roe<ProvenAccount> ClientChainView::account(uint64_t id) {
   out.block = proven.value().blockId;
   out.slot = block.value().slot;
   out.epoch = block.value().epoch;
+  out.blockHash = *run_.hashAt(out.block);
   if (!proven.value().wallet) {
     return out;
   }

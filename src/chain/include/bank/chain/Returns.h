@@ -28,6 +28,8 @@ struct BuiltReturn {
 
 /** What a read of the vault found, and the records built from it: no bank held. */
 struct ReturnsRead {
+  /** The vault's block: `settle` is journaled once it is final (`UntilFinal`). */
+  ReadAt at;
   std::vector<Settle> settle;
   std::vector<BuiltReturn> built;
   /** Why the bank stops, for the operator; empty when it doesn't. */

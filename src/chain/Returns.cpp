@@ -48,6 +48,7 @@ Roe<ReturnsRead> Returns::read(const ReturnsPlan& plan, int64_t nowS) {
     return proven.error();
   }
   const std::string what = "vault " + std::to_string(vault_);
+  out.at = ReadAt{proven.value().block, proven.value().blockHash};
   auto program = programOf(proven.value());
   if (!program) {
     return RoeErrorBase(what + ": " + program.error().message);
@@ -100,6 +101,9 @@ Roe<std::vector<engine::RecordEffect>> Returns::apply(engine::Bank& bank, const 
     return std::vector<engine::RecordEffect>();
   }
   for (const Settle& s : read.settle) {
+    if (bank.book().pendingRecords().count(s.id) == 0) {
+      continue; // settled by an earlier read
+    }
     if (auto settled = bank.recordSettled(s.id, s.outcome, s.height); !settled) {
       return RoeErrorBase("record " + std::to_string(s.id) + ": " + settled.error().message);
     }

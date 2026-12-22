@@ -204,9 +204,12 @@ TEST_F(AnchorTest, DeadPastItsWindowItIsBuiltAgain) {
   ASSERT_EQ(first.sent.size(), 1u);
   const int64_t until = bank->book().pendingRecords().begin()->second.untilSec;
   seriesAt(0, {}, static_cast<uint64_t>(until) + 1);
+  const auto dead = step(until + 10);
+  ASSERT_EQ(dead.plan.settle.size(), 1u);
+  EXPECT_EQ(dead.plan.settle[0].outcome, SettledEffect::Outcome::Dead);
+  EXPECT_FALSE(dead.built.commitment) << "not while it is pending";
+  EXPECT_EQ(dead.plan.waits, "period 0's commitment is built again once its window's end is final");
   const auto rebuilt = step(until + 10);
-  ASSERT_EQ(rebuilt.plan.settle.size(), 1u);
-  EXPECT_EQ(rebuilt.plan.settle[0].outcome, SettledEffect::Outcome::Dead);
   ASSERT_TRUE(rebuilt.built.commitment);
   EXPECT_EQ(*rebuilt.built.commitment, *first.built.commitment) << "the same commitment";
   ASSERT_EQ(rebuilt.sent.size(), 1u);
@@ -231,6 +234,20 @@ TEST_F(AnchorTest, ATotalPastTheVaultsCoverIsAStop) {
   EXPECT_EQ(short_.built.stop, "period 0's total of 700 passes the 600 the vault holds for it");
   EXPECT_TRUE(bank->book().pendingRecords().empty());
   EXPECT_TRUE(short_.sent.empty());
+}
+
+TEST_F(AnchorTest, ABondShortOfRentHoldsTheCommitmentUntilPaidIn) {
+  ASSERT_NO_FATAL_FAILURE(closeZero());
+  view.accounts[BOND].wallet = fundedWallet(BOND_HELD, 0);
+  const auto short_ = step();
+  EXPECT_FALSE(short_.built.commitment);
+  EXPECT_TRUE(short_.plan.stop.empty());
+  EXPECT_NE(short_.plan.waits.find("period 0's commitment waits for rent: The bond needs "), std::string::npos)
+      << short_.plan.waits;
+  EXPECT_TRUE(bank->book().pendingRecords().empty());
+
+  view.accounts[BOND].wallet = fundedWallet(BOND_HELD);
+  EXPECT_TRUE(step().built.commitment) << "built once the rent is in";
 }
 
 TEST_F(AnchorTest, ItWaitsForACountedDepositsReturnToBeFinal) {

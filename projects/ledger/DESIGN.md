@@ -91,6 +91,14 @@ challenge answered) and the pieces above, which run only on the primary.
   the bank sends those same bytes again until one is in a block (a later copy is refused as a duplicate: done, once),
   and counts it dead once its window's last slot is past without it. Only then does it build another. On start and on
   a takeover, the follower reads to the tip before any record is built.
+- **Settled on final reads.** A read is proven at the newest block, which a rewind above finality may still undo, and
+  a settled record is settled for good (the book refuses to build its id again). So what a read shows of a record or
+  a withdrawal (in a block, dead, held by the vault) is journaled only once the read's block is final and still the
+  chain's: each read's conclusions wait in order with its block's height and hash, and are dropped if that block was
+  rewound, as a later read concludes again from the chain as it is. Until then the newest read only holds the bank
+  back: a record it shows done is neither built nor sent again, and one past its window is not sent again (the
+  chain would refuse it) and waits to be settled dead. A commitment shown in a block lets the anchor go on to the next
+  period at once. The wait is memory only: after a restart the reads conclude again.
 - **A record's id, window and fee, exactly.** The id is the engine's `recordId`: the first 8 bytes, big-endian, of
   SHA-256 over `pp-bank/record-id/v1`, the kind's byte (1 commit, 2 return, 3 payout, 4 answer, 5 rent, 6 setup, 7
   pay) and the object as the engine's `Records.h` gives it for the kind (the period; the deposit's number; the debit;
@@ -113,13 +121,15 @@ challenge answered) and the pieces above, which run only on the primary.
   periods, the most a series keeps. A step reads the series proven, then its vault and its bond (an open one; the
   chain checks all three again when it runs the commitment, so these reads only keep the bank from sending one it
   would refuse, and find the stops), plans under the bank's lock, builds holding none, and:
-  1. settles the commitments pending by the series: proven with `next` past one's period and the bank's root kept for
-     it, it is in a block at that read; another root, or none kept to check, is a stop (§ 3, case 5); a block that
-     starts after its window with `next` still at its period, it is dead. One still pending is sent again, the same
-     bytes, and nothing is built;
+  1. settles the commitments pending by the series, once final: proven with `next` past one's period and the bank's
+     root kept for it, it is in a block at the height kept; another root, or none kept to check, is a stop (§ 3, case
+     5); a block that starts after its window with `next` still at its period, it is dead. One still pending and not
+     shown in a block is sent again, the same bytes, and nothing is built;
   2. for `next` n, once the book has closed it and the series' periods and vault are the book's (else a stop): waits
-     while a return of a deposit n counts is owed, or in a block above the finalized height; the count the close took
-     below what the vault asks for n, or above what it recorded, is a stop;
+     while a return of a deposit n counts is owed (not yet settled in a final block); the count the close took below
+     what the vault asks for n, or above what it recorded, is a stop; waits, an alarm, while the series, its bond or
+     its vault can't pay its rent from the read's slot through the windows n's commitment needs (`livesThrough` the
+     grace of n + 1, finality and the bond's check window, under each config in force), as the series checks it;
   3. builds n's tree (pp-ledger's `Tree::build`, the leaves by key); deeper than the network lets a settlement split
      under a bond (PG042, the least of the configs in force), or a leaf whose credits make no list, is a stop;
   4. checks the cover: the total within the vault's `held` less what it owes (`vault::owed`), as the series checks it;
@@ -127,7 +137,7 @@ challenge answered) and the pieces above, which run only on the primary.
   5. builds the commitment (the root, the total, the depth, the last sequence, `deposits` the count the close took,
      not final); one whose window reaches past n's deadline pays in the late fee for the whole grace
      (`series::lateFee` on the bond's `held`; the rest comes back); journals it and sends it. One dead in step 1 is
-     built again in the same step, in a new window.
+     built again once its death is journaled, in a new window.
 - **Every record idempotent on the chain.** A commitment is held by its period (PG049), a withdrawal by its debit, a
   `return` by what the deposit keeps (PG050: it names the deposit's `left − returning` after it, accepted only below
   the current one; that amount, which a `credited` challenge may claim, only a return lowers, so a repeat is refused
@@ -143,13 +153,14 @@ challenge answered) and the pieces above, which run only on the primary.
   final blocks), so waiting for finality closes the gap with nothing from the chain.
 - **A return, sent and settled.** The returns owed are the deposits the bank accounted for with something to return
   (`amount − credited`), each down to `keep` = what it credited. Each step builds one for every owed return with no
-  record pending or in a block, journals it, and only then sends it; it sends every pending one again, the same bytes.
-  A return settles by the vault, never by a send's answer: a vault proven at block h whose record of the deposit keeps
-  (`left − returning`) no more than `keep` settles it in a block at h; a vault proven at a block whose slot starts
-  after the record's window ends, without that, settles it dead, and the next step builds another (the same id, its
-  old window past). It is final once the finalized height reaches h, and the commitment that counts the deposit waits
-  for that. The chain is read and the record built and sent holding nothing; only the plan, the settling and the
-  journaling go through the bank.
+  record pending or in a block, journals it, and only then sends it; it sends every pending one again, the same bytes. A
+  return settles by the vault, never by a send's answer: a vault proven at block h whose record of the deposit keeps
+  (`left − returning`) no more than `keep` settles it in a block at h; a vault proven at a block whose slot starts after
+  the record's window ends, without that, settles it dead, and the next step builds another (the same id, its old window
+  past). Both are journaled once the read's block is final, so a return settled is a final one, and the commitment that
+  counts the deposit waits for that. One return per deposit: the id is the deposit's, so a second return of one deposit
+  inside the first's window would be refused as a duplicate. The chain is read and the record built and sent holding
+  nothing; only the plan, the settling and the journaling go through the bank.
 - **Payouts, step by step.** A withdrawal is owed from its debit's effect, which keeps what the vault's `withdraw`
   needs: the owner's authorization as signed (every debit leg journals its authorization, so the answers have it too),
   the account's key and the leaf's salt and ids in the debit's period, the debit leg's statement, its entry's hash and
@@ -159,14 +170,16 @@ challenge answered) and the pieces above, which run only on the primary.
      of the bank's for it settles in a block;
   2. one with none, its statement in a period the series keeps a commitment of, is built (`withdraw` with the
      statement as its proof), journaled and sent, the same bytes again each step, dead past its window and built
-     again; one whose statement is not committed yet waits; one whose period left the series' ring before the vault
-     held it is a stop, for the operator;
+     again; one whose statement is not committed yet waits, and one while the bond is not open (the vault takes none
+     then); one whose period left the series' ring before the vault held it is a stop, for the operator;
   3. every payout the vault owes that it would pay now (its period committed and that commitment past the bond's check
      window, no timely challenge open at or below it, the series current or closed, or the vault drained or closed) is
      paid by a `pay` of its number, the withdrawals and the deposits' returns alike: the vault's money is owed to
-     whoever it names. A `pay` settles in a block once the vault shows the payout paid, or no longer owed, and dead
-     past its window; one the chain refuses (a destination it won't pay) is counted for the operator, and the owner's
-     redirect is followed from the chain.
+     whoever it names. What `pay` refuses at run time is checked first, so no record dies of it: a payout waits while
+     the vault holds less than it (with the others built before it in the step), or while its destination is not on
+     the ledger, until its owner redirects it. A `pay` settles in a block once the vault shows the payout paid, or no
+     longer owed, and dead past its window; after three of one payout's die unpaid for another reason, it waits for
+     the operator (a restart tries again).
 - **The terms leave room for finality.** A deposit's return is sent once the deposit is final, at the latest as its
   due period starts, and must be final before that period's commitment is due. So the setup refuses series terms
   where the network's finality bound (`finalitySeconds`, on the status) plus a margin exceeds the period plus the

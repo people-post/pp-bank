@@ -19,6 +19,8 @@ namespace pp::bank::chain {
 /** The series, its vault and its bond as the chain proves them, read holding nothing. */
 struct AnchorRead {
   RecordRules rules;
+  /** The series' block: what the plan settles is journaled once it is final (`UntilFinal`). */
+  ReadAt at;
   /** The block the series was proven at, and when its slot starts: what a record's window is measured against. */
   uint64_t block{0};
   uint64_t slot{0};
@@ -37,6 +39,11 @@ struct AnchorRead {
   uint64_t bondHeld{0};
   /** The deepest tree a settlement splits, the least the configs in force allow. */
   uint8_t deepest{0};
+  /**
+   * With a bond, why the series, its bond or its vault can't pay its rent through the windows a commitment of
+   * `state.next` needs (PG046): the series refuses that commitment, so none is built. Empty when each can.
+   */
+  std::string rentShort;
 };
 
 /** What the book says to do with what was read, taken under the bank's lock. */

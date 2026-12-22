@@ -60,4 +60,23 @@ Roe<Finality> finalityOf(const ProvenAccount& genesis) {
   return out;
 }
 
+ledger::program::Network networkOf(const ledger::BlockChainConfig& config) {
+  ledger::program::Network network;
+  network.slotDuration = config.slotDuration;
+  for (const auto& entry : config.programs.params) {
+    network.params.emplace(entry.program, entry.bytes);
+  }
+  network.renewalSeconds = config.checkpoint.minAgeSeconds;
+  network.finalitySeconds = config.finalitySeconds;
+  network.networkId = config.networkId;
+  return network;
+}
+
+ledger::program::AccountView viewOf(const ProvenAccount& proven, const ledger::ProgramAccount& program) {
+  ledger::program::AccountView view;
+  view.wallet = proven.wallet.value_or(ledger::Wallet{});
+  view.program = std::make_shared<const ledger::ProgramAccount>(program);
+  return view;
+}
+
 } // namespace pp::bank::chain

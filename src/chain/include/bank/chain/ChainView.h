@@ -43,6 +43,8 @@ struct ProvenAccount {
   uint64_t block{0};
   uint64_t slot{0};
   uint64_t epoch{0};
+  /** That block's hash, as checked under the signed tip: whether the block is still the chain's once final. */
+  std::string blockHash;
   /** Its balances, as the proof's leaf holds them. */
   std::optional<ledger::Wallet> wallet;
   /** Its attachment (`UserAccount.meta`), which hashes to the leaf's: a program's state, the chain's config. */
