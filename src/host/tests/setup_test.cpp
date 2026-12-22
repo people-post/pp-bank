@@ -1,0 +1,271 @@
+// The binary's settings and data folder (projects/host DESIGN § 3).
+
+#include "bank/host/DataFolder.h"
+#include "bank/host/HostConfig.h"
+#include "bank/host/Teller.h"
+
+#include "common/ValueJson.h"
+
+#include <gtest/gtest.h>
+
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
+#include <string>
+
+using namespace pp;
+using namespace pp::bank::host;
+using pp::bank::contract::CallName;
+
+namespace {
+
+const char* const FILE_TEXT = R"({
+  "config_version": 1,
+  "data_dir": "/var/lib/pp-bank",
+  "network": "testnet",
+  "http": { "host": "0.0.0.0", "port": 8443, "base": "/bank" },
+  "status": { "bind": "127.0.0.1:18531", "token": "t" },
+  "mesh": { "udp_port": 4433, "bootstrap_peers": ["/ip4/192.0.2.1/udp/443/adp"], "router_mapping": true },
+  "tick_ms": 500,
+  "book": {
+    "series": 7, "vault": 9, "cap": "5000", "least_deposit": 10,
+    "fees": { "transfer": 2, "withdraw": 3 },
+    "start_slot": 0, "period_slots": 100, "deadline_slots": 20, "grace_slots": 10,
+    "genesis_ms": 0, "slot_ms": 1000, "provider": ""
+  }
+})";
+
+/** Sets an environment variable for the test's life. */
+class ScopedEnv {
+public:
+  ScopedEnv(const char* name, const char* value) : name_(name) {
+#ifdef _WIN32
+    _putenv_s(name, value);
+#else
+    setenv(name, value, 1);
+#endif
+  }
+  ~ScopedEnv() {
+#ifdef _WIN32
+    _putenv_s(name_, "");
+#else
+    unsetenv(name_);
+#endif
+  }
+  ScopedEnv(const ScopedEnv&) = delete;
+  ScopedEnv& operator=(const ScopedEnv&) = delete;
+
+private:
+  const char* name_;
+};
+
+std::filesystem::path testDir() {
+  return std::filesystem::temp_directory_path() /
+         (std::string("pp_bank_setup_") + ::testing::UnitTest::GetInstance()->current_test_info()->name());
+}
+
+HostConfig config(const std::filesystem::path& dir) {
+  auto parsed = parseHostConfig(FILE_TEXT);
+  EXPECT_TRUE(parsed) << parsed.error().message;
+  HostConfig c = parsed ? parsed.value() : HostConfig{};
+  c.dataDir = dir.string();
+  return c;
+}
+
+} // namespace
+
+TEST(HostConfigTest, TheFileIsRead) {
+  auto parsed = parseHostConfig(FILE_TEXT);
+  ASSERT_TRUE(parsed) << parsed.error().message;
+  const auto& c = parsed.value();
+  EXPECT_EQ(c.dataDir, "/var/lib/pp-bank");
+  EXPECT_EQ(c.http.host, "0.0.0.0");
+  EXPECT_EQ(c.http.port, 8443);
+  EXPECT_EQ(c.http.base, "/bank");
+  ASSERT_TRUE(c.status);
+  EXPECT_EQ(c.status->port, 18531);
+  EXPECT_EQ(c.status->token, "t");
+  EXPECT_EQ(c.mesh.udpPort, 4433);
+  ASSERT_EQ(c.mesh.bootstrapPeers.size(), 1u);
+  EXPECT_TRUE(c.mesh.routerMapping);
+  EXPECT_TRUE(c.mesh.reachabilityProbe) << "the default";
+  EXPECT_EQ(c.tick.count(), 500);
+  EXPECT_EQ(c.book.series, 7u);
+  EXPECT_EQ(c.book.cap, 5000u) << "an amount as decimal text, as describe states it";
+  EXPECT_EQ(c.book.fees.at(CallName::Transfer), 2u);
+  EXPECT_EQ(c.book.fees.at(CallName::Withdraw), 3u);
+  EXPECT_EQ(c.book.clock.slotMs, 1000u);
+  EXPECT_TRUE(checkHostConfig(c));
+}
+
+TEST(HostConfigTest, AnUnknownKeyIsRefused) {
+  EXPECT_FALSE(parseHostConfig(R"({"data_dri": "/x"})"));
+  EXPECT_FALSE(parseHostConfig(R"({"book": {"seris": 7}})"));
+  EXPECT_FALSE(parseHostConfig(R"({"book": {"fees": {"settle_up": 1}}})"));
+  EXPECT_FALSE(parseHostConfig(R"({"http": {"port": 70000}})"));
+  EXPECT_FALSE(parseHostConfig(R"({"mesh": {"router_mapping": "yes"}})"));
+  EXPECT_FALSE(parseHostConfig(R"({"mesh": {"bootstrap_peers": [1]}})"));
+  EXPECT_FALSE(parseHostConfig(R"({"config_version": 2})")) << "a newer file than the build";
+  EXPECT_FALSE(parseHostConfig("[]"));
+}
+
+TEST(HostConfigTest, TheStatusPageCanBeOff) {
+  auto parsed = parseHostConfig(R"({"status": {"bind": "off"}})");
+  ASSERT_TRUE(parsed) << parsed.error().message;
+  EXPECT_FALSE(parsed.value().status);
+}
+
+TEST(HostConfigTest, TheEnvironmentGoesOverTheFile) {
+  auto parsed = parseHostConfig(FILE_TEXT);
+  ASSERT_TRUE(parsed);
+  auto c = parsed.value();
+  {
+    ScopedEnv dir("PP_BANK_DATA_DIR", "/srv/bank");
+    ScopedEnv port("PP_BANK_HTTP_PORT", "9443");
+    ScopedEnv status("PP_BANK_STATUS", "18600");
+    ScopedEnv token("PP_BANK_STATUS_TOKEN", "from-env");
+    ASSERT_TRUE(applyHostEnvironment(c));
+  }
+  EXPECT_EQ(c.dataDir, "/srv/bank");
+  EXPECT_EQ(c.http.port, 9443);
+  ASSERT_TRUE(c.status);
+  EXPECT_EQ(c.status->host, "127.0.0.1") << "a bare port is loopback";
+  EXPECT_EQ(c.status->port, 18600);
+  EXPECT_EQ(c.status->token, "from-env");
+
+  ScopedEnv bad("PP_BANK_HTTP_PORT", "http");
+  EXPECT_FALSE(applyHostEnvironment(c));
+}
+
+TEST(HostConfigTest, ABankNeedsItsSeriesAndPeriods) {
+  HostConfig c;
+  EXPECT_FALSE(checkHostConfig(c)) << "no data folder";
+  c.dataDir = "/x";
+  EXPECT_FALSE(checkHostConfig(c)) << "no series";
+  c.book.series = 7;
+  c.book.vault = 9;
+  EXPECT_FALSE(checkHostConfig(c)) << "no periods";
+  c.book.periodSlots = 100;
+  c.book.clock.slotMs = 1000;
+  EXPECT_TRUE(checkHostConfig(c));
+  c.http.base = "/bank/";
+  EXPECT_FALSE(checkHostConfig(c));
+  c.http.base = "/bank";
+  c.http.tlsCertFile = "/etc/pp-bank/cert.pem";
+  EXPECT_FALSE(checkHostConfig(c)) << "a certificate without its key";
+  c.http.tlsKeyFile = "/etc/pp-bank/key.pem";
+  EXPECT_TRUE(checkHostConfig(c));
+  c.network = "";
+  EXPECT_FALSE(checkHostConfig(c)) << "describe names the network";
+  c.network = "testnet";
+  c.status = StatusOptions{"0.0.0.0", 18531, ""};
+  EXPECT_FALSE(checkHostConfig(c)) << "a status page off loopback needs a token";
+  c.status->token = "t";
+  EXPECT_TRUE(checkHostConfig(c));
+}
+
+TEST(HostConfigTest, TheConfigFileIsNamedByFlagOrEnvironment) {
+  const char* argv[] = {"pp-bank", "--config", "/etc/pp-bank.json"};
+  EXPECT_EQ(hostConfigPath(3, argv), "/etc/pp-bank.json");
+  ScopedEnv env("PP_BANK_CONFIG", "/env/pp-bank.json");
+  EXPECT_EQ(hostConfigPath(1, argv), "/env/pp-bank.json");
+}
+
+TEST(DataFolderTest, TheSeedsAreMadeOnceAndKept) {
+  const auto dir = testDir();
+  std::filesystem::remove_all(dir);
+  std::string transport;
+  {
+    auto folder = DataFolder::open(dir.string());
+    ASSERT_TRUE(folder) << folder.error().message;
+    const auto& seeds = folder.value()->seeds();
+    EXPECT_EQ(seeds.transport.size(), 32u);
+    EXPECT_NE(seeds.transport, seeds.receipt);
+    EXPECT_NE(seeds.receipt, seeds.account);
+    transport = seeds.transport;
+    EXPECT_FALSE(DataFolder::open(dir.string())) << "a second process on the folder is refused";
+  }
+  auto again = DataFolder::open(dir.string());
+  ASSERT_TRUE(again) << again.error().message;
+  EXPECT_EQ(again.value()->seeds().transport, transport);
+  again.value().reset();
+  std::filesystem::remove_all(dir);
+}
+
+TEST(DataFolderTest, ASeedIsNeverMadeOverAnother) {
+  const auto dir = testDir();
+  std::filesystem::remove_all(dir);
+  std::filesystem::create_directories(dir);
+  const auto file = (dir / "receipt.seed").string();
+  auto made = makeSeedFile(file);
+  ASSERT_TRUE(made) << made.error().message;
+  std::ifstream first(file);
+  const std::string before((std::istreambuf_iterator<char>(first)), std::istreambuf_iterator<char>());
+  first.close();
+  EXPECT_FALSE(makeSeedFile(file)) << "whatever a caller thought, the file is there";
+  std::ifstream second(file);
+  const std::string after((std::istreambuf_iterator<char>(second)), std::istreambuf_iterator<char>());
+  second.close();
+  EXPECT_EQ(before, after);
+  EXPECT_FALSE(std::filesystem::exists(file + ".new")) << "the staged copy goes";
+  std::filesystem::remove_all(dir);
+}
+
+#ifndef _WIN32
+TEST(DataFolderTest, TheFolderIsTheOwnersAndAnOpenSeedIsRefused) {
+  const auto dir = testDir();
+  std::filesystem::remove_all(dir);
+  {
+    auto folder = DataFolder::open(dir.string());
+    ASSERT_TRUE(folder) << folder.error().message;
+  }
+  using std::filesystem::perms;
+  EXPECT_EQ(std::filesystem::status(dir).permissions() & (perms::group_all | perms::others_all), perms::none)
+      << "the journal's folder is the owner's alone";
+  std::filesystem::permissions(dir / "keys" / "receipt.seed", perms::group_read, std::filesystem::perm_options::add);
+  auto folder = DataFolder::open(dir.string());
+  ASSERT_FALSE(folder);
+  EXPECT_NE(folder.error().message.find("chmod 600"), std::string::npos) << folder.error().message;
+  std::filesystem::remove_all(dir);
+}
+#endif
+
+TEST(DataFolderTest, ABadSeedIsRefused) {
+  const auto dir = testDir();
+  std::filesystem::remove_all(dir);
+  std::filesystem::create_directories(dir / "keys");
+  std::ofstream(dir / "keys" / "receipt.seed") << "not hex\n";
+  std::filesystem::permissions(dir / "keys" / "receipt.seed",
+                               std::filesystem::perms::owner_read | std::filesystem::perms::owner_write);
+  auto folder = DataFolder::open(dir.string());
+  ASSERT_FALSE(folder);
+  EXPECT_NE(folder.error().message.find("32-byte seed"), std::string::npos) << folder.error().message;
+  std::filesystem::remove_all(dir);
+}
+
+TEST(DataFolderTest, TheBankOpensAndKeepsItsJournal) {
+  const auto dir = testDir();
+  std::filesystem::remove_all(dir);
+  std::string audience;
+  {
+    auto folder = DataFolder::open(dir.string());
+    ASSERT_TRUE(folder) << folder.error().message;
+    auto bank = openBank(config(dir), *folder.value());
+    ASSERT_TRUE(bank) << bank.error().message;
+    audience = bank.value()->audience();
+    EXPECT_EQ(audience, audienceOf(folder.value()->seeds().transport).value());
+    Teller teller(std::move(bank.value()), [] { return int64_t{150'000}; });
+    const auto described = common::ParseObject(teller.call("describe", "{}").json);
+    ASSERT_TRUE(described);
+    EXPECT_EQ(described.value().getString("audience"), audience);
+    EXPECT_EQ(described.value().getString("period_s"), "100");
+    EXPECT_EQ(described.value().getString("cap"), "5000");
+  }
+  // A journal names the keys: a lost seed is refused, not made again.
+  std::filesystem::remove(dir / "keys" / "account.seed");
+  auto folder = DataFolder::open(dir.string());
+  ASSERT_FALSE(folder);
+  EXPECT_NE(folder.error().message.find("restore"), std::string::npos) << folder.error().message;
+  std::filesystem::remove_all(dir);
+}

@@ -6,6 +6,7 @@
 #include "bank/contract/Encoding.h"
 #include "bank/host/AmpBinding.h"
 #include "bank/host/HttpBinding.h"
+#include "bank/host/StatusPage.h"
 #include "bank/host/Teller.h"
 #include "bank/host/Ticker.h"
 
@@ -391,4 +392,40 @@ TEST_F(HostTest, ATickerTicksUntilStopped) {
     std::this_thread::sleep_for(std::chrono::milliseconds(20));
   }
   EXPECT_EQ(teller->call("describe", "{}").status, 200) << "the teller is free after the ticker stopped";
+}
+
+TEST_F(HostTest, TheStatusPageAnswersTheOperator) {
+  ASSERT_NO_FATAL_FAILURE(openBank("12D3KooWBank"));
+  ASSERT_EQ(teller->call("open", signedBy(alice, OpenFields{typed(alice), filled('\x31'), ""})).status, 200);
+  StatusPage page(*teller);
+  const auto endpoint = page.start(StatusOptions{"127.0.0.1", 0, "secret"});
+  ASSERT_TRUE(endpoint) << endpoint.error().message;
+  const auto colon = endpoint.value().rfind(':');
+  httplib::Client client("127.0.0.1", std::stoi(endpoint.value().substr(colon + 1)));
+
+  auto refused = client.Get("/status");
+  ASSERT_TRUE(refused);
+  EXPECT_EQ(refused->status, 401) << "the token first";
+
+  const httplib::Headers token{{"Authorization", "Bearer secret"}};
+  auto status = client.Get("/status", token);
+  ASSERT_TRUE(status);
+  EXPECT_EQ(status->status, 200);
+  const auto body = json(status->body);
+  EXPECT_EQ(body.getString("service"), "pp-bank");
+  EXPECT_EQ(body.getString("audience"), "12D3KooWBank");
+  EXPECT_EQ(body.getIf<int64_t>("journal_last").value_or(0), 1) << status->body;
+
+  auto health = client.Get("/healthz", token);
+  ASSERT_TRUE(health);
+  EXPECT_EQ(health->status, 200);
+
+  auto metrics = client.Get("/metrics", token);
+  ASSERT_TRUE(metrics);
+  EXPECT_EQ(metrics->status, 200);
+  EXPECT_NE(metrics->body.find("pp_bank_journal_last 1"), std::string::npos) << metrics->body;
+  EXPECT_NE(metrics->body.find("pp_process_start_time_seconds"), std::string::npos);
+
+  page.stop();
+  EXPECT_FALSE(client.Get("/healthz", token)) << "stopped";
 }
