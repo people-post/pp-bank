@@ -1,8 +1,8 @@
 #include "bank/chain/Records.h"
 
 #include "ledger/chain/RecordHandler.h"
+#include "ledger/chain/TxFees.h"
 #include "ledger/common/BinaryPack.hpp"
-#include "ledger/common/Utilities.h"
 #include "ledger/operation/Operation.h"
 
 #include <algorithm>
@@ -12,50 +12,51 @@ namespace pp::bank::chain {
 
 namespace {
 
-constexpr std::string_view RECORD_TAG = "pp-bank record v1";
-
-void putU64(std::string& out, uint64_t value) {
-  for (int shift = 56; shift >= 0; shift -= 8) {
-    out.push_back(static_cast<char>((value >> shift) & 0xff));
-  }
-}
-
-/** The least fee `call` may carry: the larger any config in force asks. */
-Roe<uint64_t> feeFor(const RecordRules& rules, const ledger::operation::Operation& op, uint64_t program,
-                     uint16_t method) {
+/**
+ * The least fee `call` may carry, the larger any config in force asks: the size fee on its arguments and its effects at
+ * their largest, plus each frame's cost; never below what pp-ledger's minimumFeeFor asks of the record as built.
+ */
+Roe<uint64_t> feeFor(const RecordRules& rules, const ledger::operation::Operation& op, const CallRecord& call) {
   auto typed = op.record.decode();
   if (!typed) {
     return RoeErrorBase("the record does not decode: " + typed.error().message);
   }
   uint64_t fee = 0;
   for (const auto& config : rules.configs) {
-    auto size = ledger::minimumFeeFor(config, typed.value());
-    if (!size) {
-      return RoeErrorBase("the record's fee: " + size.error().message);
+    auto size = ledger::chain_tx::calculateSizeFee(config, call.args.size() + call.effectsBytes);
+    auto record = ledger::minimumFeeFor(config, typed.value());
+    if (!size || !record) {
+      return RoeErrorBase("the record's fee: " + (size ? record.error().message : size.error().message));
     }
-    const uint64_t cost = config.programs.costOf(program, method);
-    if (cost > std::numeric_limits<uint64_t>::max() - size.value()) {
-      return RoeErrorBase("the record's fee overflows");
+    uint64_t total = std::max(size.value(), record.value());
+    for (const Frame& frame : call.frames) {
+      const uint64_t cost = config.programs.costOf(frame.program, frame.method);
+      if (cost > std::numeric_limits<uint64_t>::max() - total) {
+        return RoeErrorBase("the record's fee overflows");
+      }
+      total += cost;
     }
-    fee = std::max(fee, size.value() + cost);
+    fee = std::max(fee, total);
   }
   return fee;
 }
 
 } // namespace
 
-uint64_t recordId(RecordKind kind, const std::vector<uint64_t>& object) {
-  std::string input(RECORD_TAG);
-  input.push_back(static_cast<char>(kind));
-  for (const uint64_t n : object) {
-    putU64(input, n);
+size_t effectsBound(const std::vector<std::vector<WriteBound>>& accounts) {
+  constexpr uint64_t WIDEST = std::numeric_limits<uint64_t>::max();
+  ledger::Ledger::ProgramEffects effects;
+  for (const auto& writes : accounts) {
+    ledger::Ledger::ProgramEffects::Account account;
+    account.id = WIDEST;
+    account.deltas[0] = std::numeric_limits<int64_t>::min();
+    account.held = WIDEST;
+    for (const WriteBound& w : writes) {
+      account.writes.push_back({w.key, WIDEST, std::string(w.bytes, '\xff')});
+    }
+    effects.accounts.push_back(std::move(account));
   }
-  const std::string hash = ledger::utl::sha256Raw(input);
-  uint64_t id = 0;
-  for (size_t i = 0; i < 8; ++i) {
-    id = (id << 8) | static_cast<uint8_t>(hash[i]);
-  }
-  return id == 0 ? 1 : id;
+  return ledger::utl::binaryPack(effects).size();
 }
 
 Roe<RecordRules> recordRulesOf(const ProvenAccount& genesis) {
@@ -85,7 +86,7 @@ Roe<RecordRules> recordRulesOf(const ProvenAccount& genesis) {
   return rules;
 }
 
-Roe<std::string> buildRecord(const RecordRules& rules, const std::string& genesisHash, const LedgerSigner& signer,
+Roe<BuiltRecord> buildRecord(const RecordRules& rules, const std::string& genesisHash, const LedgerSigner& signer,
                              const CallRecord& call, int64_t nowS) {
   namespace op = ledger::operation;
   op::Common common;
@@ -94,15 +95,15 @@ Roe<std::string> buildRecord(const RecordRules& rules, const std::string& genesi
   common.signers.account = signer.account;
   common.signers.publicKeys = {signer.publicKey};
   common.window = op::windowFrom(nowS, rules.windowSeconds);
-  common.idempotentId = recordId(call.kind, call.object);
+  common.idempotentId = engine::recordId(call.kind, call.object);
   common.createdAt = nowS;
 
-  // The size fee is on the arguments, not on the fee's own field: one build to price it, one to carry it.
+  // The fee is priced on the arguments and the effects, not on its own field: one build to price, one to carry it.
   auto priced = op::programCall(common, call.account, call.program, call.method, call.args, 0, {}, 0);
   if (!priced) {
     return RoeErrorBase("the record: " + priced.error().message);
   }
-  auto fee = feeFor(rules, priced.value(), call.program, call.method);
+  auto fee = feeFor(rules, priced.value(), call);
   if (!fee) {
     return fee.error();
   }
@@ -117,7 +118,7 @@ Roe<std::string> buildRecord(const RecordRules& rules, const std::string& genesi
   if (!record) {
     return RoeErrorBase("the record: " + record.error().message);
   }
-  return ledger::utl::binaryPack(record.value());
+  return BuiltRecord{ledger::utl::binaryPack(record.value()), common.idempotentId, common.window.until};
 }
 
 } // namespace pp::bank::chain

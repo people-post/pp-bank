@@ -91,12 +91,16 @@ challenge answered) and the pieces above, which run only on the primary.
   the bank sends those same bytes again until one is in a block (a later copy is refused as a duplicate: done, once),
   and counts it dead once its window's last slot is past without it. Only then does it build another. On start and on
   a takeover, the follower reads to the tip before any record is built.
-- **A record's id, window and fee, exactly.** The id is the first 8 bytes, big-endian, of SHA-256 over `pp-bank record
-  v1`, a byte naming the kind (1 commit, 2 return, 3 payout, 4 answer, 5 rent) and the object's numbers, each 8 bytes
-  big-endian: the series and the period; the vault and the deposit; the vault and the debit's journal position; the
-  challenge; the account and the period. An id of 0 (which asks the chain for none) is 1. The window opens a minute
-  before the bank's clock and lasts the network's `maxValidationTimespanSeconds`; the fee is pp-ledger's
-  `minimumFeeFor` the record plus the method's cost (`programs.costOf`). Both from the chain's config as the genesis
+- **A record's id, window and fee, exactly.** The id is the engine's `recordId`: the first 8 bytes, big-endian, of
+  SHA-256 over `pp-bank/record-id/v1`, the kind's byte (1 commit, 2 return, 3 payout, 4 answer, 5 rent, 6 setup) and
+  the object as the engine's `Records.h` gives it for the kind (the period; the deposit's number; the debit; the
+  challenge's account; the account and the period; the account made), never 0. The window opens a minute before the
+  bank's clock and lasts the network's `maxValidationTimespanSeconds`; the fee is what a node asks of a program call
+  (pp-ledger's ProgramTxHandler): the size fee (`calculateSizeFee`) on its arguments and the effects the node fills in
+  when it runs it, plus the cost (`programs.costOf`) of every frame it runs, nested calls included, and the charge for
+  each account it makes. The effects aren't known before a node runs the call, so each adapter states the most its
+  method's can take (the storage writes the program's layout fixes, every number at full width), and the fee is priced
+  on that bound: a fee above the minimum is taken whole, never refused. Both from the chain's config as the genesis
   account proves it; with a change pending, the shorter window and the larger fee, so neither config refuses it. The
   records are built with pp-ledger's operation library (`programCall`, `sign`, `signedRecord`), signed by the ledger
   key, and packed as a node takes them; the adapters are the only code that names a program's method or arguments.

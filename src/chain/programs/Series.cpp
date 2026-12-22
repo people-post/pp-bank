@@ -16,8 +16,18 @@ CallRecord commitCall(uint64_t seriesId, const Commitment& c) {
   commit.lastSequence = c.lastSequence;
   commit.final = c.final;
   commit.deposits = c.deposits;
-  return CallRecord{RecordKind::Commit, {seriesId, c.period}, seriesId, ledger::program::BuiltIn::SERIES,
-                    series::M_COMMIT,   commit.encode()};
+  CallRecord call;
+  call.kind = engine::RecordKind::Commit;
+  call.object = engine::objectOf(c.period);
+  call.account = seriesId;
+  call.program = ledger::program::BuiltIn::SERIES;
+  call.method = series::M_COMMIT;
+  call.args = commit.encode();
+  // Its effects (pp-ledger WIRE_SCHEMA, the series): the kept commitment in the ring and the state's head (next, final,
+  // floor); the native deltas of the series and the signer; no nested call.
+  call.effectsBytes = effectsBound({{{"ring", series::Kept::BYTES}, {"state", 8 + 1 + 8}}, {}});
+  call.frames = {{ledger::program::BuiltIn::SERIES, series::M_COMMIT}};
+  return call;
 }
 
 Roe<Commitment> commitmentOf(const std::string& args) {

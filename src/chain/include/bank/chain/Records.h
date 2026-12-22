@@ -3,6 +3,8 @@
 
 #include "bank/chain/ChainView.h"
 
+#include "bank/engine/Records.h"
+
 #include "ledger/chain/Types.h"
 
 #include <cstdint>
@@ -11,19 +13,11 @@
 
 /**
  * The records the bank sends, built (projects/ledger DESIGN § 2, "A record's id, window and fee, exactly"): each a
- * program call by the bank's ledger account, its id derived from what it is for, its window and fee from the chain's
- * config as the genesis account proves it, signed by the ledger key and packed as a node takes it.
+ * program call by the bank's ledger account, its id the engine's (`engine::recordId`, from what it is for), its window
+ * and fee from the chain's config as the genesis account proves it, signed by the ledger key and packed as a node
+ * takes it. The engine journals the bytes before the first send (`engine::RecordEffect`).
  */
 namespace pp::bank::chain {
-
-/** What a record is for: a byte of its derived id. Never renumbered. */
-enum class RecordKind : uint8_t { Commit = 1, Return = 2, Payout = 3, Answer = 4, Rent = 5 };
-
-/**
- * The record's idempotency id: the first 8 bytes, big-endian, of SHA-256 over `pp-bank record v1`, the kind's byte
- * and `object`'s numbers, each 8 bytes big-endian; 0 (no id) is 1.
- */
-uint64_t recordId(RecordKind kind, const std::vector<uint64_t>& object);
 
 /** What the chain's config asks of a record, from the proven genesis account. */
 struct RecordRules {
@@ -43,18 +37,54 @@ struct LedgerSigner {
   std::string secretKey;
 };
 
-/** A program call to make: what it is for, and the call. */
+/** A program and one of its methods: a frame a call runs, which the chain charges its cost (`programs.costOf`). */
+struct Frame {
+  uint64_t program{0};
+  uint16_t method{0};
+};
+
+/**
+ * A program call to make: what it is for (the engine's kind and object), the call, and what its fee must cover. A node
+ * prices a call by its arguments and the effects it fills in when it runs it (pp-ledger's ProgramTxHandler: the size
+ * fee on both, plus each frame's cost), so the adapter that makes a call states the most its effects can take.
+ */
 struct CallRecord {
-  RecordKind kind{RecordKind::Commit};
-  std::vector<uint64_t> object;
+  engine::RecordKind kind{engine::RecordKind::Commit};
+  std::string object;
   uint64_t account{0};
   uint64_t program{0};
   uint16_t method{0};
   std::string args;
+  /** The packed ProgramEffects' bytes at most (`effectsBound`). */
+  size_t effectsBytes{0};
+  /** Every frame the call runs, its own first; nested calls after. */
+  std::vector<Frame> frames;
 };
 
-/** `call` by `signer`, its window opening a minute before `nowS`, signed and packed (ChainView::send's bytes). */
-Roe<std::string> buildRecord(const RecordRules& rules, const std::string& genesisHash, const LedgerSigner& signer,
+/** A storage write a call may make: its key, and the bytes it writes. */
+struct WriteBound {
+  std::string key;
+  size_t bytes{0};
+};
+
+/**
+ * The packed size of a call's effects at their largest, `accounts` the storage writes of each account it touches: each
+ * with a native delta and `held` as well, every number at full width.
+ */
+size_t effectsBound(const std::vector<std::vector<WriteBound>>& accounts);
+
+/** A record built: what the engine journals before its first send. */
+struct BuiltRecord {
+  /** Signed and packed: ChainView::send's bytes. */
+  std::string bytes;
+  /** engine::recordId(kind, object). */
+  uint64_t id{0};
+  /** Its window's end (Unix seconds). */
+  int64_t untilSec{0};
+};
+
+/** `call` by `signer`, its window opening a minute before `nowS`. */
+Roe<BuiltRecord> buildRecord(const RecordRules& rules, const std::string& genesisHash, const LedgerSigner& signer,
                              const CallRecord& call, int64_t nowS);
 
 } // namespace pp::bank::chain

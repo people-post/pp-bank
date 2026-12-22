@@ -9,6 +9,7 @@
 
 #include "crypto/MlDsa.h"
 #include "ledger/chain/RecordHandler.h"
+#include "ledger/chain/TxFees.h"
 #include "ledger/common/BinaryPack.hpp"
 #include "ledger/program/BuiltIn.h"
 #include "ledger/program/Series.h"
@@ -19,6 +20,7 @@
 using namespace pp;
 using namespace pp::bank::chain;
 using namespace pp::bank::chain::programs;
+namespace engine = pp::bank::engine;
 using pp::ledger::Ledger;
 using pp::ledger::program::BuiltIn;
 
@@ -80,12 +82,10 @@ Ledger::TxProgramCall callIn(const std::string& packed, const LedgerSigner& by) 
 
 } // namespace
 
-TEST(RecordsTest, AnIdIsDerivedFromWhatTheRecordIsFor) {
-  // Pinned: a record rebuilt by a restart or a standby must carry the same id as the first.
-  EXPECT_EQ(recordId(RecordKind::Return, {9, 3}), 4701642610961747432u);
-  EXPECT_EQ(recordId(RecordKind::Commit, {7, 4}), 6088357828904286594u);
-  EXPECT_NE(recordId(RecordKind::Return, {9, 3}), recordId(RecordKind::Payout, {9, 3})) << "kinds never collide";
-  EXPECT_NE(recordId(RecordKind::Return, {9, 3}), recordId(RecordKind::Return, {9, 4}));
+TEST(RecordsTest, AnIdIsTheEnginesPinned) {
+  // A record rebuilt by a restart or a standby, or by a later build, carries the first one's id.
+  EXPECT_EQ(engine::recordId(engine::RecordKind::Return, engine::objectOf(3)), 17289248717461374122u);
+  EXPECT_EQ(engine::recordId(engine::RecordKind::Commit, engine::objectOf(4)), 9146513173496708450u);
 }
 
 TEST(RecordsTest, TheRulesComeFromTheProvenConfigTheStricterWithAChangePending) {
@@ -108,52 +108,69 @@ TEST(RecordsTest, AReturnIsBuiltSignedAndReadBack) {
   const auto rules = recordRulesOf(genesisOf(configWith(3600, RETURN_COST))).value();
   const LedgerSigner by = signer();
   const CallRecord call = returnCall(VAULT_ID, DepositReturn{3, 400});
-  auto packed = buildRecord(rules, std::string(32, '\x01'), by, call, NOW_S);
-  ASSERT_TRUE(packed) << packed.error().message;
+  auto built = buildRecord(rules, std::string(32, '\x01'), by, call, NOW_S);
+  ASSERT_TRUE(built) << built.error().message;
 
-  const Ledger::TxProgramCall tx = callIn(packed.value(), by);
+  const Ledger::TxProgramCall tx = callIn(built.value().bytes, by);
   EXPECT_EQ(tx.fromWalletId, by.account);
   EXPECT_EQ(tx.toWalletId, VAULT_ID);
   EXPECT_EQ(tx.method, ledger::program::vault::M_RETURN);
   EXPECT_EQ(tx.amount, 0u);
   EXPECT_EQ(returnOf(tx.meta).value(), (DepositReturn{3, 400}));
-  EXPECT_EQ(tx.idempotentId, recordId(RecordKind::Return, {VAULT_ID, 3}));
+  EXPECT_EQ(tx.idempotentId, engine::recordId(engine::RecordKind::Return, engine::objectOf(3)));
+  EXPECT_EQ(built.value().id, tx.idempotentId);
   EXPECT_EQ(tx.validationTsMin, NOW_S - 60);
   EXPECT_EQ(tx.validationTsMax, NOW_S - 60 + 3600);
+  EXPECT_EQ(built.value().untilSec, tx.validationTsMax) << "what the engine journals as the window's end";
 
-  Ledger::TxProgramCall unpriced = tx;
-  unpriced.fee = 0;
-  const auto size = ledger::minimumFeeFor(rules.configs.at(0), Ledger::TypedTx(unpriced));
+  const auto size = ledger::chain_tx::calculateSizeFee(rules.configs.at(0), tx.meta.size() + call.effectsBytes);
   ASSERT_TRUE(size);
-  EXPECT_EQ(tx.fee, size.value() + RETURN_COST) << "the size fee and the method's cost";
+  EXPECT_EQ(tx.fee, size.value() + RETURN_COST) << "the size fee on the arguments and the effects, and the cost";
 }
 
 TEST(RecordsTest, WithAChangePendingTheFeeIsTheLarger) {
   const auto rules = recordRulesOf(genesisOf(configWith(3600, RETURN_COST), configWith(3600, 50))).value();
   const LedgerSigner by = signer();
-  auto packed = buildRecord(rules, std::string(32, '\x01'), by, returnCall(VAULT_ID, DepositReturn{3, 400}), NOW_S);
-  ASSERT_TRUE(packed) << packed.error().message;
-  Ledger::TxProgramCall tx = callIn(packed.value(), by);
-  const uint64_t fee = tx.fee;
-  tx.fee = 0;
-  EXPECT_EQ(fee, ledger::minimumFeeFor(rules.configs.at(1), Ledger::TypedTx(tx)).value() + 50);
+  auto built = buildRecord(rules, std::string(32, '\x01'), by, returnCall(VAULT_ID, DepositReturn{3, 400}), NOW_S);
+  ASSERT_TRUE(built) << built.error().message;
+  const Ledger::TxProgramCall tx = callIn(built.value().bytes, by);
+  const auto call = returnCall(VAULT_ID, DepositReturn{3, 400});
+  EXPECT_EQ(tx.fee,
+            ledger::chain_tx::calculateSizeFee(rules.configs.at(1), tx.meta.size() + call.effectsBytes).value() + 50);
 }
 
 TEST(RecordsTest, ACommitmentIsBuiltForItsPeriodAndReadBack) {
   const auto rules = recordRulesOf(genesisOf(configWith(3600, RETURN_COST))).value();
   const LedgerSigner by = signer();
   const Commitment c{4, std::string(32, '\x7e'), 12'345, 3, 17, false, 6};
-  auto packed = buildRecord(rules, std::string(32, '\x01'), by, commitCall(SERIES_ID, c), NOW_S);
-  ASSERT_TRUE(packed) << packed.error().message;
+  auto built = buildRecord(rules, std::string(32, '\x01'), by, commitCall(SERIES_ID, c), NOW_S);
+  ASSERT_TRUE(built) << built.error().message;
 
-  const Ledger::TxProgramCall tx = callIn(packed.value(), by);
+  const Ledger::TxProgramCall tx = callIn(built.value().bytes, by);
   EXPECT_EQ(tx.toWalletId, SERIES_ID);
   EXPECT_EQ(tx.method, ledger::program::series::M_COMMIT);
   EXPECT_EQ(commitmentOf(tx.meta).value(), c);
-  EXPECT_EQ(tx.idempotentId, recordId(RecordKind::Commit, {SERIES_ID, 4}));
+  EXPECT_EQ(tx.idempotentId, engine::recordId(engine::RecordKind::Commit, engine::objectOf(4)));
   auto decoded = ledger::program::series::Commit::decode(tx.meta);
   ASSERT_TRUE(decoded);
   EXPECT_EQ(decoded.value().period, 4u) << "the period it commits, which the series checks is the one due (PG049)";
+}
+
+TEST(RecordsTest, AReturnsEffectsFitItsBound) {
+  // What a node fills in for a return (pp-ledger WIRE_SCHEMA, the vault): the deposit, the payout and the state written,
+  // the vault's balance and `held` after.
+  namespace vault = ledger::program::vault;
+  Ledger::ProgramEffects effects;
+  Ledger::ProgramEffects::Account v;
+  v.id = 1'000'000'000;
+  v.deltas[0] = -1'000'000'000'000;
+  v.held = 5'000'000'000'000;
+  v.writes = {{"deposits", 1'000 * vault::Deposit::BYTES, std::string(vault::Deposit::BYTES, '\x11')},
+              {"payouts", 1'000 * vault::Payout::BYTES, std::string(vault::Payout::BYTES, '\x22')},
+              {"state", 0, std::string(vault::State::BYTES, '\x33')}};
+  effects.accounts.push_back(v);
+  EXPECT_LE(ledger::utl::binaryPack(effects).size(), returnCall(VAULT_ID, DepositReturn{3, 400}).effectsBytes);
+  EXPECT_GT(returnCall(VAULT_ID, DepositReturn{3, 400}).effectsBytes, 64u + 65u + 25u);
 }
 
 TEST(RecordsTest, AdaptersRefuseOtherBytes) {
