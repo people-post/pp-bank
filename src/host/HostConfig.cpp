@@ -200,8 +200,8 @@ Roe<void> readBook(const Object& file, BookSettings& book) {
   }
   const Object& b = *found.value();
   if (auto known = onlyKnown(b,
-                             {"series", "vault", "cap", "least_deposit", "fees", "start_slot", "period_slots",
-                              "deadline_slots", "grace_slots", "genesis_ms", "slot_ms", "provider"},
+                             {"series", "vault", "cap", "least_deposit", "open_refs", "fees", "start_slot",
+                              "period_slots", "deadline_slots", "grace_slots", "genesis_ms", "slot_ms", "provider"},
                              "book");
       !known) {
     return known;
@@ -212,6 +212,7 @@ Roe<void> readBook(const Object& file, BookSettings& book) {
                                                                 {"vault", &book.vault},
                                                                 {"cap", &book.cap},
                                                                 {"least_deposit", &book.leastDeposit},
+                                                                {"open_refs", &book.openRefs},
                                                                 {"start_slot", &book.startSlot},
                                                                 {"period_slots", &book.periodSlots},
                                                                 {"deadline_slots", &book.deadlineSlots},
@@ -379,6 +380,9 @@ Roe<void> checkHostConfig(const HostConfig& config) {
   }
   if (book.periodSlots == 0 || book.clock.slotMs == 0) {
     return Error("config: book.period_slots and book.slot_ms are above 0");
+  }
+  if (book.openRefs == 0) {
+    return Error("config: book.open_refs is above 0");
   }
   if (!config.http.base.empty() && (config.http.base.front() != '/' || config.http.base.back() == '/')) {
     return Error("config: http.base starts with `/` and doesn't end with one");

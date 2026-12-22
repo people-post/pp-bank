@@ -39,6 +39,7 @@ phase 3 reads the periods from the ledger instead.
 | `tick_ms` | How often the releases signed ahead are applied without a call. | 1000 |
 | `book.series`, `book.vault` | The series' and the vault's ledger account numbers. Required. | |
 | `book.cap`, `book.least_deposit`, `book.fees` | The limits `describe` states (policy, not API); amounts as numbers or decimal text. A call not in `fees` takes none. | 0 |
+| `book.open_refs` | The deposit references an account may hold handed out and not yet credited; at it, `deposit_ref` hands back the oldest open one (`describe` states it). Above 0. | 4 |
 | `book.start_slot`, `book.period_slots`, `book.deadline_slots`, `book.grace_slots` | The series' terms, in the network's slots; `period_slots` above 0. They must equal the series' terms on the ledger exactly: nothing checks them until phase 3 reads them from there, and a difference makes every period wrong. | 0 |
 | `book.genesis_ms`, `book.slot_ms` | Where slot 0 starts (Unix ms) and each slot's length; `slot_ms` above 0. | 0 |
 | `book.provider` | The bank's provider, or empty. | empty |

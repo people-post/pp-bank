@@ -207,7 +207,8 @@ Roe<std::unique_ptr<engine::Bank>> openBank(const HostConfig& config, const Data
       s.cap,
       contract::AccountId::ofKey(std::string(account->public_key.begin(), account->public_key.end())),
       contract::accountState(seeds.account, s.series, 0),
-      0};
+      0,
+      s.openRefs};
 
   engine::BankConfig bank;
   bank.audience = audience.value();

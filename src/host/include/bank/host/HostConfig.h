@@ -28,6 +28,8 @@ struct BookSettings {
   /** No account loads past it (BA019: deposits only). */
   uint64_t cap{0};
   uint64_t leastDeposit{0};
+  /** Deposit references an account may hold open (CALLS `deposit_ref`); above 0. */
+  uint64_t openRefs{4};
   std::map<contract::CallName, uint64_t> fees;
   /** The series' periods, in the network's slots, and the slots in time. Phase 3 reads them from the ledger. */
   uint64_t startSlot{0};

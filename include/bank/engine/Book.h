@@ -39,6 +39,8 @@ struct BookConfig {
   std::string bankState;
   /** The period the bank's own leaf opens in. */
   uint64_t openPeriod{0};
+  /** How many deposit references an account may hold open and unused (CALLS `deposit_ref`, `describe`'s). */
+  uint64_t openRefs{4};
 
   uint64_t feeOf(contract::CallName call) const;
 };
@@ -139,7 +141,32 @@ struct SettledEffect {
   bool operator==(const SettledEffect&) const = default;
 };
 
-using Effect = std::variant<OpenEffect, EntryEffect, RecordEffect, SettledEffect>;
+/** A deposit reference handed out, with its account and the nonce it opens with (CALLS `deposit_ref`). */
+struct RefEffect {
+  contract::AccountId account;
+  std::string nonce;
+  /** `depositReference(account, nonce)`. */
+  std::string reference;
+
+  bool operator==(const RefEffect&) const = default;
+};
+
+using Effect = std::variant<OpenEffect, EntryEffect, RecordEffect, SettledEffect, RefEffect>;
+
+/** A deposit reference the bank keeps: only its account can open it, so a deposit is credited by it. */
+struct DepositRef {
+  contract::AccountId account;
+  std::string nonce;
+  /** A deposit was credited under it: it no longer counts as open. */
+  bool used{false};
+};
+
+/** What `deposit_ref` answers: a reference and the nonce it opens with, and the reference to keep, if a new one. */
+struct RefChoice {
+  std::string reference;
+  std::string nonce;
+  std::optional<RefEffect> keep;
+};
 
 /** A refusal, and for `stale_debit` what to sign over: the period, the leaf's amount, `debited` and `lastAuth` now. */
 struct Refused : RoeErrorBase {
@@ -207,6 +234,8 @@ public:
   /** The journal's last `seq` (0 before the first) and its hash (zeros before the first). */
   uint64_t headSeq() const { return headSeq_; }
   const std::string& headHash() const { return headHash_; }
+  /** The deposit reference `reference` handed out, or nothing. */
+  const DepositRef* depositRef(const std::string& reference) const;
   /** The records sent and not yet settled, by id. */
   const std::map<uint64_t, RecordEffect>& pendingRecords() const { return pending_; }
   /** The height the record of `id` was included at, or nothing. */
@@ -248,6 +277,11 @@ public:
   /** The holds with a release signed ahead still alive. */
   std::vector<uint64_t> holdsWithReleaseAhead() const;
   /**
+   * `deposit_ref` for `nonce` (CALLS): the reference it gave before, a new one to keep while the account holds fewer
+   * than `openRefs` open, else the account's oldest open one with its own nonce.
+   */
+  RefChoice decideRef(const contract::AccountId& id, const std::string& nonce) const;
+  /**
    * A record to send for `kind` and `object`: refused while one with its id is pending, or once one is in a block
    * (its thing is done); after a dead one, a new one may go.
    */
@@ -286,6 +320,9 @@ private:
   std::map<std::string, std::vector<uint64_t>> entriesOf_;
   uint64_t headSeq_{0};
   std::string headHash_;
+  std::map<std::string, DepositRef> refs_;
+  /** Raw Account ID → its references, in the order handed out. */
+  std::map<std::string, std::vector<std::string>> refsOf_;
   std::map<uint64_t, RecordEffect> pending_;
   /** Record id → the height it was included at. */
   std::map<uint64_t, uint64_t> included_;

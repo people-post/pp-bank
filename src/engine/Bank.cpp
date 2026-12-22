@@ -105,6 +105,7 @@ Answer Bank::describe() const {
   }
   out.set("fees", common::ObjectValue(std::move(fees)));
   out.set("least_deposit", decimal(config_.leastDeposit));
+  out.set("open_refs", decimal(book_.config().openRefs));
   out.set("provider", config_.provider);
   return ok(out);
 }
@@ -192,9 +193,18 @@ Answer Bank::signedCall(CallName name, std::string_view body, int64_t nowMs) {
     }
     case CallName::DepositRef: {
       const auto& f = std::get<contract::DepositRefFields>(call.fields);
+      // Kept before it is answered: only the account can open a reference, so a deposit is credited by it.
+      auto choice = book_.decideRef(call.account, f.refNonce);
+      if (choice.keep) {
+        if (auto written = journal_->append(*choice.keep); !written) {
+          return refusal(Refusal::Busy, written.error().message);
+        }
+        book_.apply(*choice.keep);
+      }
       common::Object out;
       out.set("vault", decimal(book_.config().vault));
-      out.set("reference", base64Url(ledger::program::owned::depositReference(call.account.bytes(), f.refNonce)));
+      out.set("reference", base64Url(choice.reference));
+      out.set("ref_nonce", base64Url(choice.nonce));
       return ok(out);
     }
     case CallName::Proof:

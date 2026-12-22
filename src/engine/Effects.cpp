@@ -16,6 +16,7 @@ constexpr uint8_t KIND_OPEN = 1;
 constexpr uint8_t KIND_ENTRY = 2;
 constexpr uint8_t KIND_RECORD = 3;
 constexpr uint8_t KIND_SETTLED = 4;
+constexpr uint8_t KIND_REF = 5;
 /** Every field the effects hold is far below this. */
 constexpr uint64_t MAX_FIELD = uint64_t{1} << 20;
 
@@ -52,6 +53,10 @@ std::string encodeEffect(const Effect& effect) {
   if (const auto* record = std::get_if<RecordEffect>(&effect)) {
     w.u8(KIND_RECORD).u8(static_cast<uint8_t>(record->kind)).lenBytes(record->object).u64(record->id);
     w.lenBytes(record->bytes).u64(static_cast<uint64_t>(record->untilSec));
+    return w.take();
+  }
+  if (const auto* ref = std::get_if<RefEffect>(&effect)) {
+    w.u8(KIND_REF).lenBytes(ref->account.bytes()).lenBytes(ref->nonce).lenBytes(ref->reference);
     return w.take();
   }
   if (const auto* settled = std::get_if<SettledEffect>(&effect)) {
@@ -113,6 +118,16 @@ ResultOrError<Effect, RoeErrorBase> decodeEffect(std::string_view bytes) {
     }
     return Effect(RecordEffect{static_cast<RecordKind>(recordKind), std::move(object), id, std::move(bytes),
                                static_cast<int64_t>(until)});
+  }
+  if (kind == KIND_REF) {
+    auto account = requiredAccount(r, ok);
+    auto nonce = r.lenBytes(32);
+    auto reference = r.lenBytes(32);
+    if (!ok || !r.done() || nonce.size() != 32 ||
+        reference != ledger::program::owned::depositReference(account.bytes(), nonce)) {
+      return refused("not a reference handed out");
+    }
+    return Effect(RefEffect{std::move(account), std::move(nonce), std::move(reference)});
   }
   if (kind == KIND_SETTLED) {
     const auto id = r.u64();

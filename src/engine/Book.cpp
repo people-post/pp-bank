@@ -608,6 +608,34 @@ std::vector<uint64_t> Book::holdsWithReleaseAhead() const {
   return out;
 }
 
+const DepositRef* Book::depositRef(const std::string& reference) const {
+  const auto it = refs_.find(reference);
+  return it == refs_.end() ? nullptr : &it->second;
+}
+
+RefChoice Book::decideRef(const contract::AccountId& id, const std::string& nonce) const {
+  std::string reference = ledger::program::owned::depositReference(id.bytes(), nonce);
+  if (const DepositRef* known = depositRef(reference); known != nullptr && known->account == id) {
+    return {std::move(reference), nonce, std::nullopt};
+  }
+  std::optional<std::string> oldestOpen;
+  uint64_t open = 0;
+  if (const auto it = refsOf_.find(id.bytes()); it != refsOf_.end()) {
+    for (const auto& r : it->second) {
+      if (!refs_.at(r).used) {
+        ++open;
+        if (!oldestOpen) {
+          oldestOpen = r;
+        }
+      }
+    }
+  }
+  if (open >= config_.openRefs && oldestOpen) {
+    return {*oldestOpen, refs_.at(*oldestOpen).nonce, std::nullopt};
+  }
+  return {reference, nonce, RefEffect{id, nonce, reference}};
+}
+
 std::optional<uint64_t> Book::includedAt(uint64_t id) const {
   const auto it = included_.find(id);
   return it == included_.end() ? std::nullopt : std::optional<uint64_t>(it->second);
@@ -637,6 +665,12 @@ ResultOrError<SettledEffect, RoeErrorBase> Book::decideSettled(uint64_t id, Sett
 }
 
 void Book::apply(const Effect& effect) {
+  if (const auto* ref = std::get_if<RefEffect>(&effect)) {
+    if (refs_.emplace(ref->reference, DepositRef{ref->account, ref->nonce, false}).second) {
+      refsOf_[ref->account.bytes()].push_back(ref->reference);
+    }
+    return;
+  }
   if (const auto* record = std::get_if<RecordEffect>(&effect)) {
     pending_.emplace(record->id, *record);
     return;

@@ -14,6 +14,7 @@ using namespace pp;
 using namespace pp::bank::engine;
 using namespace pp::bank::engine::test_bank;
 using pp::bank::contract::base64Url;
+using pp::bank::contract::DepositRefFields;
 using pp::bank::contract::fromBase64Url;
 using pp::bank::contract::OpenFields;
 using pp::bank::contract::TransferFields;
@@ -109,6 +110,20 @@ TEST_F(BankTest, DescribeAndOpen) {
   EXPECT_EQ(again.getString("period"), "0");
   EXPECT_EQ(error(send(alice, OpenFields{typed(alice), filled('\x39'), ""})), "key_reused");
   EXPECT_EQ(bank->handle("settle", "{}", NOW).status, 400);
+}
+
+TEST_F(BankTest, ADepositReferenceIsKeptAcrossAStart) {
+  EXPECT_EQ(json(bank->handle("describe", "{}", NOW)).getString("open_refs"), "4");
+  const auto answer = send(alice, DepositRefFields{filled('\x61')});
+  ASSERT_EQ(answer.status, 200) << answer.json;
+  const auto r = json(answer);
+  EXPECT_EQ(r.getString("vault"), "9");
+  EXPECT_EQ(fromBase64Url(*r.getString("ref_nonce")), filled('\x61'));
+  EXPECT_EQ(fromBase64Url(*r.getString("reference")), owned::depositReference(alice.id.bytes(), filled('\x61')));
+
+  ASSERT_NO_FATAL_FAILURE(reopen());
+  ASSERT_NE(bank->book().depositRef(*fromBase64Url(*r.getString("reference"))), nullptr) << "journaled";
+  EXPECT_EQ(json(send(alice, DepositRefFields{filled('\x61')})).getString("reference"), r.getString("reference"));
 }
 
 TEST_F(BankTest, ATransferAnswersAReceiptTheCallerChecks) {
