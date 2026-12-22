@@ -227,6 +227,15 @@ struct ClosedPeriod {
   std::vector<Statement> statements;
   /** Not empty when a leaf had moved past the period at its close: no tree can be built, a stop. */
   std::string fault;
+  /** Its tree's root, total and depth (PeriodTree), taken once at the close; none when no tree builds. */
+  struct Root {
+    std::string hash;
+    uint64_t total{0};
+    uint8_t depth{0};
+
+    bool operator==(const Root&) const = default;
+  };
+  std::optional<Root> root;
 };
 
 /** A deposit's return the bank owes (projects/ledger DESIGN § 2): down to `keep`, what it credited (PG050). */
@@ -356,6 +365,8 @@ public:
 
   const BookConfig& config() const { return config_; }
   const Periods& periods() const { return periods_; }
+  /** How many periods the series keeps its commitments for: its terms' `kept`, or the most a series keeps for none. */
+  uint64_t kept() const;
 
   // Reads.
   const Account* account(const contract::AccountId& id) const;

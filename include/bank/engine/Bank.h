@@ -94,6 +94,8 @@ private:
       : config_(std::move(config)), book_(std::move(book)), journal_(std::move(journal)) {}
 
   Answer describe() const;
+  /** `anchors`: the series' kept commitments the bank's journal holds in a final block, newest first. */
+  Answer anchors() const;
   Answer signedCall(contract::CallName name, std::string_view body, int64_t nowMs);
   Answer entryCall(const contract::SignedCall& call, int64_t nowMs);
   /** Signs each leg's statement with the receipt key. */

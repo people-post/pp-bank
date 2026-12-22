@@ -205,6 +205,31 @@ TEST_F(AnchorTest, InABlockWithTheBanksRootItSettles) {
   EXPECT_TRUE(settled.sent.empty());
 }
 
+TEST_F(AnchorTest, AnchorsListTheCommitmentsInAFinalBlock) {
+  const auto anchors = [&] {
+    const auto answer = bank->handle("anchors", "{}", IN_1);
+    EXPECT_EQ(answer.status, 200);
+    return common::ParseObject(answer.json).value().getArray("anchors")->elements;
+  };
+  ASSERT_NO_FATAL_FAILURE(closeZero());
+  const auto first = step();
+  ASSERT_TRUE(first.built.commitment);
+  EXPECT_TRUE(anchors().empty()) << "sent, not in a block yet";
+
+  seriesAt(1, {keptFor(*first.built.commitment, 160)}, 170);
+  step();
+  const auto listed = anchors();
+  ASSERT_EQ(listed.size(), 1u);
+  const common::Object& a = *std::get<std::shared_ptr<common::Object>>(listed[0]);
+  EXPECT_EQ(a.getString("period"), "0");
+  EXPECT_EQ(pp::bank::contract::fromBase64Url(*a.getString("root")), first.built.commitment->root);
+  EXPECT_EQ(a.getString("total"), "700");
+  EXPECT_EQ(a.getString("depth"), std::to_string(first.built.commitment->depth));
+  EXPECT_EQ(a.getString("last_sequence"), std::to_string(first.built.commitment->lastSequence));
+  EXPECT_EQ(a.getString("deposits"), "1");
+  EXPECT_EQ(a.getIf<bool>("final"), false);
+}
+
 TEST_F(AnchorTest, AnAccountsProofOfACommittedPeriodRebuildsToItsRoot) {
   using pp::bank::contract::fromBase64Url;
   using pp::bank::contract::ProofFields;

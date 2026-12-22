@@ -6,7 +6,6 @@
 
 #include "common/ValueJson.h"
 #include "ledger/program/Owner.h"
-#include "ledger/program/Series.h"
 
 namespace pp::bank::engine {
 
@@ -38,6 +37,18 @@ bool partyTo(const Book& book, const LegEffect& leg, const AccountId& account) {
   return false;
 }
 
+/** A committed period as `anchors` and `proof` show it. */
+common::Object commitmentOf(const Book& book, uint64_t period, const ClosedPeriod& closed) {
+  common::Object out;
+  out.set("period", decimal(period));
+  out.set("root", base64Url(closed.root->hash));
+  out.set("total", decimal(closed.root->total));
+  out.set("depth", decimal(closed.root->depth));
+  out.set("last_sequence", decimal(closed.lastSequence));
+  out.set("deposits", decimal(book.closedDeposits(period).value_or(0)));
+  return out;
+}
+
 /**
  * `proof` (pp-specs contracts/bank CALLS, FORMATS § 6): each of `account`'s leaves in `period`'s committed tree, its own
  * and each hold it is party to, opened with its path, and the commitment. Only a commitment in a final block counts: a
@@ -48,9 +59,7 @@ Answer proofOf(const Book& book, const AccountId& account, uint64_t period) {
   if (!book.config().closesByChain) {
     return refusal(Refusal::Unsupported, "proof: the bank commits to no ledger");
   }
-  const uint64_t kept =
-      book.periods().terms().kept == 0 ? ledger::program::series::Params::MAX_KEPT : book.periods().terms().kept;
-  if (book.lastClosed() && period + kept <= *book.lastClosed()) {
+  if (book.lastClosed() && period + book.kept() <= *book.lastClosed()) {
     return refusal(Refusal::InvalidRequest, what + " is no longer kept");
   }
   if (!book.includedAt(recordId(RecordKind::Commit, objectOf(period)))) {
@@ -61,8 +70,8 @@ Answer proofOf(const Book& book, const AccountId& account, uint64_t period) {
     return refusal(Refusal::InvalidRequest, what + " is no longer kept");
   }
   auto tree = periodTree(*closed);
-  if (!tree) {
-    return refusal(Refusal::Busy, what + ": " + tree.error().message);
+  if (!tree || !closed->root) {
+    return refusal(Refusal::Busy, what + ": its tree doesn't build");
   }
   std::vector<common::Value> leaves;
   for (const OwnedLeaf& leaf : closed->leaves) {
@@ -92,17 +101,9 @@ Answer proofOf(const Book& book, const AccountId& account, uint64_t period) {
     out.set("path", base64Url(tree.value().path(*index).encode()));
     leaves.push_back(common::ObjectValue(std::move(out)));
   }
-  const ledger::program::Node& root = tree.value().root();
-  common::Object commitment;
-  commitment.set("period", decimal(period));
-  commitment.set("root", base64Url(root.hash));
-  commitment.set("total", decimal(root.sum));
-  commitment.set("depth", decimal(tree.value().depth()));
-  commitment.set("last_sequence", decimal(closed->lastSequence));
-  commitment.set("deposits", decimal(book.closedDeposits(period).value_or(0)));
   common::Object out;
   out.set("leaves", common::Object::array(std::move(leaves)));
-  out.set("commitment", std::move(commitment));
+  out.set("commitment", commitmentOf(book, period, *closed));
   return ok(out);
 }
 
@@ -134,6 +135,27 @@ ResultOrError<std::unique_ptr<Bank>, RoeErrorBase> Bank::open(BankConfig config,
   return std::unique_ptr<Bank>(new Bank(std::move(config), std::move(book), std::move(journal)));
 }
 
+Answer Bank::anchors() const {
+  // Newest first: each closed period whose commitment is in a final block, the bank's root (the anchor checked it).
+  std::vector<common::Value> out;
+  const auto last = book_.lastClosed();
+  for (uint64_t back = 0; last && back < book_.kept() && back <= *last; ++back) {
+    const uint64_t p = *last - back;
+    const auto closed = book_.closedPeriod(p);
+    if (!closed) {
+      break;
+    }
+    if (closed->root && book_.includedAt(recordId(RecordKind::Commit, objectOf(p)))) {
+      common::Object anchor = commitmentOf(book_, p, *closed);
+      anchor.set("final", false);
+      out.push_back(common::ObjectValue(std::move(anchor)));
+    }
+  }
+  common::Object body;
+  body.set("anchors", common::Object::array(std::move(out)));
+  return ok(body);
+}
+
 Answer Bank::handle(std::string_view call, std::string_view body, int64_t nowMs) {
   const auto name = contract::callNamed(call);
   if (!name) {
@@ -142,11 +164,8 @@ Answer Bank::handle(std::string_view call, std::string_view body, int64_t nowMs)
   switch (*name) {
     case CallName::Describe:
       return describe();
-    case CallName::Anchors: {
-      common::Object out;
-      out.set("anchors", common::Object::array({}));
-      return ok(out);
-    }
+    case CallName::Anchors:
+      return anchors();
     case CallName::Watch:
       // Amp's alone: the host keeps its channel.
       return refusal(Refusal::Unsupported, "watch: Amp only");

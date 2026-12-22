@@ -241,11 +241,13 @@ challenge answered) and the pieces above, which run only on the primary.
 - **Periods from the chain.** In phase 3 the series' terms (`startSlot`, `periodSlots`, deadline, grace) are read from
   the series on the ledger, not the configuration; the configuration's `book.*` must equal them, and `--check` says
   when they don't.
-- **An account's proof.** `proof` answers from the closed period's tree, rebuilt from the book (the same function the
-  anchor and the answers use), once the period's commitment is journaled in a final block: each of the caller's leaves
-  (its own, a retired one of its chain, each hold it is party to) opened with its path, and the commitment. A period
-  not committed yet is `busy`; one no longer kept (past the series' `kept`) is `invalid_request`, as a client asks
-  only for periods `anchors` lists; a bank bound to no ledger answers `unsupported`.
+- **An account's proof, and the anchors.** `proof` answers from the closed period's tree, rebuilt from the book (the
+  same function the anchor and the answers use), once the period's commitment is journaled in a final block: each of
+  the caller's leaves (its own, a retired one of its chain, each hold it is party to) opened with its path, and the
+  commitment. A period not committed yet is `busy`; one no longer kept (past the series' `kept`) is `invalid_request`,
+  as a client asks only for periods `anchors` lists; a bank bound to no ledger answers `unsupported`. `anchors` lists,
+  newest first, the kept periods whose commitment is in a final block, each root taken once at the period's close: the
+  anchor settles one only with the bank's root, so they are the series' own, which a client checks on the ledger.
 
 ## 3. The hard cases
 

@@ -1,5 +1,7 @@
 #include "bank/engine/Book.h"
 
+#include "bank/engine/PeriodTree.h"
+
 #include "bank/contract/Encoding.h"
 #include "bank/contract/Receipt.h"
 
@@ -740,7 +742,7 @@ ClosedPeriod Book::takePeriod(uint64_t p) const {
   // An emptied leaf (a hold's, or one an account moved away from) stays while the series keeps the period of its last
   // statement: a `holds` challenge of that statement may target any later kept period, and only the leaf, at 0, with
   // its `debited`, answers it (no later statement names it).
-  const uint64_t kept = periods_.terms().kept == 0 ? ledger::program::series::Params::MAX_KEPT : periods_.terms().kept;
+  const uint64_t kept = this->kept();
   const auto stays = [&](const OwnedLeaf& leaf) { return leaf.amount() > 0 || p < leaf.period() + kept; };
   for (const auto& [seq, h] : holds_) {
     if (stays(h.leaf)) {
@@ -756,6 +758,10 @@ ClosedPeriod Book::takePeriod(uint64_t p) const {
   std::sort(out.leaves.begin(), out.leaves.end(),
             [](const OwnedLeaf& a, const OwnedLeaf& b) { return a.key() < b.key(); });
   return out;
+}
+
+uint64_t Book::kept() const {
+  return periods_.terms().kept == 0 ? ledger::program::series::Params::MAX_KEPT : periods_.terms().kept;
 }
 
 std::shared_ptr<const ClosedPeriod> Book::closedPeriod(uint64_t period) const {
@@ -840,7 +846,13 @@ void Book::apply(const Effect& effect) {
   if (const auto* close = std::get_if<CloseEffect>(&effect)) {
     lastClosed_ = close->period;
     closed_[close->period] = close->deposits;
-    closedPeriods_[close->period] = std::make_shared<const ClosedPeriod>(takePeriod(close->period));
+    ClosedPeriod taken = takePeriod(close->period);
+    if (taken.fault.empty()) {
+      if (auto tree = periodTree(taken)) {
+        taken.root = ClosedPeriod::Root{tree->root().hash, tree->root().sum, tree->depth()};
+      }
+    }
+    closedPeriods_[close->period] = std::make_shared<const ClosedPeriod>(std::move(taken));
     statements_.clear();
     // The most a series keeps (pp-ledger series::Params::MAX_KEPT): older trees are no longer asked of.
     while (closedPeriods_.size() > 1024) {
@@ -902,8 +914,7 @@ void Book::apply(const Effect& effect) {
   const auto seq = e.entry.seq;
   const auto entryHash = e.entry.hash();
   {
-    const uint64_t kept =
-        periods_.terms().kept == 0 ? ledger::program::series::Params::MAX_KEPT : periods_.terms().kept;
+    const uint64_t kept = this->kept();
     std::erase_if(retired_, [&](const OwnedLeaf& leaf) { return leaf.period() + kept <= e.period; });
   }
   if (e.newHold) {
