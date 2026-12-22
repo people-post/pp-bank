@@ -2,9 +2,11 @@
 
 #include "bank/contract/Encoding.h"
 #include "bank/contract/Receipt.h"
+#include "bank/engine/PeriodTree.h"
 
 #include "common/ValueJson.h"
 #include "ledger/program/Owner.h"
+#include "ledger/program/Series.h"
 
 namespace pp::bank::engine {
 
@@ -34,6 +36,74 @@ bool partyTo(const Book& book, const LegEffect& leg, const AccountId& account) {
     return h && (h->terms.payer == account || h->terms.payee == account);
   }
   return false;
+}
+
+/**
+ * `proof` (pp-specs contracts/bank CALLS, FORMATS § 6): each of `account`'s leaves in `period`'s committed tree, its own
+ * and each hold it is party to, opened with its path, and the commitment. Only a commitment in a final block counts: a
+ * period not committed yet is `busy`, one no longer kept a request for nothing (`invalid_request`).
+ */
+Answer proofOf(const Book& book, const AccountId& account, uint64_t period) {
+  const std::string what = "proof: period " + std::to_string(period);
+  if (!book.config().closesByChain) {
+    return refusal(Refusal::Unsupported, "proof: the bank commits to no ledger");
+  }
+  const uint64_t kept =
+      book.periods().terms().kept == 0 ? ledger::program::series::Params::MAX_KEPT : book.periods().terms().kept;
+  if (book.lastClosed() && period + kept <= *book.lastClosed()) {
+    return refusal(Refusal::InvalidRequest, what + " is no longer kept");
+  }
+  if (!book.includedAt(recordId(RecordKind::Commit, objectOf(period)))) {
+    return refusal(Refusal::Busy, what + " is not committed yet");
+  }
+  const auto closed = book.closedPeriod(period);
+  if (!closed) {
+    return refusal(Refusal::InvalidRequest, what + " is no longer kept");
+  }
+  auto tree = periodTree(*closed);
+  if (!tree) {
+    return refusal(Refusal::Busy, what + ": " + tree.error().message);
+  }
+  std::vector<common::Value> leaves;
+  for (const OwnedLeaf& leaf : closed->leaves) {
+    if (leaf.ids().accountId != account.bytes() && leaf.ids().payerId != account.bytes()) {
+      continue;
+    }
+    const auto index = indexOf(tree.value(), leaf.key());
+    if (!index) {
+      continue;
+    }
+    std::vector<common::Value> credits;
+    for (const auto& [id, amount] : leaf.credits()) {
+      common::Object credit;
+      credit.set("id", base64Url(id));
+      credit.set("amount", decimal(amount));
+      credits.push_back(common::ObjectValue(std::move(credit)));
+    }
+    common::Object out;
+    out.set("key", base64Url(leaf.key()));
+    out.set("salt", base64Url(leaf.salt()));
+    out.set("amount", decimal(leaf.amount()));
+    out.set("debited", decimal(leaf.debited()));
+    out.set("last_auth", base64Url(leaf.lastAuth()));
+    out.set("credited_before", decimal(leaf.creditedBefore()));
+    out.set("content", base64Url(leaf.content()));
+    out.set("credits", common::Object::array(std::move(credits)));
+    out.set("path", base64Url(tree.value().path(*index).encode()));
+    leaves.push_back(common::ObjectValue(std::move(out)));
+  }
+  const ledger::program::Node& root = tree.value().root();
+  common::Object commitment;
+  commitment.set("period", decimal(period));
+  commitment.set("root", base64Url(root.hash));
+  commitment.set("total", decimal(root.sum));
+  commitment.set("depth", decimal(tree.value().depth()));
+  commitment.set("last_sequence", decimal(closed->lastSequence));
+  commitment.set("deposits", decimal(book.closedDeposits(period).value_or(0)));
+  common::Object out;
+  out.set("leaves", common::Object::array(std::move(leaves)));
+  out.set("commitment", std::move(commitment));
+  return ok(out);
 }
 
 } // namespace
@@ -211,8 +281,7 @@ Answer Bank::signedCall(CallName name, std::string_view body, int64_t nowMs) {
       return ok(out);
     }
     case CallName::Proof:
-      // Phase 3's, with the period's tree.
-      return refusal(Refusal::Unsupported, "proof: not yet");
+      return proofOf(book_, call.account, std::get<contract::ProofFields>(call.fields).period);
     default:
       return entryCall(call, nowMs);
   }

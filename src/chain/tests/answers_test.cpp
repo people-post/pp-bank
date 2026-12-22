@@ -11,6 +11,7 @@
 #include "bank/chain/programs/Challenge.h"
 #include "bank/contract/Calls.h"
 #include "bank/contract/Receipt.h"
+#include "bank/engine/PeriodTree.h"
 
 #include "crypto/MlDsa.h"
 #include "ledger/ledger/AccountIds.h"

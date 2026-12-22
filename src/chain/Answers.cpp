@@ -1,10 +1,10 @@
 #include "bank/chain/Answers.h"
 
-#include "bank/chain/Anchor.h"
 #include "bank/chain/Proven.h"
 #include "bank/chain/programs/Challenge.h"
 
 #include "bank/contract/Receipt.h"
+#include "bank/engine/PeriodTree.h"
 
 #include "ledger/ledger/AccountIds.h"
 #include "ledger/program/BuiltIn.h"
@@ -18,6 +18,7 @@ namespace challenge = ledger::program::challenge;
 namespace series = ledger::program::series;
 namespace bond = ledger::program::bond;
 namespace owned = ledger::program::owned;
+using engine::indexOf;
 using engine::RecordKind;
 using engine::SettledEffect;
 using ledger::program::BuiltIn;
@@ -104,13 +105,6 @@ const engine::OwnedLeaf* leafByKey(const engine::ClosedPeriod& period, const std
   const auto it = std::find_if(period.leaves.begin(), period.leaves.end(),
                                [&](const engine::OwnedLeaf& leaf) { return leaf.key() == key; });
   return it == period.leaves.end() ? nullptr : &*it;
-}
-
-/** The index of the leaf of `key` in `tree`; none when it holds none. */
-std::optional<uint64_t> indexOf(const ledger::program::Tree& tree, const std::string& key) {
-  const auto& leaves = tree.leaves();
-  const auto it = std::find_if(leaves.begin(), leaves.end(), [&](const Leaf& leaf) { return leaf.key == key; });
-  return it == leaves.end() ? std::nullopt : std::optional<uint64_t>(static_cast<uint64_t>(it - leaves.begin()));
 }
 
 /** The leaf of `key` in the commitment's period, opened (form 3), with no owner's say yet. */
@@ -238,7 +232,7 @@ Roe<challenge::Answer> answerOf(const AnswersRead& read, const ChallengeRead& c,
   if (!period.fault.empty()) {
     return RoeErrorBase(what + ": " + period.fault);
   }
-  auto tree = periodTree(period);
+  auto tree = engine::periodTree(period);
   if (!tree) {
     return RoeErrorBase(what + "'s tree: " + tree.error().message);
   }

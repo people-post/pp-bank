@@ -8,7 +8,10 @@
 
 #include "bank/chain/Anchor.h"
 #include "bank/contract/Calls.h"
+#include "bank/contract/Encoding.h"
+#include "bank/engine/PeriodTree.h"
 
+#include "common/ValueJson.h"
 #include "crypto/MlDsa.h"
 #include "ledger/ledger/AccountIds.h"
 #include "ledger/program/Owner.h"
@@ -200,6 +203,58 @@ TEST_F(AnchorTest, InABlockWithTheBanksRootItSettles) {
   EXPECT_TRUE(bank->book().pendingRecords().empty());
   EXPECT_EQ(settled.plan.waits, "period 1 has not closed");
   EXPECT_TRUE(settled.sent.empty());
+}
+
+TEST_F(AnchorTest, AnAccountsProofOfACommittedPeriodRebuildsToItsRoot) {
+  using pp::bank::contract::fromBase64Url;
+  using pp::bank::contract::ProofFields;
+  ASSERT_NO_FATAL_FAILURE(closeZero());
+  const auto first = step();
+  ASSERT_TRUE(first.built.commitment);
+  const programs::Commitment c = *first.built.commitment;
+  const auto busy = send(alice, ProofFields{0});
+  EXPECT_EQ(busy.status, 503) << "sent, not in a block yet";
+
+  seriesAt(1, {keptFor(c, 160)}, 170);
+  step();
+  const auto answer = send(alice, ProofFields{0});
+  ASSERT_EQ(answer.status, 200) << answer.json;
+  const auto body = common::ParseObject(answer.json).value();
+  const auto commitment = *body.getObject("commitment");
+  EXPECT_EQ(fromBase64Url(*commitment.getString("root")), c.root);
+  EXPECT_EQ(commitment.getString("total"), "700");
+  EXPECT_EQ(commitment.getString("last_sequence"), std::to_string(c.lastSequence));
+  EXPECT_EQ(commitment.getString("deposits"), "1");
+
+  // The app's check (FORMATS § 6): the leaf rebuilt from what it is given, its path reaching the committed root.
+  const auto& leaves = body.getArray("leaves")->elements;
+  ASSERT_EQ(leaves.size(), 1u) << "alice's own leaf; she is party to no hold";
+  const common::Object& l = *std::get<std::shared_ptr<common::Object>>(leaves[0]);
+  std::vector<std::pair<std::string, uint64_t>> credits;
+  for (const auto& v : l.getArray("credits")->elements) {
+    const common::Object& credit = *std::get<std::shared_ptr<common::Object>>(v);
+    credits.emplace_back(*fromBase64Url(*credit.getString("id")), std::stoull(*credit.getString("amount")));
+  }
+  auto list = ledger::program::owned::creditList(credits);
+  ASSERT_TRUE(list);
+  const uint64_t amount = std::stoull(*l.getString("amount"));
+  const ledger::program::Leaf leaf{
+      *fromBase64Url(*l.getString("key")),
+      ledger::program::owned::contentHash(
+          std::stoull(*l.getString("debited")), *fromBase64Url(*l.getString("last_auth")),
+          std::stoull(*l.getString("credited_before")), list->root().hash, *fromBase64Url(*l.getString("content"))),
+      amount};
+  ledger::program::owned::Ids ids;
+  ids.accountId = alice.id.bytes();
+  EXPECT_EQ(leaf.key, ids.keyFor(*fromBase64Url(*l.getString("salt"))));
+  auto path = ledger::program::Path::decode(*fromBase64Url(*l.getString("path")));
+  ASSERT_TRUE(path);
+  auto root = path->rootFrom(leaf);
+  ASSERT_TRUE(root);
+  EXPECT_EQ(root->hash, c.root);
+  EXPECT_EQ(root->sum, c.total);
+
+  EXPECT_EQ(send(alice, ProofFields{1}).status, 503) << "not committed yet";
 }
 
 TEST_F(AnchorTest, AnotherRootThanTheBanksIsAStop) {

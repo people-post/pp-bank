@@ -241,6 +241,11 @@ challenge answered) and the pieces above, which run only on the primary.
 - **Periods from the chain.** In phase 3 the series' terms (`startSlot`, `periodSlots`, deadline, grace) are read from
   the series on the ledger, not the configuration; the configuration's `book.*` must equal them, and `--check` says
   when they don't.
+- **An account's proof.** `proof` answers from the closed period's tree, rebuilt from the book (the same function the
+  anchor and the answers use), once the period's commitment is journaled in a final block: each of the caller's leaves
+  (its own, a retired one of its chain, each hold it is party to) opened with its path, and the commitment. A period
+  not committed yet is `busy`; one no longer kept (past the series' `kept`) is `invalid_request`, as a client asks
+  only for periods `anchors` lists; a bank bound to no ledger answers `unsupported`.
 
 ## 3. The hard cases
 
@@ -324,3 +329,6 @@ One branch and one PR, a commit per step, draft until the end-to-end passes:
   `included` challenge has a leaf to answer it; the vector cases follow from pp-bank's contract tests.
 - **Open:** the closed periods keep their statements in memory, a leg's sequence and hash each (40 bytes); a bank with
   millions of legs a period would rebuild a period's from the journal when a challenge asks, rather than keep them.
+- **Open (a default):** CALLS names no refusal for a `proof` of a period not committed or no longer kept; the bank
+  answers `busy` and `invalid_request` (§ 2, "An account's proof"), to be written into CALLS with the statement
+  leaves' vector cases.
