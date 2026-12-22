@@ -22,7 +22,6 @@ enum class Refusal : uint8_t {
   UnknownAccount,
   UnknownPayee,
   Insufficient,
-  OverCap,
   StaleDebit,
   BadAuthorization,
   StateReused,

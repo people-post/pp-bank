@@ -39,10 +39,12 @@ Each is one state, one reason to change, and testable alone. Time is handed in (
 - **A receipt** goes to each account party to a leg: an account's own leaf, and both parties of a hold's leaf. The
   bank's own leaf's legs are the bank's.
 - **Limits are policy** (DESIGN § 8): the fees per call, the cap and the least deposit come from the configuration and
-  `describe` states them.
+  `describe` states them. The cap counts only deposits (BA019): no call is refused for it, and a payment in may take a
+  balance past it.
 
 ## 3. Not yet
 
-Deposits are credited by the ledger follower in phase 3. In phase 2, only tests give `Book` a deposit's effect: no
+Deposits are credited by the ledger follower in phase 3, which credits one past the cap up to it and returns the rest;
+until then a test's deposit past the cap is not credited. In phase 2, only tests give `Book` a deposit's effect: no
 host credits money the ledger hasn't paid into the vault. Withdrawals lower the leaf and record the payout as owed;
 proposing it to the vault is phase 3. The proof, the anchors and `settle` come with phases 3 and 4.

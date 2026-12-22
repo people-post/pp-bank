@@ -303,12 +303,12 @@ ResultOrError<EntryEffect, Refused> Book::decideEntry(const contract::SignedCall
     }
     return a;
   };
-  const auto creditLeg = [&](const LeafRef& ref, uint64_t amount, const std::string& creditId,
-                             bool capped) -> ResultOrError<LegEffect, Refused> {
+  // No credit is refused for the cap, which counts only deposits (BA019): only a sum past a u64.
+  const auto creditLeg = [&](const LeafRef& ref, uint64_t amount,
+                             const std::string& creditId) -> ResultOrError<LegEffect, Refused> {
     const OwnedLeaf leaf = leafAt(ref, p);
-    const auto after = sumOf(leaf.amount(), amount);
-    if (!after || (capped && *after > config_.cap)) {
-      return refused(Refusal::OverCap, "the payee's balance would pass the cap");
+    if (!sumOf(leaf.amount(), amount)) {
+      return refused(Refusal::InvalidRequest, "credited: the payee's amount would pass a u64");
     }
     return LegEffect{ref, leaf.creditLeg(amount), creditId, {}};
   };
@@ -366,8 +366,7 @@ ResultOrError<EntryEffect, Refused> Book::decideEntry(const contract::SignedCall
       effect.entry =
           nextEntry(call.call() == CallName::Transfer ? EntryKind::Transfer : EntryKind::Refund, key, "", nowMs);
       effect.legs.push_back(LegEffect{accountRef(callerId), leaf.debitLeg(*auth), {}, {}});
-      // A payment in counts against the cap; a refund gives back what the payer had.
-      auto credit = creditLeg(accountRef(payee), credited, creditId, call.call() == CallName::Transfer);
+      auto credit = creditLeg(accountRef(payee), credited, creditId);
       if (!credit) {
         return credit.error();
       }
@@ -526,7 +525,7 @@ ResultOrError<EntryEffect, Refused> Book::decideEntry(const contract::SignedCall
       const auto creditId = owned::authCreditId(auth->id());
       effect.entry = nextEntry(capture ? EntryKind::Capture : EntryKind::Release, f.key, "", nowMs);
       effect.legs.push_back(LegEffect{holdRef(f.hold), leaf.debitLeg(*auth), {}, {}});
-      auto credit = creditLeg(accountRef(to), f.credited, creditId, capture);
+      auto credit = creditLeg(accountRef(to), f.credited, creditId);
       if (!credit) {
         return credit.error();
       }
@@ -556,8 +555,10 @@ ResultOrError<EntryEffect, Refused> Book::decideDeposit(const AccountId& id, uin
   }
   const OwnedLeaf leaf = leafAt(accountRef(id), *period);
   const auto after = sumOf(leaf.amount(), amount);
+  // The cap counts deposits (BA019). Crediting up to it and returning the rest is the vault's, in phase 3; until then a
+  // deposit past it is not credited.
   if (amount == 0 || !after || *after > config_.cap) {
-    return refused(Refusal::OverCap, "deposit: past the cap");
+    return refused(Refusal::InvalidRequest, "deposit: past the cap (its return comes with phase 3)");
   }
   EntryEffect effect;
   effect.period = *period;

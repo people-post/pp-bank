@@ -119,8 +119,11 @@ TEST_F(BookTest, AuthorizationsAreChecked) {
   EXPECT_EQ(refusal(transfer(alice, bob, 2000, 20), 20), Refusal::Insufficient);
   EXPECT_EQ(refusal(transfer(alice, alice, 10, 20), 20), Refusal::InvalidRequest);
   EXPECT_EQ(refusal(transfer(alice, person('\x23'), 10, 20), 20), Refusal::UnknownPayee);
+  // The cap counts only deposits (BA019): a payment in takes Bob past it.
   deposit(bob, 2, 4890, 20);
-  EXPECT_EQ(refusal(transfer(alice, bob, 100, 20), 20), Refusal::OverCap);
+  run(transfer(alice, bob, 200, 20), 20);
+  EXPECT_EQ(available(bob, 20), 5190u) << "100 paid before, 4890 deposited, 200 paid";
+  EXPECT_FALSE(book.decideDeposit(bob.id, 3, 1, 20)) << "a deposit past the cap is not credited";
 }
 
 TEST_F(BookTest, ALeafTakesANewKeyEachPeriod) {
