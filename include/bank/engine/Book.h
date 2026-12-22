@@ -71,6 +71,8 @@ struct LegEffect {
   std::string creditId;
   /** pp-ledger's encoded statement, signed by a receipt key; set by the bank once decided. */
   std::string statement;
+  /** A debit's: the owner's authorization it applied, encoded as signed; empty for a credit. */
+  std::string authorization;
   bool operator==(const LegEffect&) const = default;
 };
 
@@ -224,8 +226,19 @@ struct OwedReturn {
   bool operator==(const OwedReturn&) const = default;
 };
 
-using Effect =
-    std::variant<OpenEffect, EntryEffect, RecordEffect, SettledEffect, RefEffect, DepositEffect, CloseEffect>;
+/**
+ * The vault holds withdrawal `seq`'s payout as its number `payout` (projects/ledger DESIGN § 2, "Payouts, step by
+ * step"): whoever sent its `withdraw`, the book owes it no more.
+ */
+struct WithdrawnEffect {
+  uint64_t seq{0};
+  uint64_t payout{0};
+
+  bool operator==(const WithdrawnEffect&) const = default;
+};
+
+using Effect = std::variant<OpenEffect, EntryEffect, RecordEffect, SettledEffect, RefEffect, DepositEffect, CloseEffect,
+                            WithdrawnEffect>;
 
 /** A deposit reference the bank keeps: only its account can open it, so a deposit is credited by it. */
 struct DepositRef {
@@ -278,12 +291,25 @@ struct Movement {
   uint64_t refunded{0};
 };
 
-/** A payout the bank owes out of the vault (proposed to it in phase 3). */
+/**
+ * A withdrawal the bank owes out of the vault, until the vault holds its payout (projects/ledger DESIGN § 2, "Payouts,
+ * step by step"); with what the vault's `withdraw` proves it by.
+ */
 struct OwedPayout {
   uint64_t seq{0};
   contract::AccountId account;
   uint64_t amount{0};
   uint64_t destination{0};
+  /** The debit leg's authorization as signed: empty for a withdrawal journaled before the bank kept it. */
+  std::string authorization;
+  /** The account's key, and its leaf's ids and salt in the debit's period: they rebuild the leaf's key. */
+  std::string publicKey;
+  ledger::program::owned::Ids ids;
+  std::string salt;
+  /** The debit leg's statement, its entry's hash (the statement's `other`) and the leaf's amount after. */
+  std::string statement;
+  std::string entryHash;
+  uint64_t leafAmount{0};
 };
 
 /** Balances (pp-specs programs/bank DESIGN § 3.2). */
@@ -307,6 +333,8 @@ public:
   const OwnedLeaf& bankLeaf() const { return bankLeaf_; }
   const Movement* movement(uint64_t seq) const;
   const std::vector<OwedPayout>& owedPayouts() const { return owed_; }
+  /** Withdrawal `seq` → the vault's payout number, once the vault holds it. */
+  const std::map<uint64_t, uint64_t>& withdrawn() const { return withdrawn_; }
   /** The journal's last `seq` (0 before the first) and its hash (zeros before the first). */
   uint64_t headSeq() const { return headSeq_; }
   const std::string& headHash() const { return headHash_; }
@@ -397,6 +425,8 @@ public:
   ResultOrError<RecordEffect, RoeErrorBase> decideRecord(RecordKind kind, std::string object, std::string bytes,
                                                          int64_t untilSec) const;
   /** Record `id`, pending, settled. */
+  /** Withdrawal `seq`, owed, held by the vault as payout `payout`. */
+  ResultOrError<WithdrawnEffect, RoeErrorBase> decideWithdrawn(uint64_t seq, uint64_t payout) const;
   ResultOrError<SettledEffect, RoeErrorBase> decideSettled(uint64_t id, SettledEffect::Outcome outcome,
                                                            uint64_t height) const;
 
@@ -426,6 +456,7 @@ private:
   std::vector<OwnedLeaf> retired_;
   std::map<uint64_t, Movement> movements_;
   std::vector<OwedPayout> owed_;
+  std::map<uint64_t, uint64_t> withdrawn_;
   /** Raw Account ID → (key → (call hash, seq)). */
   std::map<std::string, std::map<std::string, std::pair<std::string, uint64_t>>> keys_;
   std::map<std::string, std::vector<uint64_t>> entriesOf_;

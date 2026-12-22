@@ -3,6 +3,8 @@
 #include "bank/engine/Effects.h"
 #include "bank/engine/Journal.h"
 
+#include "ledger/program/Bytes.h"
+
 #include <gtest/gtest.h>
 
 #include <cstdio>
@@ -61,6 +63,41 @@ TEST(Effects, RoundTrip) {
   auto bytes = encodeEffect(someEffects().back());
   EXPECT_FALSE(decodeEffect(bytes + "x"));
   EXPECT_FALSE(decodeEffect(bytes.substr(0, bytes.size() - 1)));
+}
+
+TEST(Effects, AnEntryAsVersionZeroJournaledItReadsWithoutAuthorizations) {
+  // pp-bank v0.1.0's entry: kind 2, each leg without the authorization it applied.
+  auto effect = std::get<EntryEffect>(someEffects().back());
+  ASSERT_FALSE(effect.legs.front().authorization.empty()) << "a debit keeps it now";
+  const auto account = [](pp::ledger::program::Writer& w, const std::optional<AccountId>& id) {
+    w.u8(id ? 1 : 0);
+    if (id) {
+      w.lenBytes(id->bytes());
+    }
+  };
+  pp::ledger::program::Writer w;
+  w.u8(2).lenBytes(effect.entry.body()).u64(effect.period).u32(static_cast<uint32_t>(effect.legs.size()));
+  for (const auto& leg : effect.legs) {
+    w.u8(static_cast<uint8_t>(leg.leaf.kind)).lenBytes(leg.leaf.account).u64(leg.leaf.hold);
+    w.lenBytes(leg.leg.encode()).lenBytes(leg.creditId).lenBytes(leg.statement);
+  }
+  account(w, effect.caller);
+  w.lenBytes(effect.callHash).u8(0).u8(0);
+  account(w, effect.payer);
+  account(w, effect.payee);
+  w.u64(effect.credited).u64(effect.refundOf).u64(effect.payoutAmount).u64(effect.payoutDestination);
+  auto decoded = decodeEffect(w.take());
+  ASSERT_TRUE(decoded) << decoded.error().message;
+  for (auto& leg : effect.legs) {
+    leg.authorization.clear();
+  }
+  EXPECT_EQ(decoded.value(), Effect(effect));
+}
+
+TEST(Effects, AWithdrawalHeldRoundTrips) {
+  const Effect held(WithdrawnEffect{7, 3});
+  EXPECT_EQ(decodeEffect(encodeEffect(held)).value(), held);
+  EXPECT_FALSE(decodeEffect(encodeEffect(Effect(WithdrawnEffect{0, 3})))) << "no entry 0";
 }
 
 TEST(Journal, AppendsReadsAndReplays) {

@@ -92,18 +92,19 @@ challenge answered) and the pieces above, which run only on the primary.
   and counts it dead once its window's last slot is past without it. Only then does it build another. On start and on
   a takeover, the follower reads to the tip before any record is built.
 - **A record's id, window and fee, exactly.** The id is the engine's `recordId`: the first 8 bytes, big-endian, of
-  SHA-256 over `pp-bank/record-id/v1`, the kind's byte (1 commit, 2 return, 3 payout, 4 answer, 5 rent, 6 setup) and
-  the object as the engine's `Records.h` gives it for the kind (the period; the deposit's number; the debit; the
-  challenge's account; the account and the period; the account made), never 0. The window opens a minute before the
-  bank's clock and lasts the network's `maxValidationTimespanSeconds`; the fee is what a node asks of a program call
-  (pp-ledger's ProgramTxHandler): the size fee (`calculateSizeFee`) on its arguments and the effects the node fills in
-  when it runs it, plus the cost (`programs.costOf`) of every frame it runs, nested calls included, and the charge for
-  each account it makes. The effects aren't known before a node runs the call, so each adapter states the most its
-  method's can take (the storage writes the program's layout fixes, every number at full width), and the fee is priced
-  on that bound: a fee above the minimum is taken whole, never refused. Both from the chain's config as the genesis
-  account proves it; with a change pending, the shorter window and the larger fee, so neither config refuses it. The
-  records are built with pp-ledger's operation library (`programCall`, `sign`, `signedRecord`), signed by the ledger
-  key, and packed as a node takes them; the adapters are the only code that names a program's method or arguments.
+  SHA-256 over `pp-bank/record-id/v1`, the kind's byte (1 commit, 2 return, 3 payout, 4 answer, 5 rent, 6 setup, 7
+  pay) and the object as the engine's `Records.h` gives it for the kind (the period; the deposit's number; the debit;
+  the challenge's account; the account and the period; the account made; the vault's payout number), never 0. The
+  window opens a minute before the bank's clock and lasts the network's `maxValidationTimespanSeconds`; the fee is
+  what a node asks of a program call (pp-ledger's ProgramTxHandler): the size fee (`calculateSizeFee`) on its
+  arguments and the effects the node fills in when it runs it, plus the cost (`programs.costOf`) of every frame it
+  runs, nested calls included, and the charge for each account it makes. The effects aren't known before a node runs
+  the call, so each adapter states the most its method's can take (the storage writes the program's layout fixes,
+  every number at full width), and the fee is priced on that bound: a fee above the minimum is taken whole, never
+  refused. Both from the chain's config as the genesis account proves it; with a change pending, the shorter window
+  and the larger fee, so neither config refuses it. The records are built with pp-ledger's operation library
+  (`programCall`, `sign`, `signedRecord`), signed by the ledger key, and packed as a node takes them; the adapters are
+  the only code that names a program's method or arguments.
 - **The anchor, step by step.** Period p's tree is taken when the book closes p: the close gate holds back every entry
   of p + 1 until then, so no leaf has moved past p (one that has is a stop). The book keeps, for each closed period,
   every leaf open at its end brought to p (each account's, a zero-amount one too; each hold's while it holds money or
@@ -149,6 +150,23 @@ challenge answered) and the pieces above, which run only on the primary.
   old window past). It is final once the finalized height reaches h, and the commitment that counts the deposit waits
   for that. The chain is read and the record built and sent holding nothing; only the plan, the settling and the
   journaling go through the bank.
+- **Payouts, step by step.** A withdrawal is owed from its debit's effect, which keeps what the vault's `withdraw`
+  needs: the owner's authorization as signed (every debit leg journals its authorization, so the answers have it too),
+  the account's key and the leaf's salt and ids in the debit's period, the debit leg's statement, its entry's hash and
+  the leaf's amount after. Each step reads the vault's payouts, the series and the bond proven, then:
+  1. a withdrawal the vault holds a payout of (by its debit, `debitOf(key, prevDebited)`) is withdrawn: the book
+     records the payout's number and owes it no more, whoever sent it (its owner may, with the receipt), and a record
+     of the bank's for it settles in a block;
+  2. one with none, its statement in a period the series keeps a commitment of, is built (`withdraw` with the
+     statement as its proof), journaled and sent, the same bytes again each step, dead past its window and built
+     again; one whose statement is not committed yet waits; one whose period left the series' ring before the vault
+     held it is a stop, for the operator;
+  3. every payout the vault owes that it would pay now (its period committed and that commitment past the bond's check
+     window, no timely challenge open at or below it, the series current or closed, or the vault drained or closed) is
+     paid by a `pay` of its number, the withdrawals and the deposits' returns alike: the vault's money is owed to
+     whoever it names. A `pay` settles in a block once the vault shows the payout paid, or no longer owed, and dead
+     past its window; one the chain refuses (a destination it won't pay) is counted for the operator, and the owner's
+     redirect is followed from the chain.
 - **The terms leave room for finality.** A deposit's return is sent once the deposit is final, at the latest as its
   due period starts, and must be final before that period's commitment is due. So the setup refuses series terms
   where the network's finality bound (`finalitySeconds`, on the status) plus a margin exceeds the period plus the

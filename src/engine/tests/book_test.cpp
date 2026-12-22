@@ -285,7 +285,30 @@ TEST_F(BookTest, RefundMoveAndWithdraw) {
       20);
   EXPECT_EQ(available(alice, 20), 454u);
   ASSERT_EQ(book.owedPayouts().size(), 1u);
-  EXPECT_EQ(book.owedPayouts().front().destination, 1234u);
+  const OwedPayout owed = book.owedPayouts().front();
+  EXPECT_EQ(owed.destination, 1234u);
+  EXPECT_EQ(owed.amount, 500u);
+  // What the vault's withdraw proves it by: the authorization as signed, and what rebuilds the leaf it lowers.
+  auto auth = program::Authorization::decode(owed.authorization);
+  ASSERT_TRUE(auth);
+  EXPECT_EQ(auth->purpose, program::owned::payoutPurpose(VAULT, 500, 1234));
+  EXPECT_TRUE(auth->verify(alice.publicKey));
+  const OwnedLeaf& now = book.account(alice.id)->leaf;
+  EXPECT_EQ(auth->key, now.key());
+  EXPECT_EQ(owed.publicKey, alice.publicKey);
+  EXPECT_EQ(owed.salt, now.salt());
+  EXPECT_EQ(owed.ids.keyFor(owed.salt), auth->key) << "the ids and salt rebuild the key";
+  EXPECT_EQ(owed.leafAmount, now.amount());
+  EXPECT_EQ(owed.entryHash, book.headHash());
+
+  // Once the vault holds its payout, the book owes it no more.
+  EXPECT_FALSE(book.decideWithdrawn(owed.seq + 1, 3));
+  auto held = book.decideWithdrawn(owed.seq, 3);
+  ASSERT_TRUE(held);
+  book.apply(held.value());
+  EXPECT_TRUE(book.owedPayouts().empty());
+  EXPECT_EQ(book.withdrawn().at(owed.seq), 3u);
+  EXPECT_FALSE(book.decideWithdrawn(owed.seq, 3)) << "once";
 }
 
 TEST_F(BookTest, AReplayReachesTheSameState) {

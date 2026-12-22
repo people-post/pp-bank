@@ -80,6 +80,11 @@ std::optional<uint64_t> sumOf(uint64_t a, uint64_t b) {
  * leaf's key and `debited` now (else `stale_debit`), `purpose` and `decrease` the call's, signed by `publicKey` (else
  * `bad_authorization`); then the money there (`insufficient`).
  */
+/** The leg lowering `leaf` by `auth`, which it keeps, encoded as signed. */
+LegEffect debitEffect(LeafRef ref, const OwnedLeaf& leaf, const program::Authorization& auth) {
+  return LegEffect{std::move(ref), leaf.debitLeg(auth), {}, {}, auth.encode()};
+}
+
 ResultOrError<program::Authorization, Refused> authorized(const OwnedLeaf& leaf, std::string_view encoded,
                                                           uint64_t series, const std::string& purpose,
                                                           uint64_t decrease, const std::string& publicKey) {
@@ -371,7 +376,7 @@ ResultOrError<EntryEffect, Refused> Book::decideEntry(const contract::SignedCall
       const auto creditId = owned::authCreditId(auth->id());
       effect.entry =
           nextEntry(call.call() == CallName::Transfer ? EntryKind::Transfer : EntryKind::Refund, key, "", nowMs);
-      effect.legs.push_back(LegEffect{accountRef(callerId), leaf.debitLeg(*auth), {}, {}});
+      effect.legs.push_back(debitEffect(accountRef(callerId), leaf, *auth));
       auto credit = creditLeg(accountRef(payee), credited, creditId);
       if (!credit) {
         return credit.error();
@@ -410,7 +415,7 @@ ResultOrError<EntryEffect, Refused> Book::decideEntry(const contract::SignedCall
       }
       const auto creditId = owned::authCreditId(auth->id());
       effect.entry = nextEntry(EntryKind::Move, f.key, "", nowMs);
-      effect.legs.push_back(LegEffect{accountRef(callerId), leaf.debitLeg(*auth), {}, {}});
+      effect.legs.push_back(debitEffect(accountRef(callerId), leaf, *auth));
       const OwnedLeaf fresh(claimIds(callerId), f.newState, p);
       effect.legs.push_back(LegEffect{accountRef(callerId), fresh.creditLeg(f.credited), creditId, {}});
       effect.moveState = f.newState;
@@ -433,7 +438,7 @@ ResultOrError<EntryEffect, Refused> Book::decideEntry(const contract::SignedCall
         return auth.error();
       }
       effect.entry = nextEntry(EntryKind::Withdraw, f.key, "", nowMs);
-      effect.legs.push_back(LegEffect{accountRef(callerId), leaf.debitLeg(*auth), {}, {}});
+      effect.legs.push_back(debitEffect(accountRef(callerId), leaf, *auth));
       if (fee > 0) {
         effect.legs.push_back(feeLeg(owned::authCreditId(auth->id())));
       }
@@ -488,7 +493,7 @@ ResultOrError<EntryEffect, Refused> Book::decideEntry(const contract::SignedCall
       }
       const auto creditId = owned::authCreditId(auth->id());
       effect.entry = nextEntry(EntryKind::Hold, f.key, f.reference, nowMs);
-      effect.legs.push_back(LegEffect{accountRef(callerId), leaf.debitLeg(*auth), {}, {}});
+      effect.legs.push_back(debitEffect(accountRef(callerId), leaf, *auth));
       const OwnedLeaf holdLeaf(ids, f.holdState, p);
       effect.legs.push_back(LegEffect{holdRef(effect.entry.seq), holdLeaf.creditLeg(f.credited), creditId, {}});
       if (fee > 0) {
@@ -530,7 +535,7 @@ ResultOrError<EntryEffect, Refused> Book::decideEntry(const contract::SignedCall
       }
       const auto creditId = owned::authCreditId(auth->id());
       effect.entry = nextEntry(capture ? EntryKind::Capture : EntryKind::Release, f.key, "", nowMs);
-      effect.legs.push_back(LegEffect{holdRef(f.hold), leaf.debitLeg(*auth), {}, {}});
+      effect.legs.push_back(debitEffect(holdRef(f.hold), leaf, *auth));
       auto credit = creditLeg(accountRef(to), f.credited, creditId);
       if (!credit) {
         return credit.error();
@@ -592,7 +597,7 @@ std::optional<EntryEffect> Book::dueRelease(uint64_t seq, int64_t nowMs) const {
   EntryEffect effect;
   effect.period = *period;
   effect.entry = nextEntry(EntryKind::Release, "", "", nowMs);
-  effect.legs.push_back(LegEffect{holdRef(seq), leaf.debitLeg(*auth), {}, {}});
+  effect.legs.push_back(debitEffect(holdRef(seq), leaf, *auth));
   const OwnedLeaf payer = leafAt(accountRef(h->terms.payer), *period);
   effect.legs.push_back(
       LegEffect{accountRef(h->terms.payer), payer.creditLeg(leaf.amount() - h->terms.releaseFee), creditId, {}});
@@ -781,6 +786,13 @@ ResultOrError<RecordEffect, RoeErrorBase> Book::decideRecord(RecordKind kind, st
   return RecordEffect{kind, std::move(object), id, std::move(bytes), untilSec};
 }
 
+ResultOrError<WithdrawnEffect, RoeErrorBase> Book::decideWithdrawn(uint64_t seq, uint64_t payout) const {
+  if (std::none_of(owed_.begin(), owed_.end(), [&](const OwedPayout& o) { return o.seq == seq; })) {
+    return RoeErrorBase("withdrawal " + std::to_string(seq) + " is not owed");
+  }
+  return WithdrawnEffect{seq, payout};
+}
+
 ResultOrError<SettledEffect, RoeErrorBase> Book::decideSettled(uint64_t id, SettledEffect::Outcome outcome,
                                                                uint64_t height) const {
   if (pending_.count(id) == 0) {
@@ -790,6 +802,11 @@ ResultOrError<SettledEffect, RoeErrorBase> Book::decideSettled(uint64_t id, Sett
 }
 
 void Book::apply(const Effect& effect) {
+  if (const auto* withdrawn = std::get_if<WithdrawnEffect>(&effect)) {
+    std::erase_if(owed_, [&](const OwedPayout& o) { return o.seq == withdrawn->seq; });
+    withdrawn_[withdrawn->seq] = withdrawn->payout;
+    return;
+  }
   if (const auto* close = std::get_if<CloseEffect>(&effect)) {
     lastClosed_ = close->period;
     closed_[close->period] = close->deposits;
@@ -888,8 +905,12 @@ void Book::apply(const Effect& effect) {
   if (e.refundOf != 0) {
     movements_.at(e.refundOf).refunded += e.credited;
   }
-  if (e.entry.kind == EntryKind::Withdraw && e.caller) {
-    owed_.push_back(OwedPayout{seq, *e.caller, e.payoutAmount, e.payoutDestination});
+  if (e.entry.kind == EntryKind::Withdraw && e.caller && !e.legs.empty()) {
+    // The debit is its first leg, on the caller's leaf as it is now, in the entry's period.
+    const LegEffect& debit = e.legs.front();
+    const Account& a = accounts_.at(debit.leaf.account);
+    owed_.push_back(OwedPayout{seq, *e.caller, e.payoutAmount, e.payoutDestination, debit.authorization, a.publicKey,
+                               a.leaf.ids(), a.leaf.salt(), debit.statement, entryHash, debit.leg.amountAfter});
   }
   if (e.caller && !e.entry.key.empty()) {
     keys_[e.caller->bytes()][e.entry.key] = {e.callHash, seq};

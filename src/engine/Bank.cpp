@@ -318,6 +318,18 @@ ResultOrError<RecordEffect, RoeErrorBase> Bank::recordBuilt(RecordKind kind, std
   return decided.value();
 }
 
+ResultOrError<WithdrawnEffect, RoeErrorBase> Bank::withdrawn(uint64_t seq, uint64_t payout) {
+  auto decided = book_.decideWithdrawn(seq, payout);
+  if (!decided) {
+    return decided.error();
+  }
+  if (auto written = journal_->append(decided.value()); !written) {
+    return written.error();
+  }
+  book_.apply(decided.value());
+  return decided.value();
+}
+
 ResultOrError<SettledEffect, RoeErrorBase> Bank::recordSettled(uint64_t id, SettledEffect::Outcome outcome,
                                                                uint64_t height) {
   auto decided = book_.decideSettled(id, outcome, height);

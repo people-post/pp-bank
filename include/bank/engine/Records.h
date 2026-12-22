@@ -27,6 +27,8 @@ enum class RecordKind : uint8_t {
   Rent = 5,
   /** A program account made by the setup (the series, the vault, the bond); its object is the account id (u64). */
   Setup = 6,
+  /** A vault `pay` of a payout it owes; its object is the payout's number (u64). */
+  Pay = 7,
 };
 
 /** A kind the bank knows. */

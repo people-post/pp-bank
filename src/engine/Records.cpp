@@ -5,7 +5,7 @@
 namespace pp::bank::engine {
 
 bool knownRecordKind(uint8_t kind) {
-  return kind >= static_cast<uint8_t>(RecordKind::Commit) && kind <= static_cast<uint8_t>(RecordKind::Setup);
+  return kind >= static_cast<uint8_t>(RecordKind::Commit) && kind <= static_cast<uint8_t>(RecordKind::Pay);
 }
 
 uint64_t recordId(RecordKind kind, std::string_view object) {

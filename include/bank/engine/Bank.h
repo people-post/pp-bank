@@ -73,6 +73,8 @@ public:
    * settles. */
   ResultOrError<RecordEffect, RoeErrorBase> recordBuilt(RecordKind kind, std::string object, std::string bytes,
                                                         int64_t untilSec);
+  /** Withdrawal `seq` held by the vault as payout `payout`, journaled (Book::decideWithdrawn). */
+  ResultOrError<WithdrawnEffect, RoeErrorBase> withdrawn(uint64_t seq, uint64_t payout);
   /** A pending record settled, journaled: in a block at `height`, or dead (Book::decideSettled). */
   ResultOrError<SettledEffect, RoeErrorBase> recordSettled(uint64_t id, SettledEffect::Outcome outcome,
                                                            uint64_t height);

@@ -13,12 +13,16 @@ using ledger::program::Reader;
 using ledger::program::Writer;
 
 constexpr uint8_t KIND_OPEN = 1;
-constexpr uint8_t KIND_ENTRY = 2;
+/** An entry as pp-bank v0.1.0 journaled it: its debit legs without their authorizations. Read, never written. */
+constexpr uint8_t KIND_ENTRY_V0 = 2;
 constexpr uint8_t KIND_RECORD = 3;
 constexpr uint8_t KIND_SETTLED = 4;
 constexpr uint8_t KIND_REF = 5;
 constexpr uint8_t KIND_DEPOSIT = 6;
 constexpr uint8_t KIND_CLOSE = 7;
+/** An entry, each debit leg with the authorization it applied. */
+constexpr uint8_t KIND_ENTRY = 8;
+constexpr uint8_t KIND_WITHDRAWN = 9;
 /** Every field the effects hold is far below this. */
 constexpr uint64_t MAX_FIELD = uint64_t{1} << 20;
 
@@ -57,6 +61,10 @@ std::string encodeEffect(const Effect& effect) {
     w.lenBytes(record->bytes).u64(static_cast<uint64_t>(record->untilSec));
     return w.take();
   }
+  if (const auto* withdrawn = std::get_if<WithdrawnEffect>(&effect)) {
+    w.u8(KIND_WITHDRAWN).u64(withdrawn->seq).u64(withdrawn->payout);
+    return w.take();
+  }
   if (const auto* close = std::get_if<CloseEffect>(&effect)) {
     w.u8(KIND_CLOSE).u64(close->period).u64(close->deposits);
     return w.take();
@@ -87,7 +95,7 @@ std::string encodeEffect(const Effect& effect) {
   w.u8(KIND_ENTRY).lenBytes(e.entry.body()).u64(e.period).u32(static_cast<uint32_t>(e.legs.size()));
   for (const auto& leg : e.legs) {
     w.u8(static_cast<uint8_t>(leg.leaf.kind)).lenBytes(leg.leaf.account).u64(leg.leaf.hold);
-    w.lenBytes(leg.leg.encode()).lenBytes(leg.creditId).lenBytes(leg.statement);
+    w.lenBytes(leg.leg.encode()).lenBytes(leg.creditId).lenBytes(leg.statement).lenBytes(leg.authorization);
   }
   putAccount(w, e.caller);
   w.lenBytes(e.callHash);
@@ -145,6 +153,14 @@ ResultOrError<Effect, RoeErrorBase> decodeEffect(std::string_view bytes) {
     return Effect(RecordEffect{static_cast<RecordKind>(recordKind), std::move(object), id, std::move(signedBytes),
                                static_cast<int64_t>(until)});
   }
+  if (kind == KIND_WITHDRAWN) {
+    const auto seq = r.u64();
+    const auto payout = r.u64();
+    if (!r.done() || seq == 0) {
+      return refused("not a withdrawal held");
+    }
+    return Effect(WithdrawnEffect{seq, payout});
+  }
   if (kind == KIND_CLOSE) {
     const auto period = r.u64();
     const auto deposits = r.u64();
@@ -196,7 +212,7 @@ ResultOrError<Effect, RoeErrorBase> decodeEffect(std::string_view bytes) {
     }
     return Effect(SettledEffect{id, static_cast<SettledEffect::Outcome>(outcome), height});
   }
-  if (kind != KIND_ENTRY) {
+  if (kind != KIND_ENTRY && kind != KIND_ENTRY_V0) {
     return refused("unknown kind");
   }
   EntryEffect e;
@@ -226,6 +242,9 @@ ResultOrError<Effect, RoeErrorBase> decodeEffect(std::string_view bytes) {
     leg.leg = std::move(decoded.value());
     leg.creditId = r.lenBytes(MAX_FIELD);
     leg.statement = r.lenBytes(MAX_FIELD);
+    if (kind == KIND_ENTRY) {
+      leg.authorization = r.lenBytes(MAX_FIELD);
+    }
     e.legs.push_back(std::move(leg));
   }
   e.caller = takeAccount(r, ok);
