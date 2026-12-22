@@ -11,4 +11,5 @@ include(PpFetchPin)
 pp_pin(pp-cpp-common      TAG v1.14.1)       # Roe, the Value tree and JSON, LogId (CS029)
 pp_pin(pp-cpp-crypto      TAG v2.2.0)        # ML-DSA-65 keys from a seed
 pp_pin(pp-ledger          TAG lib-v5.0.0)    # the programs' shared formats (pp::program): statements, owned leaves, the tree
+pp_pin(pp-specs           TAG v1.10.0)       # tests: the shared contracts' frozen vectors (bank_vectors.json)
 pp_pins_from(pp-ledger)                      # the rest of pp-ledger's tested set (pp-cpp-amp, pp-cpp-third-party, …)
