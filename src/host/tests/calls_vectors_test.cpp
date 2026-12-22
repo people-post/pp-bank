@@ -230,6 +230,19 @@ private:
                       TransferFields{"t-1", payee_.id, 100, filled('\x61'),
                                      authorize(payer_, leafOf(payer_), 102,
                                                owned::creditPurposeToClaim(payee_.id.bytes(), 100, filled('\x61')))}));
+    {
+      // One non-critical entry in the ext area: signed over, and not one the bank must know.
+      auto c = SignedCall{bank_.teller().audience(), payer_.id,
+                          TransferFields{"t-2", payee_.id, 10, filled('\x62'),
+                                         authorize(payer_, leafOf(payer_), 12,
+                                                   owned::creditPurposeToClaim(payee_.id.bytes(), 10, filled('\x62')))},
+                          bank_.now};
+      auto ext = ExtArea::FromEntries({{0x0002, {9}}});
+      ASSERT_TRUE(ext);
+      c.ext = ext.value();
+      ASSERT_TRUE(c.sign(payer_.secretKey));
+      send("transfer_with_a_noncritical_ext", "payer", c);
+    }
     send("refund", "payee",
          signedBy(payee_, RefundFields{"rf-1", paid, 60, filled('\x71'),
                                        authorize(payee_, leafOf(payee_), 61,
