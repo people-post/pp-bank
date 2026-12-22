@@ -51,11 +51,15 @@ challenge answered) and the pieces above, which run only on the primary.
   them.
 - **A period closes only once its deposits are read.** The chain fixes a deposit's due period (PG047: p's commitment
   counts every deposit final before p starts), and an account's entries chain, so nothing can be credited behind them
-  later. So the book moves into period p + 1 only once the follower has read everything final before p started, and
-  has credited or returned each such deposit in p. While a period is overdue to close, calls that write an entry are
-  refused `busy` with a `retry_after_s`; reads go on. Normally the follower is a whole period ahead of this; after a
-  restart it is the catch-up; in a stop it bounds the calls to the end of the first period whose start the follower
-  hasn't covered. The invariant: no commitment counts a deposit its tree doesn't credit or return.
+  later. So the book moves into period p + 1 only once the deposits were read from a vault proven at a block at or after
+  p's start, and every deposit `dueBefore(…, start of p, finalitySlots)` counts is credited or returned in p. At such a
+  block every deposit due before p is there and final by the slot rule, so one read settles it. With a finality change
+  pending, the count takes the smaller `finalitySlots` (the chain counts by the one in force at the block that includes
+  the commitment) and each deposit in it is still credited only once final by the larger: the close waits for both.
+  While a period is overdue to close, calls that write an entry are refused `busy` with a `retry_after_s`; reads go on.
+  Normally the reads are a whole period ahead of this; after a restart they are the catch-up; with the reads stopped, or
+  the relay behind, the calls stop at the end of the first period whose start no read has covered. The invariant: no
+  commitment counts a deposit its tree doesn't credit or return.
 - **A stop has a clock.** With the anchor stopped, the series is `late` after its deadline (a fee) and `missed` after
   its grace (a slash), and the calls stop at the period's end by the rule above. `/status` and `/metrics` show the
   time left to each, with an alarm, as for a challenge's window and for rent.
@@ -130,8 +134,9 @@ What first use must not find open:
 1. **A deposit seen, then rewound** (above finality): never credited, so nothing to undo; shown pending, then not.
 2. **A final block rewound** (the emergency): everything stops for the operator; the bank credited only final
    deposits, so its books are right for the chain it followed, and the operator decides with the network's operators.
-   The follower sees it by hash; the deposits see it when a deposit the bank holds reads back other than its journaled
-   record (each read checks the newest one it holds while the vault keeps it).
+   The follower sees it by hash; the deposits see it when a deposit the bank holds reads back changed (each read checks
+   the newest one it holds while the vault keeps it): its sender, slot and reference never change, and what it keeps
+   (`left − returning`) only goes down, and only by the bank's own returns (PG050). Anything else stops it.
 3. **A deposit with no reference of the bank's**, or one of an account that has since closed: returned whole.
 4. **A deposit past the cap**: credited up to it, the rest returned (BA007, BA019); into an account already past it,
    returned whole.
@@ -144,9 +149,9 @@ What first use must not find open:
 8. **The standby takes over** mid-period: it has every effect, so the same tree, the same owed payouts and the same
    follower position, and it reads to the tip before building a record; every record it sends again is the journaled
    bytes or, rebuilt, the same derived id, refused beside the first.
-9. **The follower stopped across a period's end with a deposit due**: the book doesn't close the period; entries
-   wait `busy` until the follower is restarted and has credited or returned the deposit, then the period closes and
-   commits with it.
+9. **The deposits' read stopped, or the relay behind, across a period's end with a deposit due**: the book doesn't close
+   the period; entries wait `busy` until a read at or after the period's start has credited or returned the deposit,
+   then the period closes and commits with it.
 10. **A return sent twice**, or rebuilt by a standby: refused beside the first by its derived id (and by the vault,
     once `return` names its total).
 11. **A takeover between a record's send and its journal reaching the standby**: can't happen as written, since the
@@ -171,8 +176,8 @@ What first use must not find open:
   binaries, `op programs-on`) for one end-to-end script.
 - End to end on the test chain: open, deposit, credited once final, transfer, commit, withdraw, paid after the check
   window; a deposit past the cap and one with an unknown reference, returned; a challenge of each kind, answered; a
-  rewind above finality; a restart and a standby takeover at each step's edge; the follower stopped across a period's
-  end with a deposit due; a return sent twice; a takeover between a record's send and its journal reaching the
+  rewind above finality; a restart and a standby takeover at each step's edge; the deposits' read stopped across a
+  period's end with a deposit due; a return sent twice; a takeover between a record's send and its journal reaching the
   standby; the close.
 - The calls' vectors for `deposit_ref` and `withdraw` join pp-specs' next batch once a customer's round trip passes
   (pp-specs CURRENT_STATE).
