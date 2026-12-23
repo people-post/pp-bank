@@ -147,11 +147,11 @@ above, which run only on the primary.
   the deposit's number; the debit; the challenge's account; for rent the account, the slot it pays through and the
   slot of the read that built it; the account made; the vault's payout number; the vault; the bond; the deposit's
   number), never 0. A rent top-up names its read's slot because no two of an account's share one: one is built only
-  with none pending, and one pending settles only at a read past its window. So a rent rise that keeps the same target
-  is a new record, not an included id; the amount could repeat and is not named. A rent object journaled before, the
-  account and the slot alone, is still read. The window opens a minute before the bank's clock and lasts an hour, or the
-  network's `maxValidationTimespanSeconds` when that is shorter: one not in a block by then is dead and built again, and
-  the series' period and deadline must hold finality twice and a window (the setup
+  with none pending, and one pending settles only once its account is proven past its window. So a rent rise that keeps
+  the same target is a new record, not an included id; the amount could repeat and is not named. A rent object journaled
+  before, the account and the slot alone, is still read. The window opens a minute before the bank's clock and lasts an
+  hour, or the network's `maxValidationTimespanSeconds` when that is shorter: one not in a block by then is dead and
+  built again, and the series' period and deadline must hold finality twice and a window (the setup
   checks it), so the network's day would ask days of them; the fee is what a node asks of a program call (pp-ledger's
   ProgramTxHandler): the size fee (`calculateSizeFee`) on its arguments, the effects the node fills in when it runs it
   and 8 bytes for each account id it names (PG051), plus the cost (`programs.costOf`) of every frame it runs, nested
