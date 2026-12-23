@@ -325,6 +325,19 @@ TEST_F(SetupStepsTest, ARecordDeadIsBuiltAgain) {
   EXPECT_EQ(pendingSetups(), 1u);
 }
 
+TEST_F(SetupStepsTest, AVaultLargerThanTheNetworkLetsAnAccountBeIsAStop) {
+  view.state.tip = SLOT + 10;
+  view.state.finalized = SLOT + 5;
+  view.chainConfig.inForce.maxCustomMetaSize = 10'000; // the series fits; the vault's rings at 4096 don't
+  terms.depositsKept = terms.payoutsKept = 4'096;
+  view.accounts[ID_SERIES] = madeAs(BuiltIn::SERIES, made().series.encode());
+  ChainSetup setup(view, terms, signer, chain.at(0).hash);
+  SetupRead read = step(setup);
+  EXPECT_NE(read.stop.find("the chain would refuse it"), std::string::npos) << read.stop << read.waits;
+  EXPECT_NE(read.stop.find("setup.deposits_kept and setup.payouts_kept"), std::string::npos) << read.stop;
+  EXPECT_FALSE(read.built);
+}
+
 TEST_F(SetupStepsTest, ProgramsOffOnTheNetworkAreAStopNotARecordRefusedForEver) {
   view.chainConfig.inForce.programs.enabled.clear();
   ChainSetup setup(view, terms, signer, chain.at(0).hash);

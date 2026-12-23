@@ -481,7 +481,11 @@ Roe<SetupRead> Setup::read(const SetupPlan& plan, int64_t nowS) {
     Step make = step;
     auto rent = rentFor(rules.value(), make.spec, until, status.value().slot);
     if (!rent) {
-      return RoeErrorBase(what + ": " + rent.error().message);
+      // From the config alone (the account at its capacity too large, say): the same every read.
+      out.stop =
+          what + ": the chain would refuse it: " + rent.error().message +
+          (step.spec.program == BuiltIn::VAULT ? " (setup.deposits_kept and setup.payouts_kept size the vault)" : "");
+      return out;
     }
     if (rent.value() > std::numeric_limits<uint64_t>::max() - make.spec.held) {
       out.stop = what + ": its stake and rent overflow";
