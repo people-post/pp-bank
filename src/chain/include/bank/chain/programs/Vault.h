@@ -50,7 +50,8 @@ struct VaultClose {
   std::vector<ledger::program::Node> shards;
   /** The level a shard's distribution pays at: the shard level, or the tree's depth when it fits one. */
   uint8_t shardDepth{0};
-  /** One id for each distribution it may make: each non-empty shard node, or the root. */
+  /** One id for each distribution it may make: each non-empty shard node, or the root. It may make fewer, none when
+   *  nothing is left to distribute; the ids it doesn't use stay free (PG051). */
   std::vector<uint64_t> ids;
   /** The payouts it may cancel (owed, of a later period than the final commitment's), and of those, returns. */
   uint64_t cancels{0};

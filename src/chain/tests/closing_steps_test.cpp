@@ -8,6 +8,7 @@
 #include "TestChain.h"
 
 #include "bank/chain/Closing.h"
+#include "bank/chain/programs/Vault.h"
 #include "bank/contract/Calls.h"
 #include "bank/engine/PeriodTree.h"
 
@@ -219,6 +220,30 @@ TEST_F(ClosingStepsTest, TheVaultClosesOverTheBanksTreeOnceItsWaitHasPassed) {
   read = step();
   ASSERT_FALSE(read.settle.empty());
   EXPECT_EQ(read.settle[0].outcome, SettledEffect::Outcome::Included);
+}
+
+// A close may make fewer distributions than it names (PG051): none when nothing is left after the cut, when the
+// tree's total is 0, or when the rents would take what is left. It names the same ids whatever the vault holds.
+TEST_F(ClosingStepsTest, TheCloseNamesItsDistributionsWhateverTheVaultHasLeft) {
+  readAt(FINAL + RELEASE_DELAY);
+  VaultSpec empty;
+  empty.deposits = {vault::Deposit{900, 700, 0, 10, std::string(32, 'r')}};
+  empty.slot = FINAL + RELEASE_DELAY;
+  empty.held = 0; // every holder withdrew: nothing left after the cut
+  view.accounts[VAULT] = vaultOf(empty);
+  ClosingRead read = step();
+  ASSERT_EQ(read.built.size(), 1u) << read.stop << read.waits;
+  ASSERT_EQ(view.sent.size(), 1u);
+  EXPECT_EQ(callIn(view.sent[0]).newAccountIds, distributionIds(VAULT, NOW_S, 1)) << "named, whether made or not";
+}
+
+TEST(VaultCloseTest, AnEmptyTreeStillNamesAndPricesItsOneDistribution) {
+  programs::VaultClose close;
+  close.root = ledger::program::Node{std::string(32, '\x07'), 0};
+  close.ids = {ledger::AccountIds::ID_FIRST_USER + 5};
+  const CallRecord call = programs::closeCall(VAULT, close);
+  EXPECT_EQ(call.newAccountIds, close.ids);
+  EXPECT_EQ(call.made.size(), 1u) << "priced at its largest; the chain may make none";
 }
 
 TEST_F(ClosingStepsTest, AChallengeOpenHoldsTheClose) {

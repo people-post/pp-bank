@@ -139,6 +139,28 @@ TEST(RecordsTest, WithAChangePendingTheFeeIsTheLarger) {
             ledger::chain_tx::calculateSizeFee(rules.configs.at(1), tx.meta.size() + call.effectsBytes).value() + 50);
 }
 
+TEST(RecordsTest, EachIdACallNamesCountsEightBytesOfItsSizeFee) {
+  auto config = configWith(3600, RETURN_COST);
+  config.freeCustomMetaSize = 0; // every byte priced
+  const auto rules = recordRulesOf(chainOf(config)).value();
+  const LedgerSigner by = signer();
+  CallRecord named = returnCall(VAULT_ID, DepositReturn{3, 400});
+  auto plain = buildRecord(rules, std::string(32, '\x01'), by, named, NOW_S);
+  for (uint64_t id = 101; id <= 300; ++id) {
+    named.newAccountIds.push_back(id); // 1600 bytes named: past a KiB of the size fee
+  }
+  auto naming = buildRecord(rules, std::string(32, '\x01'), by, named, NOW_S);
+  ASSERT_TRUE(plain && naming);
+  const Ledger::TxProgramCall without = callIn(plain.value().bytes, by);
+  const Ledger::TxProgramCall with = callIn(naming.value().bytes, by);
+  EXPECT_EQ(
+      with.fee,
+      ledger::chain_tx::calculateSizeFee(rules.configs.at(0), with.meta.size() + named.effectsBytes + 200 * 8).value() +
+          RETURN_COST)
+      << "made or not (PG051)";
+  EXPECT_GT(with.fee, without.fee);
+}
+
 TEST(RecordsTest, ACommitmentIsBuiltForItsPeriodAndReadBack) {
   const auto rules = recordRulesOf(chainOf(configWith(3600, RETURN_COST))).value();
   const LedgerSigner by = signer();

@@ -114,15 +114,15 @@ above, which run only on the primary.
   clock and lasts an hour, or the network's `maxValidationTimespanSeconds` when that is shorter: one not in a block by
   then is dead and built again, and the series' period and deadline must hold finality twice and a window (the setup
   checks it), so the network's day would ask days of them; the fee is what a node asks of a program call (pp-ledger's
-  ProgramTxHandler): the size fee (`calculateSizeFee`) on its arguments and the effects the node fills in when it runs
-  it, plus the cost (`programs.costOf`) of every frame it runs, nested calls included, and the charge for each account
-  it makes (its rent fee and the new-account fee, its whole first record in the effects). The effects aren't known
-  before a node runs the call, so each adapter states the most its method's can take (the storage writes the program's
-  layout fixes, every number at full width), and the fee is priced on that bound: a fee above the minimum is taken
-  whole, never refused. Both from the chain's config as the authority proof shows it; with a change pending, the
-  shorter window and the larger fee, so neither config refuses it. The records are built with pp-ledger's operation
-  library (`programCall`, `sign`, `signedRecord`), signed by the ledger key, and packed as a node takes them; the
-  adapters are the only code that names a program's method or arguments.
+  ProgramTxHandler): the size fee (`calculateSizeFee`) on its arguments, the effects the node fills in when it runs it
+  and 8 bytes for each account id it names (PG051), plus the cost (`programs.costOf`) of every frame it runs, nested
+  calls included, and the charge for each account it makes (its rent fee and the new-account fee, its whole first
+  record in the effects). The effects aren't known before a node runs the call, so each adapter states the most its
+  method's can take (the storage writes the program's layout fixes, every number at full width), and the fee is priced
+  on that bound: a fee above the minimum is taken whole, never refused. Both from the chain's config as the authority
+  proof shows it; with a change pending, the shorter window and the larger fee, so neither config refuses it. The
+  records are built with pp-ledger's operation library (`programCall`, `sign`, `signedRecord`), signed by the ledger
+  key, and packed as a node takes them; the adapters are the only code that names a program's method or arguments.
 - **The anchor, step by step.** Period p's tree is taken when the book closes p: the close gate holds back every entry
   of p + 1 until then, so no leaf has moved past p (one that has is a stop). The book keeps, for each closed period,
   every leaf open at its end brought to p (each account's, a zero-amount one too; the bank's own; each hold's while it
@@ -290,12 +290,13 @@ above, which run only on the primary.
      `close` itself, a drain over the final commitment: its shard nodes are the final period's tree at the
      distribution program's shard level (`level(shardDepth)`, none when the tree fits one distribution; the bank's
      tree checked against the commitment the series keeps, a stop if they differ), with a new account id for each
-     distribution it may make, drawn from a hash of the vault and the record's window (a taken id refuses the
-     record, which is dead at its window's end and built again with others); while the configs in force differ on
-     the shard level it waits. What the vault still owes is paid by `pay` as before; what is free goes into
-     distributions over the final commitment, which each customer claims with its `proof`; a deposit the final
-     commitment doesn't count the link `refund`s to its sender (anyone may). A close or refund made by someone else
-     first settles the bank's as included;
+     distribution it may make (it may make fewer, none when nothing is left after the cut; an id it doesn't use
+     stays free: PG051), drawn from a hash of the vault and the record's window (a taken id refuses the record,
+     which is dead at its window's end and built again with others); while the configs in force differ on the shard
+     level it waits. What the vault still owes is paid by `pay` as before; what is free goes into distributions
+     over the final commitment, which each customer claims with its `proof`; a deposit the final commitment doesn't
+     count the link `refund`s to its sender (anyone may). A close or refund made by someone else first settles the
+     bank's as included;
   4. once the vault is closed or drained, the release delay past and no challenge open, the link releases the bond
      (only its owner may), its stake back to the ledger account. The bank is then closed: the link shows it, and
      keeps paying what the vault owes.

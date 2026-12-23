@@ -21,6 +21,8 @@ namespace {
  * The least fee `call` may carry, the larger any config in force asks: the size fee on its arguments and its effects at
  * their largest, plus each frame's cost; never below what pp-ledger's minimumFeeFor asks of the record as built.
  */
+constexpr size_t NAMED_ID_BYTES = 8;
+
 Roe<uint64_t> feeFor(const RecordRules& rules, const ledger::operation::Operation& op, const CallRecord& call) {
   auto typed = op.record.decode();
   if (!typed) {
@@ -28,7 +30,9 @@ Roe<uint64_t> feeFor(const RecordRules& rules, const ledger::operation::Operatio
   }
   uint64_t fee = 0;
   for (const auto& config : rules.configs) {
-    auto size = ledger::chain_tx::calculateSizeFee(config, call.args.size() + call.effectsBytes);
+    // Each id the call names counts 8 bytes, made or not (PG051: a call makes at most the accounts it names).
+    auto size = ledger::chain_tx::calculateSizeFee(
+        config, call.args.size() + call.effectsBytes + NAMED_ID_BYTES * call.newAccountIds.size());
     auto record = ledger::minimumFeeFor(config, typed.value());
     if (!size || !record) {
       return RoeErrorBase("the record's fee: " + (size ? record.error().message : size.error().message));
