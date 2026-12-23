@@ -7,6 +7,8 @@
 #include "core/product/status/ProcessMetrics.h"
 #include "core/product/status/StatusHttpServer.h"
 
+#include <memory>
+
 namespace pp::bank::host {
 
 /** The book's side of the ledger link: where its deposits and periods are. */
@@ -54,6 +56,22 @@ struct StatusPage::Server {
       alarms.emplace_back(alarm);
     }
     out.set("challenge_alarms", common::Object::array(std::move(alarms)));
+    std::vector<common::Value> rent;
+    for (const chain::RentStanding& standing : state.rent) {
+      common::Object one;
+      one.set("account", standing.account);
+      one.set("what", standing.what);
+      one.set("paid_through", standing.paidThrough);
+      one.set("needs", standing.needs);
+      rent.emplace_back(std::make_shared<common::Object>(std::move(one)));
+    }
+    out.set("rent", common::Object::array(std::move(rent)));
+    out.set("ledger_balance", state.ledgerBalance);
+    std::vector<common::Value> rentAlarms;
+    for (const std::string& alarm : state.rentAlarms) {
+      rentAlarms.emplace_back(alarm);
+    }
+    out.set("rent_alarms", common::Object::array(std::move(rentAlarms)));
     out.set("deposits_from", place.depositsFrom);
     out.set("open_period", place.openPeriod);
     out.set("overdue", place.overdue);
@@ -113,6 +131,12 @@ Roe<std::string> StatusPage::start(const StatusOptions& options) {
         .Gauge("pp_bank_challenge_alarms",
                "Challenges the bank can't answer or is running out of time on: an alarm above 0.")
         .Set(static_cast<double>(state.challengeAlarms.size()));
+    metrics.Gauge("pp_bank_ledger_balance", "The ledger account's balance: it pays the rent ahead and every fee.")
+        .Set(static_cast<double>(state.ledgerBalance));
+    metrics
+        .Gauge("pp_bank_rent_alarms",
+               "The bank's accounts short of the rent the series needs, or the ledger account short: an alarm above 0.")
+        .Set(static_cast<double>(state.rentAlarms.size()));
   });
   core::StatusHttpBind bind;
   bind.host = options.host;

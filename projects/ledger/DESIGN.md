@@ -25,6 +25,7 @@ a clock or opens a connection of its own.
 | `Payouts` | What the vault still owes: withdrawals (`withdraw` with the debit's statement) and returns (`return`), each proposed once its commitment exists, and followed to `Paid` or refused. |
 | `Answers` | Every challenge of the bank's bond, answered from the closed period of the commitment it copied (its tree rebuilt from the book and checked against the commitment) and the journal (the owner's last authorization, kept on the leaf), each answer checked by pp-ledger's own `answer` run over the proven bond and series before it is sent; what it can't answer raised with why. |
 | `Setup` | The operator's command line for the chain (`pp-bank setup`): make the series, the vault and the bond (in that order, PG047), each checked first by the program's own `checkCreate` under every config in force and funded with its rent through what its series needs and `ledger.rent_weeks` beyond; then the close: the final commitment, drain and close the vault, release the bond. The rent kept ahead after the setup is the ledger link's. |
+| `Rent` | The rent kept ahead after the setup: for the series, the vault and the bond, how far each is paid and what its series needs, read under every config in force; a top-up from the ledger account when one is short of half `ledger.rent_weeks` ahead, journaled before its first send, settled once not needed, built again once dead; the alarms for an account short and a ledger account running low. |
 
 The engine stays as it is: `Book` decides and applies, the `Journal` keeps effects, the `Standby` follows. Phase 3
 adds effects (a reference issued, a deposit seen and credited, a period closed, a record built and settled, a payout
@@ -259,10 +260,15 @@ above, which run only on the primary.
      id a stranger took first is a stop: the operator configures another, before any deposit (the series and the
      vault are made before the bond, so the stake is never at risk of it).
 - **Rent and fees ahead.** The ledger link keeps the series', the vault's and the bond's rent paid `ledger.rent_weeks`
-  ahead (FORMATS § 7), a transfer from the ledger account journaled as a record (kind `rent`, its object the account
-  and the period it pays through), and the ledger account enough for its records' fees: `/status` and `/metrics` show
-  how far each is paid and the ledger account's balance, with an alarm well before either runs out (the operator tops
-  the ledger account up; nothing else does).
+  ahead (FORMATS § 7) of the slot the series needs it through for its next commitment (`livesThrough`, PG046), under
+  every config in force, the smallest any gives. An account paid less than half the weeks ahead gets one transfer from
+  the ledger account back to the whole weeks, journaled as a record (kind `rent`, its object the account and the slot
+  it pays through) before its first send and sent again as the same bytes; it is settled once the account no longer
+  needs one, and dead once a block past its window shows the account still short, then built again. An account short
+  of what its series needs now, a top-up the ledger account can't pay, and a ledger account holding less than the
+  weeks ahead of all three are alarms: `/status` shows how far each is paid, what its series needs and the ledger
+  account's balance, and `/metrics` the balance and the alarms (the operator tops the ledger account up; nothing else
+  does). The step runs before the commitment, which the series takes only with its accounts' rent paid.
 - **Closing, step by step.** A bank closes as a late one is frozen (pp-specs BA015): for new money, never for
   withdrawals.
   1. `pp-bank setup close` journals a closing effect naming the period it ends with (the open one, or a later one

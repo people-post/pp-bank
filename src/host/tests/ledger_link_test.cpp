@@ -270,4 +270,28 @@ TEST_F(LedgerLinkTest, AChallengeInAFinalBlockIsFollowedAndOneItCantAnswerRaised
   EXPECT_TRUE(view.sent.empty());
 }
 
+TEST_F(LedgerLinkTest, AnAccountShortOfRentIsToppedUpFromTheLedgerAccountAndShown) {
+  LedgerKey key = ledgerKey(0x5d);
+  key.genesisHash = testChain.at(0).hash;
+  LedgerLink link(*teller, flaky, RELAY, key);
+  view.accounts[ledger::AccountIds::ID_GENESIS] = genesisRenewingDaily(1, 12);
+  view.accounts[SERIES] = seriesWith(seriesTerms(VAULT), 0, {}, 50);
+  view.accounts[SERIES].wallet = fundedWallet(0, 0);
+  chain::ProvenAccount owner = keyedBy(key.publicKey);
+  owner.wallet->mBalances[ledger::AccountIds::ID_GENESIS] = 1'000'000'000'000'000;
+  view.accounts[LEDGER_ACCOUNT] = owner;
+  view.accounts[BOND] = bondWith(50'000);
+  view.accounts[VAULT] = vaultWith({to(400, 10)}, 50, 16, 400);
+
+  const LedgerState state = link.step();
+  EXPECT_TRUE(state.stop.empty()) << state.stop;
+  EXPECT_EQ(state.readErrors, 0u) << state.lastError;
+  ASSERT_EQ(state.rent.size(), 3u);
+  EXPECT_EQ(state.ledgerBalance, 1'000'000'000'000'000u);
+  ASSERT_FALSE(state.rentAlarms.empty()) << "the series short of what it needs";
+  EXPECT_NE(state.rentAlarms.front().find("series"), std::string::npos) << state.rentAlarms.front();
+  ASSERT_EQ(view.sent.size(), 1u);
+  EXPECT_EQ(state.recordsPending, 1u);
+}
+
 } // namespace

@@ -45,18 +45,21 @@ Roe<std::unique_ptr<LedgerLink>> LedgerLink::start(Teller& teller, BankNode& nod
   if (!client) {
     return client.error();
   }
-  auto link = std::make_unique<LedgerLink>(teller, client.value()->view(), settings.relay, std::move(key.value()));
+  auto link = std::make_unique<LedgerLink>(teller, client.value()->view(), settings.relay, std::move(key.value()),
+                                           settings.rentWeeks);
   link->client_ = std::move(client.value());
   link->stepper_ = std::make_unique<Stepper>(*link, settings.step);
   return link;
 }
 
-LedgerLink::LedgerLink(Teller& teller, chain::ChainView& chain, std::string relay, std::optional<LedgerKey> key)
+LedgerLink::LedgerLink(Teller& teller, chain::ChainView& chain, std::string relay, std::optional<LedgerKey> key,
+                       uint64_t rentWeeks)
     : teller_(teller),
       chain_(chain),
       binding_(std::make_unique<chain::Binding>(
           chain, teller.withBank([](engine::Bank& bank, int64_t) { return bank.book().config().vault; }))),
-      key_(std::move(key)) {
+      key_(std::move(key)),
+      rentWeeks_(rentWeeks) {
   state_.relay = std::move(relay);
 }
 
@@ -64,6 +67,7 @@ LedgerLink::~LedgerLink() {
   // The stepper first, so no step runs on the binding or the client as they go.
   stepper_.reset();
   answers_.reset();
+  rent_.reset();
   payouts_.reset();
   anchor_.reset();
   returns_.reset();
@@ -126,6 +130,16 @@ LedgerState LedgerLink::step() {
     }
   }
   state_.challengeAlarms = std::move(records->challengeAlarms);
+  if (records->rent) {
+    if (records->rent->alarms != state_.rentAlarms) {
+      for (const std::string& alarm : records->rent->alarms) {
+        ledgerLog().error << "the ledger: " << alarm;
+      }
+    }
+    state_.rent = records->rent->standing;
+    state_.ledgerBalance = records->rent->ledgerBalance;
+    state_.rentAlarms = records->rent->alarms;
+  }
   for (const chain::SendResult& sent : records->sent) {
     if (sent.sent == chain::Sent::Refused) {
       ++state_.refused;
@@ -172,6 +186,7 @@ LedgerLink::Records LedgerLink::stepRecords() {
     anchor_ = std::make_unique<chain::Anchor>(chain_, series, signer, key_->genesisHash);
     payouts_ = std::make_unique<chain::Payouts>(chain_, vault, signer, key_->genesisHash);
     answers_ = std::make_unique<chain::Answers>(chain_, series, signer, key_->genesisHash);
+    rent_ = std::make_unique<chain::Rent>(chain_, series, signer, key_->genesisHash, rentWeeks_);
     std::lock_guard lock(mutex_);
     state_.ledgerAccount = signer.account;
   }
@@ -193,6 +208,7 @@ LedgerLink::Records LedgerLink::stepRecords() {
   if (!out.stop.empty()) {
     return out;
   }
+  stepRent(out, finalized);
 
   // The returns first: a period's commitment waits for the returns of the deposits it counts.
   const auto [returnsPlan, returnsNowMs] = teller_.withBank(
@@ -323,6 +339,38 @@ LedgerLink::Records LedgerLink::stepRecords() {
   }
   countPending();
   return out;
+}
+
+void LedgerLink::stepRent(Records& out, uint64_t finalized) {
+  const auto [plan, nowMs] = teller_.withBank(
+      [](engine::Bank& bank, int64_t now) { return std::make_pair(chain::Rent::plan(bank.book()), now); });
+  auto read = rent_->read(plan, nowMs / 1000);
+  if (!read) {
+    out.failed = "the rent: " + read.error().message;
+    return;
+  }
+  rentFinal_.offer(read.value().at, chain::Concluded{read.value().settle, {}, {}});
+  auto final = rentFinal_.take(chain_, finalized);
+  if (!final) {
+    out.failed = "the rent: " + final.error().message;
+    return;
+  }
+  read.value().settle = std::move(final.value().settle);
+  auto toSend = teller_.withBank([&](engine::Bank& bank, int64_t now) {
+    auto records = chain::Rent::apply(bank, read.value());
+    if (records) {
+      records.value() = chain::stillOpen(std::move(records.value()), now / 1000);
+    }
+    return records;
+  });
+  if (!toSend) {
+    out.failed = "the rent: " + toSend.error().message;
+    return;
+  }
+  for (const chain::SendResult& sent : rent_->send(toSend.value())) {
+    out.sent.push_back(sent);
+  }
+  out.rent = std::move(read.value());
 }
 
 void LedgerLink::stepAnswers(Records& out, uint64_t finalized) {

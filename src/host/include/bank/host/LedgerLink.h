@@ -9,6 +9,7 @@
 #include "bank/chain/Answers.h"
 #include "bank/chain/Binding.h"
 #include "bank/chain/Payouts.h"
+#include "bank/chain/Rent.h"
 #include "bank/chain/Returns.h"
 
 #include "common/Error.h"
@@ -53,6 +54,14 @@ struct LedgerState {
    * can't answer, or is running out of time on, and why. Empty when none.
    */
   std::vector<std::string> challengeAlarms;
+  /**
+   * The series', the bond's and the vault's rent, as far as each is paid and what its series needs (projects/ledger
+   * DESIGN § 2, "Rent and fees ahead"); the ledger account's balance, which pays it and every record's fee; and what
+   * the operator must see to (an account short, the ledger account running low). Empty before the first read.
+   */
+  std::vector<chain::RentStanding> rent;
+  uint64_t ledgerBalance{0};
+  std::vector<std::string> rentAlarms;
 };
 
 /**
@@ -71,7 +80,8 @@ public:
   static Roe<std::unique_ptr<LedgerLink>> start(Teller& teller, BankNode& node, const LedgerSettings& settings,
                                                 const std::string& ledgerSeed);
   /** Over `chain`, stepped by `step()` alone: tests. With no key it only reads the deposits. */
-  LedgerLink(Teller& teller, chain::ChainView& chain, std::string relay = {}, std::optional<LedgerKey> key = {});
+  LedgerLink(Teller& teller, chain::ChainView& chain, std::string relay = {}, std::optional<LedgerKey> key = {},
+             uint64_t rentWeeks = 4);
   /** Stops: no step after it returns. */
   ~LedgerLink();
   LedgerLink(const LedgerLink&) = delete;
@@ -92,10 +102,14 @@ private:
     uint64_t followed{0};
     size_t challengesOpen{0};
     std::vector<std::string> challengeAlarms;
+    /** Set once the rent was read. */
+    std::optional<chain::RentRead> rent;
   };
   Records stepRecords();
   /** The answers' part: first, as they have deadlines; what fails is tried again next step, the rest goes on. */
   void stepAnswers(Records& out, uint64_t finalized);
+  /** The rent ahead's part: before the commitment, which the series takes only with its accounts' rent paid. */
+  void stepRent(Records& out, uint64_t finalized);
 
   struct Stepper;
 
@@ -110,6 +124,8 @@ private:
   std::unique_ptr<chain::Anchor> anchor_;
   std::unique_ptr<chain::Payouts> payouts_;
   std::unique_ptr<chain::Answers> answers_;
+  std::unique_ptr<chain::Rent> rent_;
+  uint64_t rentWeeks_;
   /** The follower's position, ahead of the journaled one (`Answers::JOURNAL_EVERY`); none before its first step. */
   std::optional<chain::Position> followAt_;
   /** Each step's conclusions, journaled once final; only `stepRecords` touches them. */
@@ -117,6 +133,7 @@ private:
   chain::UntilFinal anchorFinal_;
   chain::UntilFinal payoutsFinal_;
   chain::UntilFinal answersFinal_;
+  chain::UntilFinal rentFinal_;
   mutable std::mutex mutex_;
   LedgerState state_;
   /** Last, so it stops first. */

@@ -10,6 +10,7 @@ add_library(pp_bank_chain STATIC
   Proven.cpp
   Records.cpp
   Payouts.cpp
+  Rent.cpp
   Returns.cpp
   Setup.cpp
   programs/Challenge.cpp

@@ -110,9 +110,9 @@ private:
   TestChain& chain_;
 };
 
-/** The genesis account as proven, its config's slot duration and finality (and a change pending). */
-inline ProvenAccount genesisWith(uint64_t slotDuration, uint64_t finalitySeconds,
-                                 std::optional<uint64_t> pending = {}) {
+/** The genesis account's meta: its config's slot duration and finality (and a change pending). */
+inline ledger::GenesisAccountMeta genesisMetaWith(uint64_t slotDuration, uint64_t finalitySeconds,
+                                                  std::optional<uint64_t> pending = {}) {
   ledger::GenesisAccountMeta meta;
   meta.config.slotDuration = slotDuration;
   meta.config.finalitySeconds = finalitySeconds;
@@ -127,10 +127,28 @@ inline ProvenAccount genesisWith(uint64_t slotDuration, uint64_t finalitySeconds
     meta.pending.config = meta.config;
     meta.pending.config.finalitySeconds = *pending;
   }
+  return meta;
+}
+
+/** The genesis account as proven, its meta as `genesisMetaWith` makes it. */
+inline ProvenAccount genesisOf(const ledger::GenesisAccountMeta& meta) {
   ProvenAccount account;
   account.wallet = ledger::Wallet{};
   account.attachment = meta.ltsToString();
   return account;
+}
+
+/** The genesis account as proven, its config's slot duration and finality (and a change pending). */
+inline ProvenAccount genesisWith(uint64_t slotDuration, uint64_t finalitySeconds,
+                                 std::optional<uint64_t> pending = {}) {
+  return genesisOf(genesisMetaWith(slotDuration, finalitySeconds, pending));
+}
+
+/** The test genesis renewing daily (the checkpoint's least age), so that a program account's rent counts. */
+inline ProvenAccount genesisRenewingDaily(uint64_t slotDuration, uint64_t finalitySeconds) {
+  ledger::GenesisAccountMeta meta = genesisMetaWith(slotDuration, finalitySeconds);
+  meta.config.checkpoint.minAgeSeconds = 24 * 3600;
+  return genesisOf(meta);
 }
 
 /** The test book's series (the engine tests' `SERIES`), its bond, and its owner: the bank's ledger account. */
