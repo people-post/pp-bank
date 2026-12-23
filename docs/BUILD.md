@@ -27,7 +27,8 @@ target_link_libraries(your_target PRIVATE pp::bank_contract)
 - **For the binary only** (`PP_BANK_BUILD_BINARY`): pp-cpp-core's base and product capabilities (the status server
   `pp_core_product_status`, `pp::http` with TLS), **pp-cpp-amp** (`pp_amp_link`) and **pp-cpp-mesh** (`pp_mesh`): a
   build that has the targets keeps its own; without them pp-bank adds core's capabilities the way a node's root does,
-  core's tests off. A project that adds pp-bank for its libraries gets none of them.
+  core's tests off. Its link to the chain needs pp-ledger lib-v7.6.0 or later, whose client names a refusal of the
+  record itself (`E_TX_INVALID`, `E_TX_REFUSED`). A project that adds pp-bank for its libraries gets none of them.
 - **Options:** `PP_BANK_BUILD_TESTS` and `PP_BANK_BUILD_BINARY` (the `pp-bank` binary and its host; both default on
   only as the top-level project), `PP_BANK_WARNINGS_AS_ERRORS` (its own targets; default: the shared
   `PP_WARNINGS_AS_ERRORS` when set, otherwise on only as the top-level project).

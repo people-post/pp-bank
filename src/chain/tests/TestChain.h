@@ -134,9 +134,11 @@ public:
   }
   SendResult send(const std::string& record) override {
     sent.push_back(record);
-    return {Sent::Taken, ""};
+    return answer;
   }
 
+  /** What a send is answered: taken unless a test says. */
+  SendResult answer{Sent::Taken, "", false};
   ChainConfig chainConfig;
   std::map<uint64_t, ProvenAccount> accounts;
   std::vector<std::string> sent;

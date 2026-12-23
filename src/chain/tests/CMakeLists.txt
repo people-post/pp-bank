@@ -9,6 +9,7 @@ add_executable(pp_bank_chain_test
   payouts_test.cpp
   proven_test.cpp
   records_test.cpp
+  refusal_watch_test.cpp
   rent_test.cpp
   returns_test.cpp
   setup_steps_test.cpp)

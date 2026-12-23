@@ -191,6 +191,7 @@ LedgerState LedgerLink::stepOnce() {
     }
   }
   state_.challengeAlarms = std::move(records.challengeAlarms);
+  state_.disputes = std::move(records.disputes);
   if (records.rent) {
     if (records.rent->alarms != state_.rentAlarms) {
       for (const std::string& alarm : records.rent->alarms) {
@@ -275,6 +276,11 @@ LedgerLink::Records LedgerLink::stepRecords(const std::map<std::string, std::str
   if (stopped.count(PIECE_CLOSE) == 0) {
     stepClosing(out, finalized);
   }
+  for (const chain::RefusalWatch* watch : {&returnsWatch_, &anchorWatch_, &payoutsWatch_, &closingWatch_}) {
+    for (std::string& dispute : watch->alarms()) {
+      out.disputes.push_back(std::move(dispute));
+    }
+  }
   out.pending = pendingRecords();
   return out;
 }
@@ -308,6 +314,7 @@ void LedgerLink::stepReturns(Records& out, uint64_t finalized) {
   // What the newest read shows settled is not sent again while its block waits to be final.
   const std::vector<chain::Settle> shown = read.value().settle;
   read.value().settle = std::move(final.value().settle);
+  returnsWatch_.settled(read.value().settle);
   auto toSend = teller_.withBank([&](engine::Bank& bank, int64_t now) {
     auto records = chain::Returns::apply(bank, read.value());
     if (records) {
@@ -319,9 +326,14 @@ void LedgerLink::stepReturns(Records& out, uint64_t finalized) {
     out.failed.push_back("the returns: " + toSend.error().message);
     return;
   }
-  for (const chain::ReturnSent& sent : returns_->send(toSend.value())) {
-    out.sent.push_back(sent.result);
+  if (disputed(returnsWatch_, toSend.value(), PIECE_RETURNS, out)) {
+    return;
   }
+  std::vector<chain::SendResult> results;
+  for (chain::ReturnSent& sent : returns_->send(toSend.value())) {
+    results.push_back(std::move(sent.result));
+  }
+  sentBy(returnsWatch_, toSend.value(), std::move(results), out);
 }
 
 void LedgerLink::stepAnchor(Records& out, uint64_t finalized) {
@@ -364,6 +376,7 @@ void LedgerLink::stepAnchor(Records& out, uint64_t finalized) {
   // What the newest read shows settled is not sent again while its block waits to be final.
   const std::vector<chain::Settle> shown = plan.settle;
   plan.settle = std::move(final.value().settle);
+  anchorWatch_.settled(plan.settle);
   auto toSend = teller_.withBank([&](engine::Bank& bank, int64_t now) {
     auto records = chain::Anchor::apply(bank, plan, built.value());
     if (records) {
@@ -375,9 +388,10 @@ void LedgerLink::stepAnchor(Records& out, uint64_t finalized) {
     out.failed.push_back("the anchor: " + toSend.error().message);
     return;
   }
-  for (const chain::SendResult& sent : anchor_->send(toSend.value())) {
-    out.sent.push_back(sent);
+  if (disputed(anchorWatch_, toSend.value(), PIECE_ANCHOR, out)) {
+    return;
   }
+  sentBy(anchorWatch_, toSend.value(), anchor_->send(toSend.value()), out);
   if (built.value().commitment) {
     ledgerLog().info << "the ledger: period " << built.value().commitment->period << "'s commitment built, total "
                      << built.value().commitment->total;
@@ -409,6 +423,7 @@ void LedgerLink::stepPayouts(Records& out, uint64_t finalized) {
   const std::vector<chain::Settle> shown = read.value().settle;
   read.value().settle = std::move(final.value().settle);
   read.value().withdrawn = std::move(final.value().withdrawn);
+  payoutsWatch_.settled(read.value().settle);
   auto toSend = teller_.withBank([&](engine::Bank& bank, int64_t now) {
     auto records = chain::Payouts::apply(bank, read.value());
     if (records) {
@@ -420,9 +435,10 @@ void LedgerLink::stepPayouts(Records& out, uint64_t finalized) {
     out.failed.push_back("the payouts: " + toSend.error().message);
     return;
   }
-  for (const chain::SendResult& sent : payouts_->send(toSend.value())) {
-    out.sent.push_back(sent);
+  if (disputed(payoutsWatch_, toSend.value(), PIECE_PAYOUTS, out)) {
+    return;
   }
+  sentBy(payoutsWatch_, toSend.value(), payouts_->send(toSend.value()), out);
 }
 
 void LedgerLink::stepClosing(Records& out, uint64_t finalized) {
@@ -453,6 +469,7 @@ void LedgerLink::stepClosing(Records& out, uint64_t finalized) {
   // What the newest read shows settled is not sent again while its block waits to be final.
   const std::vector<chain::Settle> shown = read.value().settle;
   read.value().settle = std::move(final.value().settle);
+  closingWatch_.settled(read.value().settle);
   auto toSend = teller_.withBank([&](engine::Bank& bank, int64_t now) {
     auto records = chain::Closing::apply(bank, read.value());
     if (records) {
@@ -467,9 +484,10 @@ void LedgerLink::stepClosing(Records& out, uint64_t finalized) {
   for (const chain::BuiltClosing& b : read.value().built) {
     ledgerLog().info << "the ledger: the close's record " << b.record.id << " built";
   }
-  for (const chain::SendResult& sent : closing_->send(toSend.value())) {
-    out.sent.push_back(sent);
+  if (disputed(closingWatch_, toSend.value(), PIECE_CLOSE, out)) {
+    return;
   }
+  sentBy(closingWatch_, toSend.value(), closing_->send(toSend.value()), out);
   if (!read.value().waits.empty()) {
     out.waits = read.value().waits;
   }
@@ -493,6 +511,7 @@ void LedgerLink::stepRent(Records& out, uint64_t finalized) {
   // What the newest read shows settled is not sent again while its block waits to be final.
   const std::vector<chain::Settle> shown = read.value().settle;
   read.value().settle = std::move(final.value().settle);
+  rentWatch_.settled(read.value().settle);
   auto toSend = teller_.withBank([&](engine::Bank& bank, int64_t now) {
     auto records = chain::Rent::apply(bank, read.value());
     if (records) {
@@ -504,10 +523,14 @@ void LedgerLink::stepRent(Records& out, uint64_t finalized) {
     out.failed.push_back("the rent: " + toSend.error().message);
     return;
   }
-  for (const chain::SendResult& sent : rent_->send(toSend.value())) {
-    out.sent.push_back(sent);
+  if (disputed(rentWatch_, toSend.value(), nullptr, out)) {
+    return;
   }
+  sentBy(rentWatch_, toSend.value(), rent_->send(toSend.value()), out);
   out.rent = std::move(read.value());
+  for (std::string& alarm : rentWatch_.alarms()) {
+    out.rent->alarms.push_back(std::move(alarm));
+  }
 }
 
 void LedgerLink::stepAnswers(Records& out, uint64_t finalized) {
@@ -572,6 +595,7 @@ void LedgerLink::stepAnswers(Records& out, uint64_t finalized) {
   const std::vector<chain::Settle> shown = plan.settle;
   plan.settle = std::move(final.value().settle);
   plan.ended = std::move(final.value().ended);
+  answersWatch_.settled(plan.settle);
   auto toSend = teller_.withBank([&](engine::Bank& bank, int64_t now) {
     auto records = chain::Answers::apply(bank, plan, built);
     if (records) {
@@ -586,8 +610,33 @@ void LedgerLink::stepAnswers(Records& out, uint64_t finalized) {
   for (const chain::AnswerBuilt& answer : built.answers) {
     ledgerLog().info << "the ledger: challenge " << answer.challenge << " answered";
   }
-  for (const chain::SendResult& sent : answers_->send(toSend.value())) {
-    out.sent.push_back(sent);
+  if (disputed(answersWatch_, toSend.value(), nullptr, out)) {
+    return;
+  }
+  sentBy(answersWatch_, toSend.value(), answers_->send(toSend.value()), out);
+  for (std::string& alarm : answersWatch_.alarms()) {
+    out.challengeAlarms.push_back(std::move(alarm));
+  }
+}
+
+bool LedgerLink::disputed(chain::RefusalWatch& watch, const std::vector<engine::RecordEffect>& toSend,
+                          const char* piece, Records& out) {
+  for (const chain::Disputed& d : watch.rebuilt(toSend)) {
+    if (d.second && piece != nullptr) {
+      out.stops.emplace_back(piece, d.why);
+      return true;
+    }
+    ledgerLog().error << "the ledger: " << d.why;
+  }
+  return false;
+}
+
+void LedgerLink::sentBy(chain::RefusalWatch& watch, const std::vector<engine::RecordEffect>& records,
+                        std::vector<chain::SendResult> results, Records& out) {
+  watch.sent(records, results);
+  watch.stepped();
+  for (chain::SendResult& sent : results) {
+    out.sent.push_back(std::move(sent));
   }
 }
 

@@ -10,6 +10,7 @@
 #include "bank/chain/Binding.h"
 #include "bank/chain/Closing.h"
 #include "bank/chain/Payouts.h"
+#include "bank/chain/RefusalWatch.h"
 #include "bank/chain/Rent.h"
 #include "bank/chain/Returns.h"
 
@@ -43,6 +44,13 @@ struct LedgerState {
    * holds until a restart, the other pieces stepping on.
    */
   std::map<std::string, std::string> stopped;
+  /**
+   * The pieces' records built again after the chain refused them by name to their window's end while the bank's check
+   * passes them (projects/ledger DESIGN § 2, "A refusal is a node's word; the stop is the bank's"): an alarm the first
+   * window, a stop (`stopped`) the second in a row; each listed until its record settles. The answers' and the rent's
+   * are in their own alarms.
+   */
+  std::vector<std::string> disputes;
   /** Deposits in the vault not final yet, at the last read. */
   size_t pending{0};
   /** Reads that failed (the relay unreached, a reply refused), each tried again at the next step. */
@@ -136,6 +144,7 @@ private:
     uint64_t finalized{0};
     uint64_t relayFinalized{0};
     std::vector<std::string> challengeAlarms;
+    std::vector<std::string> disputes;
     /** Set once the rent was read. */
     std::optional<chain::RentRead> rent;
     bool closed{false};
@@ -162,6 +171,15 @@ private:
   void stepRent(Records& out, uint64_t finalized);
   /** The close's part, once the bank is closing: last, and what it waits for is what the records wait for. */
   void stepClosing(Records& out, uint64_t finalized);
+  /**
+   * Before a piece's records go: those built again after the chain refused them by name are alarms, and a second in a
+   * row stops `piece`, sending nothing (true). The answers and the rent pass no piece: they never stop.
+   */
+  static bool disputed(chain::RefusalWatch& watch, const std::vector<engine::RecordEffect>& toSend, const char* piece,
+                       Records& out);
+  /** A piece's sends this step, `results[i]` the answer to `records[i]`: kept for its watch and the state. */
+  static void sentBy(chain::RefusalWatch& watch, const std::vector<engine::RecordEffect>& records,
+                     std::vector<chain::SendResult> results, Records& out);
 
   struct Stepper;
 
@@ -188,6 +206,15 @@ private:
   chain::UntilFinal answersFinal_;
   chain::UntilFinal rentFinal_;
   chain::UntilFinal closingFinal_;
+  /** Each piece's refusals by name (memory only: a restart starts afresh); only `stepRecords` touches them. */
+  chain::RefusalWatch returnsWatch_;
+  chain::RefusalWatch anchorWatch_;
+  chain::RefusalWatch payoutsWatch_;
+  chain::RefusalWatch answersWatch_;
+  /** A top-up is built again under a new id (it names its read's slot): by its account. */
+  chain::RefusalWatch rentWatch_{
+      [](const engine::RecordEffect& r) { return chain::rentAccountOf(r.object).value_or(r.id); }};
+  chain::RefusalWatch closingWatch_;
   mutable std::mutex mutex_;
   LedgerState state_;
   /** Last, so it stops first. */

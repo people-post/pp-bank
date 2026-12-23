@@ -78,6 +78,12 @@ enum class Sent : uint8_t {
 struct SendResult {
   Sent sent{Sent::Unanswered};
   std::string message;
+  /**
+   * Refused, and the node named the record itself: pp-ledger's E_TX_INVALID (it never admits these bytes) or
+   * E_TX_REFUSED (the chain's rules at its state). The node's word, not a proof (DESIGN § 2, "A refusal is a node's
+   * word; the stop is the bank's"); a node before pp-ledger lib-v7.6.0 names none.
+   */
+  bool named{false};
 };
 
 class ChainView {

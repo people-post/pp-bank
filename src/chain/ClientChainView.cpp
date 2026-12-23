@@ -372,7 +372,8 @@ SendResult ClientChainView::send(const std::string& record) {
   if (Client::isRetryable(e) || e.code == Client::E_INVALID_RESPONSE || e.code == Client::E_PARSE_ERROR) {
     return {Sent::Unanswered, e.message};
   }
-  return {Sent::Refused, e.message};
+  const bool named = e.code == Client::E_TX_INVALID || e.code == Client::E_TX_REFUSED;
+  return {Sent::Refused, e.message, named};
 }
 
 } // namespace pp::bank::chain
