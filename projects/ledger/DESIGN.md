@@ -559,12 +559,10 @@ One branch and one PR, a commit per step, draft until the end-to-end passes:
   still over it) is not compared: the run under the tip starts there.
 - **Open:** the closed periods keep their statements in memory, a leg's sequence and hash each (40 bytes); a bank with
   millions of legs a period would rebuild a period's from the journal when a challenge asks, rather than keep them.
-- **Open (from review, 2026-12-23), each with its follow-up.** Found in the code read before the merge; each changes
-  what the link does on a fault, so each is its own change after this one.
-  - Text a relay sends (its errors, a refusal's reason) goes into the log as it came. Follow-up: log it as outside text
-    (pp-cpp-common's `LogOutsideText`, from v1.15.0) at the next common pin.
-  - The stop for a final block a new signed tip is not over (a final block rewound) is covered by reading, not a test:
-    it needs a chain that can fork, which pp-ledger's test chain can't. Follow-up: a test once it can.
+- **Open (from review, 2026-12-23):** text a relay sends (its errors, a refusal's reason) goes into the log as it
+  came. Follow-up: log it as outside text (pp-cpp-common's `LogOutsideText`, from v1.15.0) at the next common pin. The
+  stop for a final block a new signed tip is not over, the other item found then, has its test: a relay serving
+  another chain from the final block up, every block hashing and linked, under a tip signed for its top.
 - **Open:** a restart forgets a held certificate, its generation's lowest tip and the highest generation of a checked
   tip, and the bank reads a single relay: one that leaves them out leaves the old generation unbounded for this bank, as
   before B038. To be decided with pp-ledger's open item for a reader that never met a certificate (BEACON_AUTHORITY §

@@ -7,6 +7,7 @@
 #include "ledger/client/Client.h"
 #include "ledger/common/BinaryPack.hpp"
 #include "ledger/common/Meta.h"
+#include "ledger/common/Utilities.h"
 #include "ledger/operation/Operation.h"
 #include "ledger/test_chain/TestChain.h"
 
@@ -48,6 +49,8 @@ struct Relay {
   std::optional<Client::SignedTip> showsTip;
   /** The equivocation `STATUS` shows in place of the chain's. */
   std::optional<Client::Equivocation> showsEquivocation;
+  /** Blocks served in place of the chain's, by height. */
+  std::map<uint64_t, ledger::Ledger::ChainNode> servesBlocks;
   /** Serves authority proofs without their beacon certificates: as if no block committed one. */
   bool leavesOutCertificates{false};
 };
@@ -77,6 +80,13 @@ public:
     }
     if (request.value().type == Client::T_REQ_BLOCK_GET) {
       ++relay_.blockReads;
+      auto height = ledger::utl::binaryUnpack<uint64_t>(request.value().payload);
+      if (height && relay_.servesBlocks.count(height.value()) > 0) {
+        auto response = ledger::utl::binaryUnpack<Client::Response>(reply.value());
+        EXPECT_TRUE(response);
+        response.value().payload = relay_.servesBlocks.at(height.value()).ltsToString();
+        return ledger::utl::binaryPack(response.value());
+      }
       if (relay_.dropsARecord) {
         return withoutARecord(reply.value());
       }
@@ -633,6 +643,45 @@ TEST_F(ClientChainViewTest, TheFinalBlockNeverFallsUnderAnOlderTip) {
   auto back = v.status();
   ASSERT_TRUE(back) << back.error().message;
   EXPECT_EQ(back.value().finalized, now.value().finalized);
+}
+
+TEST_F(ClientChainViewTest, ATipTheFinalBlockIsNotUnderIsAStop) {
+  open(3'600);
+  blocks(2);
+  auto v = view();
+  ASSERT_TRUE(v.status());
+  ASSERT_TRUE(chain->finalize());
+  blocks(2);
+  auto status = v.status();
+  ASSERT_TRUE(status) << status.error().message;
+  const uint64_t final = status.value().finalized;
+  const uint64_t top = status.value().tip;
+  ASSERT_GT(final, 0u);
+  ASSERT_LT(final, top);
+
+  // Another chain from the final block up, as a key that signs two chains would serve it: the final block changed, each
+  // block above it linked to the one below, and a tip at the same height signed for its top. Every block checks.
+  std::string below = block(final - 1).hash;
+  for (uint64_t h = final; h <= top; ++h) {
+    auto node = block(h);
+    if (h == final) {
+      node.block.timestamp += 1;
+    }
+    node.block.previousHash = below;
+    node.hash = ledger::utl::sha256Raw(node.block.headerToString());
+    below = node.hash;
+    relay.servesBlocks[h] = node;
+  }
+  auto other = chain->signTip(chain->beaconKeys().front(), top, below);
+  ASSERT_TRUE(other) << other.error().message;
+  relay.showsTip = other.value();
+  status = v.status();
+  ASSERT_TRUE(status) << status.error().message;
+  EXPECT_NE(status.value().stop.find("block " + std::to_string(final) + ", final under an earlier tip, is not under"),
+            std::string::npos)
+      << status.value().stop;
+  EXPECT_EQ(status.value().tip, top) << "nothing moves across a stop";
+  EXPECT_EQ(status.value().finalized, final);
 }
 
 TEST_F(ClientChainViewTest, TheFinalBlockIsFoundOncePerTip) {
