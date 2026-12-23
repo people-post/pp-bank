@@ -139,7 +139,11 @@ Roe<std::unique_ptr<DataFolder>> DataFolder::open(const std::string& dir) {
   struct SeedFile {
     const char* name;
     std::string* out;
-    /** The journal names its key, so once the journal exists the seed is restored, never made again. */
+    /**
+     * The journal names its key, so once the journal exists the seed is restored, never made again. The ledger key
+     * it doesn't name (a bank from before the ledger binding has none, and makes it at its first open since); one lost
+     * and made anew owns no series, and the ledger link stops saying so (chain::readSigner).
+     */
     bool journalNamesIt;
   };
   for (auto [name, out, journalNamesIt] :

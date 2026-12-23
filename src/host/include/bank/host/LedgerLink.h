@@ -90,11 +90,15 @@ public:
   LedgerLink(const LedgerLink&) = delete;
   LedgerLink& operator=(const LedgerLink&) = delete;
 
-  /** One step: plan, read, apply. Nothing once stopped. */
+  /**
+   * One step: plan, read, apply. Nothing once stopped. An exception inside it is a stop, its message the reason: the
+   * stepper's timer ends with it, so /status says so rather than show a link that no longer steps.
+   */
   LedgerState step();
   LedgerState state() const;
 
 private:
+  LedgerState stepOnce();
   /** The records' part of a step: what it found, folded into the state. */
   struct Records {
     std::string stop;

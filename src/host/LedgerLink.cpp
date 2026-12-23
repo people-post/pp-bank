@@ -5,6 +5,7 @@
 #include "common/Logger.h"
 #include "common/ThreadExecutor.h"
 
+#include <exception>
 #include <optional>
 
 namespace pp::bank::host {
@@ -77,6 +78,17 @@ LedgerLink::~LedgerLink() {
 }
 
 LedgerState LedgerLink::step() {
+  try {
+    return stepOnce();
+  } catch (const std::exception& e) {
+    std::lock_guard lock(mutex_);
+    state_.stop = std::string("a step failed: ") + e.what();
+    ledgerLog().error << "the ledger link stops until a restart: " << state_.stop;
+    return state_;
+  }
+}
+
+LedgerState LedgerLink::stepOnce() {
   if (!state().stop.empty()) {
     return state();
   }

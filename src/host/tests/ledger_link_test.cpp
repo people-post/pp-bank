@@ -16,6 +16,8 @@
 
 #include <gtest/gtest.h>
 
+#include <stdexcept>
+
 #include <filesystem>
 
 using namespace pp;
@@ -41,8 +43,15 @@ class FlakyView final : public chain::ChainView {
 public:
   explicit FlakyView(ScriptedView& view) : view_(view) {}
   bool down{false};
+  /** Throws from status(), as a bug below the link would. */
+  bool throws{false};
 
-  chain::Roe<chain::ChainStatus> status() override { return view_.status(); }
+  chain::Roe<chain::ChainStatus> status() override {
+    if (throws) {
+      throw std::runtime_error("a bug below the link");
+    }
+    return view_.status();
+  }
   chain::Roe<std::vector<Node>> blocks(uint64_t from, size_t limit) override { return view_.blocks(from, limit); }
   chain::Roe<chain::ChainConfig> config() override {
     if (down) {
@@ -153,6 +162,18 @@ TEST_F(LedgerLinkTest, AFailedReadIsCountedAndTriedAgain) {
   EXPECT_EQ(aliceHas(), 400u);
 }
 
+TEST_F(LedgerLinkTest, AnExceptionInAStepIsAStopTheStatusShows) {
+  LedgerLink link(*teller, flaky);
+  vaultAt(50, {to(400, 10)});
+  flaky.throws = true;
+  LedgerState state = link.step();
+  EXPECT_EQ(state.stop, "a step failed: a bug below the link");
+  EXPECT_EQ(link.state().stop, state.stop);
+  flaky.throws = false;
+  EXPECT_FALSE(link.step().stop.empty()) << "the operator restarts it";
+  EXPECT_EQ(aliceHas(), 0u);
+}
+
 TEST_F(LedgerLinkTest, AStopHoldsUntilARestart) {
   LedgerLink link(*teller, flaky);
   vaultAt(50, {to(400, 10)});
@@ -183,7 +204,9 @@ TEST_F(LedgerLinkTest, ASeriesOwnedByAnotherKeyIsAStop) {
   vaultAt(50, {to(400, 10)});
   view.accounts[SERIES] = seriesWith(seriesTerms(VAULT), 0, {}, 50);
   view.accounts[LEDGER_ACCOUNT] = keyedBy(ledgerKey(0x5e).publicKey);
-  EXPECT_EQ(link.step().stop, "series 7's owner, account 1000123, is not the bank's ledger key alone");
+  EXPECT_EQ(link.step().stop,
+            "series 7's owner, account 1000123, is not the bank's ledger key alone: if "
+            "keys/ledger.seed was lost and made anew, restore it");
 }
 
 TEST_F(LedgerLinkTest, WithTheSeriesOwnedByItsKeyAClosedPeriodIsCommitted) {

@@ -188,7 +188,9 @@ Roe<SignerRead> readSigner(ChainView& chain, uint64_t series, const std::string&
   }
   const auto& wallet = account.value().wallet;
   if (!wallet || wallet->publicKeys != std::vector<std::string>{publicKey} || wallet->minSignatures != 1) {
-    out.stop = what + "'s owner, account " + std::to_string(owner) + ", is not the bank's ledger key alone";
+    // The ledger key is the one seed made anew beside a journal (the journal doesn't name it), so a lost one shows here.
+    out.stop = what + "'s owner, account " + std::to_string(owner) +
+               ", is not the bank's ledger key alone: if keys/ledger.seed was lost and made anew, restore it";
     return out;
   }
   out.signer = LedgerSigner{owner, publicKey, secretKey};

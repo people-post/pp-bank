@@ -95,8 +95,27 @@ TEST_F(DepositsSeenTest, DepositsAreTakenInOrderOnce) {
   EXPECT_FALSE(book.decideSeen(seen(1, 100, ref), 10)) << "0 is next";
   take(book.decideSeen(seen(0, 100, ref), 10).value());
   EXPECT_FALSE(book.decideSeen(seen(0, 100, ref), 10)) << "once";
-  EXPECT_FALSE(book.decideSeen(seen(1, 0, ref), 10));
   EXPECT_FALSE(book.decideSeen(seen(1, 100, "short"), 10));
+}
+
+TEST_F(DepositsSeenTest, ADepositWithNothingLeftIsSeenAndTheNextRead) {
+  // Refunded by anyone after the vault's close, before the bank first read it: nothing to account for, and it must
+  // not hold back the deposits after it.
+  const std::string ref = referenceFor('\x61');
+  auto empty = book.decideSeen(seen(0, 0, ref), 10);
+  ASSERT_TRUE(empty) << empty.error().message;
+  EXPECT_FALSE(empty.value().account);
+  EXPECT_EQ(empty.value().credited, 0u);
+  EXPECT_EQ(empty.value().returned(), 0u);
+  auto replayed = decodeEffect(encodeEffect(empty.value()));
+  ASSERT_TRUE(replayed) << "journaled and replayed";
+  take(replayed.value());
+  EXPECT_EQ(book.depositsFrom(), 1u);
+  EXPECT_TRUE(book.returnsOwed().empty());
+  EXPECT_FALSE(book.depositRef(ref)->used) << "still open: nothing came in under it";
+  auto next = book.decideSeen(seen(1, 300, ref), 10);
+  ASSERT_TRUE(next);
+  EXPECT_EQ(next.value().credited, 300u);
 }
 
 TEST_F(DepositsSeenTest, TheyAreJournaledAndReplayed) {

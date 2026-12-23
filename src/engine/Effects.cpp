@@ -238,10 +238,10 @@ ResultOrError<Effect, RoeErrorBase> decodeEffect(std::string_view bytes) {
       }
       seen.credit = std::get<EntryEffect>(std::move(credit.value()));
     }
-    // Credited and returned add up to the deposit; a credit names an account and has its entry.
-    if (!ok || !r.done() || seen.deposit.reference.size() != 32 || seen.deposit.amount == 0 ||
-        seen.credited > seen.deposit.amount || (seen.credited > 0) != seen.credit.has_value() ||
-        (seen.credited > 0 && !seen.account)) {
+    // Credited and returned add up to the deposit (0 for one refunded before the bank read it); a credit names an
+    // account and has its entry.
+    if (!ok || !r.done() || seen.deposit.reference.size() != 32 || seen.credited > seen.deposit.amount ||
+        (seen.credited > 0) != seen.credit.has_value() || (seen.credited > 0 && !seen.account)) {
       return refused("not a deposit accounted for");
     }
     return Effect(std::move(seen));

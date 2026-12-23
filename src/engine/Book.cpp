@@ -707,11 +707,16 @@ ResultOrError<DepositEffect, Refused> Book::decideSeen(const SeenDeposit& d, int
     return refused(Refusal::InvalidRequest,
                    "deposit " + std::to_string(d.number) + ": the next is " + std::to_string(depositsFrom_));
   }
-  if (d.amount == 0 || d.reference.size() != 32) {
+  if (d.reference.size() != 32) {
     return refused(Refusal::InvalidRequest, "deposit " + std::to_string(d.number) + " is not one");
   }
   DepositEffect effect;
   effect.deposit = d;
+  if (d.amount == 0) {
+    // Nothing left in it when first read (refunded by anyone after the vault's close, say): seen, so the next is read,
+    // and nothing to credit or return.
+    return effect;
+  }
   const DepositRef* ref = depositRef(d.reference);
   if (ref == nullptr || account(ref->account) == nullptr) {
     return effect;
