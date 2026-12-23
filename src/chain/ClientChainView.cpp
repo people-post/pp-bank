@@ -115,7 +115,8 @@ Roe<ChainStatus> ClientChainView::status() {
   const bool newTip = !finalFor_ || !(*finalFor_ == tip);
   if (newTip && !finalizedHash_.empty()) {
     // The block found final never falls: a tip below it is stale (ask again), and one it is not under rewound a final
-    // block (Stop, don't guess). Either way the last checked tip stays.
+    // block (Stop, don't guess). Either way the last checked tip stays; `trail_` already holds the new tip's trail,
+    // which the next tip checks against as well (it only grows), and nothing reads it for the old tip.
     if (tip.height < finalized_) {
       return failed("signed tip", "at " + std::to_string(tip.height) + ", below block " + std::to_string(finalized_) +
                                       " found final: a stale tip, ask again");
@@ -193,10 +194,11 @@ Roe<std::vector<Node>> ClientChainView::blocks(uint64_t from, size_t limit) {
 Roe<std::pair<uint64_t, uint64_t>> ClientChainView::finalBy(uint64_t hint) {
   // Final by the chain's own rule (pp-ledger PROGRAMS § 9.3, FN007, FN009): the highest block whose `finalAt` (hashed
   // into it) is at or before the start of the checked tip's slot, never below the last block found final. A stale tip
-  // only holds the bank back. The relay's height is a hint, moving it neither way: the search tries it first, and as
-  // `finalAt` never falls with the height, steps from there in doubling steps (up toward the tip while final, down
-  // toward the last block found final while not) and then halves. A right hint costs two probes; a wrong one, a few
-  // times the distance it was wrong by, all near the top of what the run links anyway.
+  // only holds the bank back. The relay's height is a hint, moving it neither way: the search tries it first (none above
+  // the last block found final: that block, or the tip at a start), and as `finalAt` never falls with the height, steps
+  // from there in doubling steps (up toward the tip while final, down toward the last block found final while not) and
+  // then halves. A right hint costs two probes; a wrong one, a few times the distance it was wrong by, all near the top
+  // of what the run links anyway.
   std::map<uint64_t, uint64_t> slots;
   const auto isFinal = [&](uint64_t height) -> Roe<bool> {
     auto block = checkedBlock(height);
@@ -207,10 +209,13 @@ Roe<std::pair<uint64_t, uint64_t>> ClientChainView::finalBy(uint64_t hint) {
     return block.value().finalAt <= tipStartS_;
   };
   const uint64_t tip = tip_->height;
-  uint64_t lo = finalized_; // final (status() checked it is still under the tip)
+  // Final: status() checked it is still under the tip. Before any is found, block 0, the pinned genesis, with slot 0:
+  // final by the chain's rule from the start (nothing credited sits in it).
+  uint64_t lo = finalized_;
   slots[lo] = finalizedSlot_;
   std::optional<uint64_t> hi;
-  const uint64_t start = std::min(std::max(hint, lo), tip);
+  // With no block found final yet and no hint above it, from the tip down: the cost follows the gap, not the chain.
+  const uint64_t start = hint > lo ? std::min(hint, tip) : (finalizedHash_.empty() ? tip : lo);
   if (start > lo) {
     auto at = isFinal(start);
     if (!at) {

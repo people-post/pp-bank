@@ -58,18 +58,21 @@ above, which run only on the primary.
   signed tip's slot (`genesisTime + slot × slotDuration` by the trail's config; slot timing is fixed at genesis). Never
   the bank's clock, and never a distance in slots: `finalAt` is a running maximum, so a distance would count early once
   a lowered finality bound is in force. The relay's `finalizedHeight` is a hint that moves it neither way: the search
-  starts at the higher of it and the last height found final, then steps in doubling steps (up toward the tip while
+  starts at the higher of it and the last height found final (at a start with no hint, the tip, so the cost follows
+  the gap whatever the relay says), then steps in doubling steps (up toward the tip while
   final, down while not) and halves, each probe a block linked under the tip; so a relay that says too much credits
   nothing early, and one that says too little holds nothing back; `/status` shows its word beside the bank's
   (`relay_finalized`, `finalized`). A right hint costs two probes, once per checked tip. The block found final never
   falls: the search never goes below it, an older tip still over it keeps it (that tip's slot only holds the rest
-  back), a tip below it is stale (ask again), and a tip it is not under is a rewound final block (a stop). Records settle, the follower reads and deposits are credited by it. A beacon-signed mark of the final
-  block (pp-ledger FN010, proposed) would be a signed starting point a relay can't move, no more: the bank walks the run
-  under the tip either way.
+  back), a tip below it is stale (ask again), and a tip it is not under is a rewound final block (a stop). Records
+  settle, the follower reads and deposits are credited by it. The beacon's signed mark of the final block (pp-ledger
+  FN010, accepted 2026-12-23, not built yet) will be a signed starting point a relay can't move, no more: the bank walks
+  the run under the tip either way.
 - **Final before credit** (BA018). A deposit is credited only once final: its slot at or below the final block's. Until
   then it is shown as pending in `balance` and moves nothing, so a rewind above finality has nothing to undo: a later
   read shows it again, or not. A deposit turns final only once a tip lands past its `finalAt`, not when the time comes:
-  on a quiet network that is the bank's own next record, or the next heartbeat (an epoch, about a week by default).
+  on a quiet network that is the bank's own next record, or the next heartbeat (an epoch, about a week, by default;
+  about 5 minutes on networks started after pp-ledger FN011, accepted 2026-12-23, is built).
 - **Links at a bounded cost.** The view keeps the hashes it checked under the signed tip as one run of consecutive
   heights (`LinkedRun`): each block checked as it is read (its hash, its link, its records), then only its two hashes
   kept, about 200 bytes a height, never the block. A start walks from the tip down to the final block, one read a block:
@@ -427,11 +430,12 @@ What first use must not find open:
   stopped across a period's end with a deposit due, a return sent twice, a takeover between a record's send and its
   journal reaching the standby.
 - `ClientChainView` on the test chain, through a relay put in between: one that calls its tip final settles nothing
-  early; a block served without one of its records is refused; a start reads one block a height from the tip down to the
-  final block (some 2,000 at a 4-hour bound), a step on only the new ones, and a new view walks again; and a relay wrong
-  by the whole gap costs about twice the walk, not half the chain; one that calls nothing final while its tips move on
-  holds nothing back and is shown low; the final block holds under an older tip over it, a tip below it is refused, and
-  it is found once a tip; and a proof below the tip, old but true, is refused, so a read's slot is the tip's.
+  early; a block served without one of its records is refused; a start reads one block a height from the tip down to
+  the final block (some 2,000 at a 4-hour bound), a step on only the new ones, and a new view walks again; and a relay
+  wrong by the whole gap either way (its tip final, or nothing final at a start) costs about twice the walk, not the
+  chain; one that calls nothing final while its tips move on holds nothing back and is shown low; the final block
+  holds under an older tip over it, a tip below it is refused, and it is found once a tip; and a proof below the tip,
+  old but true, is refused, so a read's slot is the tip's.
 - The live part: `scripts/e2e/live.sh` brings up pp-ledger's smoke network from a checkout at the pin (its own
   scripts: beacon, relay, miners; the programs switched on by the admin keys), makes the bank's ledger account keyed
   by its ledger key alone, runs `pp-bank setup` and then the bank, and drives two customers with `pp_bank_e2e` (built
@@ -492,6 +496,8 @@ One branch and one PR, a commit per step, draft until the end-to-end passes:
     naming the setting.
   - Text a relay sends (its errors, a refusal's reason) goes into the log as it came. Follow-up: log it as outside text
     (pp-cpp-common's `LogOutsideText`, from v1.15.0) at the next common pin.
+  - The stop for a final block a new signed tip is not over (a final block rewound) is covered by reading, not a test:
+    it needs a chain that can fork, which pp-ledger's test chain can't. Follow-up: a test once it can.
 - **Open (defaults):** CALLS names no refusal for a `proof` of a period not committed or no longer kept, nor for a call
   a closing bank refuses; the bank answers `busy`, `invalid_request` (§ 2, "An account's proof, and the anchors") and
   `frozen` (§ 2, "Closing, step by step"), to be written into CALLS with the statement leaves' vector cases. A refusal

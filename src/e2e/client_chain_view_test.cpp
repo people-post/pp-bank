@@ -188,7 +188,7 @@ TEST_F(ClientChainViewTest, ARelayThatCallsNothingFinalHoldsNothingBack) {
   auto lied = view();
   auto status = lied.status();
   ASSERT_TRUE(status) << status.error().message;
-  EXPECT_EQ(status.value().finalized, truth.value().finalized) << "up from 0 in doubling steps";
+  EXPECT_EQ(status.value().finalized, truth.value().finalized) << "down from the tip in doubling steps";
   EXPECT_EQ(status.value().finalizedSlot, truth.value().finalizedSlot);
   EXPECT_EQ(status.value().relayFinalized, 0u) << "the relay's word, shown beside";
 
@@ -356,7 +356,7 @@ TEST_F(ClientChainViewTest, AStartLinksFromTheTipDownToTheFinalBlockOnly) {
   EXPECT_GT(relay.blockReads, gap);
 }
 
-TEST_F(ClientChainViewTest, ARelayWrongByTheWholeGapCostsAboutTwiceTheWalkNotHalfTheChain) {
+TEST_F(ClientChainViewTest, ARelayWrongEitherWayCostsAboutTwiceTheWalkNotTheChain) {
   // About 500 blocks between the final block and the tip (an hour), 2,500 final below them.
   open(3'600);
   blocks(3'000);
@@ -375,6 +375,16 @@ TEST_F(ClientChainViewTest, ARelayWrongByTheWholeGapCostsAboutTwiceTheWalkNotHal
   // Down from the tip in doubling steps: at most about twice the gap; halving from block 0 would link half the chain.
   EXPECT_LT(relay.blockReads, 2 * gap + 40);
   EXPECT_LT(relay.blockReads, status.value().tip / 2);
+
+  // One that says nothing is final, at a start: from the tip down too, not up from block 1 (a walk of the whole chain).
+  relay.callsTheTipFinal = false;
+  relay.callsNothingFinal = true;
+  relay.blockReads = 0;
+  auto none = view();
+  auto zero = none.status();
+  ASSERT_TRUE(zero) << zero.error().message;
+  EXPECT_EQ(zero.value().finalized, status.value().finalized);
+  EXPECT_LT(relay.blockReads, 2 * gap + 40);
 }
 
 } // namespace
