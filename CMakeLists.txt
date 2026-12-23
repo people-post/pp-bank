@@ -21,13 +21,17 @@ option(PP_BANK_WARNINGS_AS_ERRORS "Treat compiler warnings as errors for pp-bank
 list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake")
 include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/PpPins.cmake")
 
-# pp-ledger's library: its own apps, HTTP server and tests stay off inside another project (its defaults, CS014).
+# pp-ledger's library: its own apps, HTTP server and tests stay off inside another project (its defaults, CS014). With
+# pp-bank's tests and binary, its in-process test chain too: a test helper, never its tests (projects/ledger DESIGN § 4).
+if(PP_BANK_BUILD_TESTS AND PP_BANK_BUILD_BINARY)
+  set(PP_LEDGER_BUILD_TEST_CHAIN ON)
+endif()
 if(NOT TARGET pp::program_formats OR NOT TARGET pp::program)
   pp_pin_make_available(pp-ledger)
 endif()
 foreach(_pp_bank_ledger_target IN ITEMS pp::program_formats pp::program)
   if(NOT TARGET ${_pp_bank_ledger_target})
-    message(FATAL_ERROR "pp-bank requires target ${_pp_bank_ledger_target} from pp-ledger (lib-v5.1.0 or later)")
+    message(FATAL_ERROR "pp-bank requires target ${_pp_bank_ledger_target} from pp-ledger (lib-v7.2.0 or later)")
   endif()
 endforeach()
 
@@ -84,6 +88,9 @@ endif()
 
 if(PP_BANK_BUILD_TESTS)
   enable_testing()
+  # Tests are listed when ctest runs, not after each build: CMake 4.4's post-build listing leaves the target out of its
+  # file's name, so two test binaries in one directory race for one file in a parallel build.
+  set(CMAKE_GTEST_DISCOVER_TESTS_DISCOVERY_MODE PRE_TEST)
   if(NOT TARGET GTest::gtest)
     include("${_pp_bank_third_party}/cmake/PpThirdPartyGoogletest.cmake")
   endif()
@@ -104,8 +111,10 @@ endfunction()
 add_subdirectory(src/contract)
 add_subdirectory(src/engine)
 if(PP_BANK_BUILD_BINARY)
+  add_subdirectory(src/chain)
   add_subdirectory(src/host)
   add_subdirectory(src/app)
+  pp_bank_add_tests(src/e2e)
 endif()
 
 # Fuzz targets of the decoders of outside bytes (CS027): libFuzzer with -DPP_FUZZ=ON (clang), a replay of their seeds
@@ -116,11 +125,11 @@ pp_bank_add_tests(tests/fuzz)
 add_custom_target(pp_bank_all)
 add_dependencies(pp_bank_all pp_bank_contract pp_bank_engine)
 if(PP_BANK_BUILD_BINARY)
-  add_dependencies(pp_bank_all pp_bank_host pp-bank)
+  add_dependencies(pp_bank_all pp_bank_chain pp_bank_host pp-bank)
 endif()
 if(PP_BANK_BUILD_TESTS)
   add_dependencies(pp_bank_all pp_bank_contract_test pp_bank_engine_test pp_fuzz_targets)
   if(PP_BANK_BUILD_BINARY)
-    add_dependencies(pp_bank_all pp_bank_host_test)
+    add_dependencies(pp_bank_all pp_bank_chain_test pp_bank_host_test pp_bank_test_chain_e2e_test pp_bank_e2e)
   endif()
 endif()

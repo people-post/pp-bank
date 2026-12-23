@@ -41,10 +41,12 @@ inline std::string filled(char c) {
   return std::string(32, c);
 }
 
-inline Book makeBook(uint64_t series = SERIES) {
+/** The test book: periods of 100 slots of 1 s; with `closesByChain`, closed by the chain's deposits (phase 3). */
+inline Book makeBook(uint64_t series = SERIES, bool closesByChain = false) {
   program::series::Terms terms;
   terms.startSlot = 0;
   terms.periodSlots = 100;
+  terms.kept = 16;
   BookConfig config{series,
                     VAULT,
                     {{CallName::Transfer, 2},
@@ -58,6 +60,7 @@ inline Book makeBook(uint64_t series = SERIES) {
                     person('\x50').id,
                     filled('\x51'),
                     0};
+  config.closesByChain = closesByChain;
   return Book(config, Periods(terms, SlotClock{0, 1000}));
 }
 

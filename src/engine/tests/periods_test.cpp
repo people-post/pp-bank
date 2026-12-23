@@ -46,3 +46,33 @@ TEST(OwnedLeaf, StepsOnAPeriod) {
   leaf.bringTo(4);
   EXPECT_EQ(leaf.period(), 5u);
 }
+
+TEST(OwnedLeaf, ItsDebitedIsARunningTotalAlongTheChain) {
+  owned::Ids ids;
+  ids.kind = program::Leaf::KIND_CLAIM;
+  ids.accountId = std::string(32, '\x01');
+  OwnedLeaf leaf(ids, std::string(32, '\x02'), 3);
+  leaf.apply(leaf.creditLeg(100), std::string(32, '\x09'), owned::depositCreditId(1, 1));
+  pp::bank::contract::Leg debit;
+  debit.leafKey = leaf.key();
+  debit.delta = -30;
+  debit.amountAfter = 70;
+  debit.debitedAfter = 30;
+  debit.lastAuth = std::string(32, '\x0a');
+  const std::string saltThen = leaf.salt();
+  leaf.apply(debit, std::string(32, '\x0b'), "", "the authorization, signed");
+
+  // pp-ledger reads a later leaf of the chain below the earlier one's debited, or its floor, as a fault.
+  leaf.bringTo(4);
+  EXPECT_EQ(leaf.amount(), 70u);
+  EXPECT_EQ(leaf.debited(), 30u);
+  EXPECT_EQ(leaf.lastAuth(), std::string(32, '\x0a'));
+  EXPECT_EQ(leaf.creditedBefore(), 100u) << "the floor: amount + debited at the period before's end";
+  EXPECT_TRUE(owned::keepsSumRule(leaf.amount(), leaf.debited(), leaf.creditedBefore(), 0));
+  // The owner's say an answer carries: the authorization, and the salt of the key it named, in period 3.
+  EXPECT_EQ(leaf.lastAuthorization(), "the authorization, signed");
+  EXPECT_EQ(leaf.lastAuthSalt(), saltThen);
+  EXPECT_NE(leaf.salt(), saltThen);
+  leaf.apply(leaf.creditLeg(5), std::string(32, '\x0c'), owned::depositCreditId(1, 2));
+  EXPECT_EQ(leaf.lastAuthorization(), "the authorization, signed") << "a credit keeps it";
+}

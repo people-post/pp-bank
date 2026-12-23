@@ -14,6 +14,7 @@ using namespace pp;
 using namespace pp::bank::engine;
 using namespace pp::bank::engine::test_bank;
 using pp::bank::contract::base64Url;
+using pp::bank::contract::DepositRefFields;
 using pp::bank::contract::fromBase64Url;
 using pp::bank::contract::OpenFields;
 using pp::bank::contract::TransferFields;
@@ -33,6 +34,8 @@ protected:
       std::filesystem::temp_directory_path() /
       (std::string("pp_bank_") + ::testing::UnitTest::GetInstance()->current_test_info()->name() + ".sqlite");
   std::unique_ptr<Bank> bank;
+  /** The book closes its periods by the chain (phase 3). */
+  bool closesByChain{false};
 
   void SetUp() override {
     removeFiles();
@@ -62,7 +65,7 @@ protected:
     config.receiptPublicKey = receiptKey.publicKey;
     config.receiptSecretKey = receiptKey.secretKey;
     config.network = "testnet";
-    auto opened = Bank::open(config, makeBook(), std::move(journal.value()));
+    auto opened = Bank::open(config, makeBook(SERIES, closesByChain), std::move(journal.value()));
     ASSERT_TRUE(opened) << opened.error().message;
     bank = std::move(opened.value());
   }
@@ -109,6 +112,34 @@ TEST_F(BankTest, DescribeAndOpen) {
   EXPECT_EQ(again.getString("period"), "0");
   EXPECT_EQ(error(send(alice, OpenFields{typed(alice), filled('\x39'), ""})), "key_reused");
   EXPECT_EQ(bank->handle("settle", "{}", NOW).status, 400);
+}
+
+TEST_F(BankTest, ADepositReferenceIsKeptAcrossAStart) {
+  EXPECT_EQ(json(bank->handle("describe", "{}", NOW)).getString("open_refs"), "4");
+  const auto answer = send(alice, DepositRefFields{filled('\x61')});
+  ASSERT_EQ(answer.status, 200) << answer.json;
+  const auto r = json(answer);
+  EXPECT_EQ(r.getString("vault"), "9");
+  EXPECT_EQ(fromBase64Url(*r.getString("ref_nonce")), filled('\x61'));
+  EXPECT_EQ(fromBase64Url(*r.getString("reference")), owned::depositReference(alice.id.bytes(), filled('\x61')));
+
+  ASSERT_NO_FATAL_FAILURE(reopen());
+  ASSERT_NE(bank->book().depositRef(*fromBase64Url(*r.getString("reference"))), nullptr) << "journaled";
+  EXPECT_EQ(json(send(alice, DepositRefFields{filled('\x61')})).getString("reference"), r.getString("reference"));
+}
+
+TEST_F(BankTest, WhileAPeriodClosesEntriesWaitBusy) {
+  closesByChain = true;
+  ASSERT_NO_FATAL_FAILURE(reopen());
+  constexpr int64_t IN_1 = 150'000;
+  const auto fields = transfer(100);
+  const auto c = signedBy(alice, fields, IN_1);
+  const auto answer = bank->handle(pp::bank::contract::nameOf(c.call()), c.toJson(), IN_1);
+  EXPECT_EQ(answer.status, 503);
+  EXPECT_EQ(error(answer), "busy");
+  EXPECT_EQ(json(answer).getString("retry_after_s"), "1");
+  // Reads go on.
+  EXPECT_EQ(bank->handle("describe", "{}", IN_1).status, 200);
 }
 
 TEST_F(BankTest, ATransferAnswersAReceiptTheCallerChecks) {
@@ -173,6 +204,19 @@ TEST_F(BankTest, ARestartReplaysTheJournal) {
   // The first answer survives the restart, signatures and all.
   const auto first = json(send(bob, pp::bank::contract::StatementFields{0, 10}));
   EXPECT_EQ(first.getArray("entries")->elements.size(), 1u);
+}
+
+TEST_F(BankTest, TheFollowersPositionAndOpenChallengesSurviveARestart) {
+  EXPECT_FALSE(bank->book().followed());
+  ASSERT_TRUE(bank->followed(10, std::string(32, '\x0a'), {91, 92}));
+  EXPECT_FALSE(bank->followed(10, std::string(32, '\x0b'), {})) << "a step moves on";
+  ASSERT_TRUE(bank->challengeEnded(91));
+  EXPECT_FALSE(bank->challengeEnded(91)) << "no longer open";
+  ASSERT_NO_FATAL_FAILURE(reopen());
+  ASSERT_TRUE(bank->book().followed());
+  EXPECT_EQ(bank->book().followed()->first, 10u);
+  EXPECT_EQ(bank->book().followed()->second, std::string(32, '\x0a'));
+  EXPECT_EQ(bank->book().challenges(), (std::set<uint64_t>{92}));
 }
 
 TEST_F(BankTest, AStandbyFollowsAndTakesOver) {

@@ -4,6 +4,7 @@
 #include "bank/host/HostConfig.h"
 #include "bank/host/Teller.h"
 
+#include "amp/L1/Types.h"
 #include "common/ValueJson.h"
 
 #include <gtest/gtest.h>
@@ -11,14 +12,18 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <iterator>
 #include <string>
+#include <vector>
 
 using namespace pp;
 using namespace pp::bank::host;
 using pp::bank::contract::CallName;
 
 namespace {
+
+const std::string RELAY = "/ip4/192.0.2.7/udp/4433/adp/" + std::to_string(pp::adp::kWireVersion) + "/p2p/12D3KooWRelay";
 
 const char* const FILE_TEXT = R"({
   "config_version": 1,
@@ -165,6 +170,82 @@ TEST(HostConfigTest, ABankNeedsItsSeriesAndPeriods) {
   EXPECT_TRUE(checkHostConfig(c));
 }
 
+TEST(HostConfigTest, ALedgerIsItsRelayByPeerIdAndItsGenesis) {
+  const std::string hash(64, 'a');
+  auto parsed = parseHostConfig(R"({"ledger": {"relay": ")" + RELAY + R"(", "genesis_hash": ")" + hash +
+                                R"(", "step_ms": 500}})");
+  ASSERT_TRUE(parsed) << parsed.error().message;
+  ASSERT_TRUE(parsed.value().ledger);
+  EXPECT_EQ(parsed.value().ledger->step, std::chrono::milliseconds(500));
+  EXPECT_EQ(genesisHashBytes(hash).value(), std::string(32, '\xaa'));
+  EXPECT_FALSE(parseHostConfig(R"({"ledger": {"relays": []}})"));
+  EXPECT_FALSE(parseHostConfig(R"({})").value().ledger) << "unbound unless named";
+
+  HostConfig c = config("/x");
+  c.ledger = parsed.value().ledger;
+  EXPECT_TRUE(checkHostConfig(c));
+  c.ledger->relay = "/ip4/192.0.2.7/udp/4433/adp/" + std::to_string(pp::adp::kWireVersion);
+  EXPECT_FALSE(checkHostConfig(c)) << "an address alone could be anyone's";
+  c.ledger->relay = "/ip4/192.0.2.7/udp/4433/adp/p2p/12D3KooWRelay";
+  EXPECT_FALSE(checkHostConfig(c)) << "no wire version";
+  c.ledger->relay = RELAY;
+  c.ledger->genesisHash = hash.substr(2);
+  EXPECT_FALSE(checkHostConfig(c)) << "31 bytes";
+  c.ledger->genesisHash = std::string(64, 'g');
+  EXPECT_FALSE(checkHostConfig(c));
+}
+
+TEST(HostConfigTest, TheSetupsRowsAreReadAndChecked) {
+  const std::string hash(64, 'a');
+  auto parsed = parseHostConfig(R"({"book": {"series": 7, "vault": 9, "bond": 11, "period_slots": 100, "slot_ms": 1000},
+    "ledger": {"relay": ")" + RELAY +
+                                R"(", "genesis_hash": ")" + hash + R"(", "account": 1234, "rent_weeks": 6},
+    "setup": {"stake": 5000, "check_window_slots": 90000, "release_delay_slots": 700000, "prover_share": 500,
+              "rent_periods": 2, "late_fee": 150, "deposits_kept": 64, "payouts_kept": 32}})");
+  ASSERT_TRUE(parsed) << parsed.error().message;
+  HostConfig c = parsed.value();
+  c.dataDir = "/x";
+  EXPECT_EQ(c.book.bond, 11u);
+  EXPECT_EQ(c.ledger->account, 1234u);
+  EXPECT_EQ(c.ledger->rentWeeks, 6u);
+  EXPECT_EQ(c.setup.stake, 5000u);
+  EXPECT_EQ(c.setup.checkWindowSlots, 90000u);
+  EXPECT_EQ(c.setup.releaseDelaySlots, 700000u);
+  EXPECT_EQ(c.setup.proverShare, 500u);
+  EXPECT_EQ(c.setup.rentPeriods, 2u);
+  EXPECT_EQ(c.setup.lateFee, 150u);
+  EXPECT_EQ(c.setup.depositsKept, 64u);
+  EXPECT_EQ(c.setup.payoutsKept, 32u);
+  EXPECT_TRUE(checkHostConfig(c));
+  EXPECT_TRUE(checkSetupConfig(c));
+  EXPECT_FALSE(parseHostConfig(R"({"setup": {"stakes": 1}})"));
+  EXPECT_FALSE(parseHostConfig(R"({"setup": {"late_fee": 4294967296}})")) << "past 32 bits";
+  EXPECT_FALSE(parseHostConfig("{}").value().setup.proverShare) << "absent: the network's most";
+
+  HostConfig wrong = c;
+  wrong.book.bond = wrong.book.vault;
+  EXPECT_FALSE(checkHostConfig(wrong)) << "three accounts";
+  for (const auto& change : std::vector<std::function<void(HostConfig&)>>{
+           [](HostConfig& h) { h.ledger.reset(); }, [](HostConfig& h) { h.ledger->account = 0; },
+           [](HostConfig& h) { h.book.bond = 0; }, [](HostConfig& h) { h.setup.stake = 0; },
+           [](HostConfig& h) { h.setup.depositsKept = 0; }, [](HostConfig& h) { h.setup.payoutsKept = (1u << 20) + 1; },
+           [](HostConfig& h) { h.ledger->rentWeeks = 521; }}) {
+    HostConfig h = c;
+    change(h);
+    EXPECT_FALSE(checkSetupConfig(h));
+  }
+}
+
+TEST(HostConfigTest, TheEnvironmentCanBindALedger) {
+  HostConfig c = config("/x");
+  ScopedEnv relay("PP_BANK_LEDGER_RELAY", RELAY.c_str());
+  ScopedEnv hash("PP_BANK_LEDGER_GENESIS_HASH", std::string(64, 'b').c_str());
+  ASSERT_TRUE(applyHostEnvironment(c));
+  ASSERT_TRUE(c.ledger);
+  EXPECT_EQ(c.ledger->relay, RELAY);
+  EXPECT_TRUE(checkHostConfig(c));
+}
+
 TEST(HostConfigTest, TheConfigFileIsNamedByFlagOrEnvironment) {
   const char* argv[] = {"pp-bank", "--config", "/etc/pp-bank.json"};
   EXPECT_EQ(hostConfigPath(3, argv), "/etc/pp-bank.json");
@@ -261,6 +342,28 @@ TEST(DataFolderTest, TheBankOpensAndKeepsItsJournal) {
     EXPECT_EQ(described.value().getString("audience"), audience);
     EXPECT_EQ(described.value().getString("period_s"), "100");
     EXPECT_EQ(described.value().getString("cap"), "5000");
+    EXPECT_FALSE(teller.withBank([](pp::bank::engine::Bank& b, int64_t) { return b.book().config().closesByChain; }))
+        << "unbound: periods by the clock";
+  }
+  {
+    // Bound to a ledger, a period closes only once its deposits are read.
+    auto folder = DataFolder::open(dir.string());
+    ASSERT_TRUE(folder) << folder.error().message;
+    HostConfig bound = config(dir);
+    bound.ledger = LedgerSettings{RELAY, std::string(64, 'a')};
+    auto bank = openBank(bound, *folder.value());
+    ASSERT_TRUE(bank) << bank.error().message;
+    EXPECT_TRUE(bank.value()->book().config().closesByChain);
+  }
+  // The chain, not the journal, names the ledger account's key: a lost ledger seed is made again (and checked against
+  // the series when the binding starts), the others are not.
+  std::string ledgerSeed;
+  {
+    std::filesystem::remove(dir / "keys" / "ledger.seed");
+    auto folder = DataFolder::open(dir.string());
+    ASSERT_TRUE(folder) << folder.error().message;
+    ledgerSeed = folder.value()->seeds().ledger;
+    EXPECT_EQ(ledgerSeed.size(), 32u);
   }
   // A journal names the keys: a lost seed is refused, not made again.
   std::filesystem::remove(dir / "keys" / "account.seed");

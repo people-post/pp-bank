@@ -136,9 +136,19 @@ Roe<std::unique_ptr<DataFolder>> DataFolder::open(const std::string& dir) {
   if (!journalExists) {
     return journalExists.error();
   }
-  for (auto [name, out] : {std::pair<const char*, std::string*>{"transport", &folder->seeds_.transport},
-                           {"receipt", &folder->seeds_.receipt},
-                           {"account", &folder->seeds_.account}}) {
+  struct SeedFile {
+    const char* name;
+    std::string* out;
+    /**
+     * The journal names its key, so once the journal exists the seed is restored, never made again. The ledger key
+     * it doesn't name (a bank from before the ledger binding has none, and makes it at its first open since); one lost
+     * and made anew owns no series, and the ledger link stops saying so (chain::readSigner).
+     */
+    bool journalNamesIt;
+  };
+  for (auto [name, out, journalNamesIt] :
+       {SeedFile{"transport", &folder->seeds_.transport, true}, SeedFile{"receipt", &folder->seeds_.receipt, true},
+        SeedFile{"account", &folder->seeds_.account, true}, SeedFile{"ledger", &folder->seeds_.ledger, false}}) {
     const fs::path path = fs::path(dir) / "keys" / (std::string(name) + ".seed");
     auto seed = readSeed(path);
     if (!seed) {
@@ -148,7 +158,7 @@ Roe<std::unique_ptr<DataFolder>> DataFolder::open(const std::string& dir) {
       *out = std::move(*seed.value());
       continue;
     }
-    if (journalExists.value()) {
+    if (journalExists.value() && journalNamesIt) {
       return Error(path.string() + " is missing, and the journal names its key: restore it");
     }
     auto made = makeSeedFile(path.string());
@@ -193,6 +203,7 @@ Roe<std::unique_ptr<engine::Bank>> openBank(const HostConfig& config, const Data
   terms.periodSlots = s.periodSlots;
   terms.deadlineSlots = s.deadlineSlots;
   terms.graceSlots = s.graceSlots;
+  terms.kept = static_cast<uint32_t>(s.kept);
   // The bank's own leaf opens in the series' first period, so the book is the same at every start.
   engine::BookConfig book{
       s.series,
@@ -201,7 +212,10 @@ Roe<std::unique_ptr<engine::Bank>> openBank(const HostConfig& config, const Data
       s.cap,
       contract::AccountId::ofKey(std::string(account->public_key.begin(), account->public_key.end())),
       contract::accountState(seeds.account, s.series, 0),
-      0};
+      0,
+      s.openRefs};
+  // Bound to a ledger, a period closes only once its deposits are read (projects/ledger DESIGN § 2).
+  book.closesByChain = config.ledger.has_value();
 
   engine::BankConfig bank;
   bank.audience = audience.value();

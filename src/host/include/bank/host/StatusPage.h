@@ -11,6 +11,8 @@
 
 namespace pp::bank::host {
 
+class LedgerLink;
+
 struct StatusOptions {
   /** The address to listen on (numeric, loopback unless an operator exposes it), and the port; 0: any free port. */
   std::string host{"127.0.0.1"};
@@ -21,12 +23,13 @@ struct StatusOptions {
 
 /**
  * The operator's page (projects/host DESIGN): pp-cpp-core's status server with `/healthz`, `/status` (the build, the
- * audience, the journal's last position) and `/metrics` (the process's metrics and the bank's). For operators, not
- * account holders: it answers nothing a call would.
+ * audience, the journal's last position, the ledger link's state) and `/metrics` (the process's metrics and the
+ * bank's). For operators, not account holders: it answers nothing a call would.
  */
 class StatusPage {
 public:
-  explicit StatusPage(Teller& teller);
+  /** `ledger` (may be nullptr: unbound) must outlive the page. */
+  StatusPage(Teller& teller, const LedgerLink* ledger = nullptr);
   /** Stops. */
   ~StatusPage();
   StatusPage(const StatusPage&) = delete;

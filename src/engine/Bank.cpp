@@ -2,6 +2,7 @@
 
 #include "bank/contract/Encoding.h"
 #include "bank/contract/Receipt.h"
+#include "bank/engine/PeriodTree.h"
 
 #include "common/ValueJson.h"
 #include "ledger/program/Owner.h"
@@ -36,6 +37,76 @@ bool partyTo(const Book& book, const LegEffect& leg, const AccountId& account) {
   return false;
 }
 
+/** A committed period as `anchors` and `proof` show it. */
+common::Object commitmentOf(const Book& book, uint64_t period, const ClosedPeriod& closed) {
+  common::Object out;
+  out.set("period", decimal(period));
+  out.set("root", base64Url(closed.root->hash));
+  out.set("total", decimal(closed.root->total));
+  out.set("depth", decimal(closed.root->depth));
+  out.set("last_sequence", decimal(closed.lastSequence));
+  out.set("deposits", decimal(book.closedDeposits(period).value_or(0)));
+  return out;
+}
+
+/**
+ * `proof` (pp-specs contracts/bank CALLS, FORMATS § 6): each of `account`'s leaves in `period`'s committed tree, its own
+ * and each hold it is party to, opened with its path, and the commitment. Only a commitment in a final block counts: a
+ * period not committed yet is `busy`, one no longer kept a request for nothing (`invalid_request`).
+ */
+Answer proofOf(const Book& book, const AccountId& account, uint64_t period) {
+  const std::string what = "proof: period " + std::to_string(period);
+  if (!book.config().closesByChain) {
+    return refusal(Refusal::Unsupported, "proof: the bank commits to no ledger");
+  }
+  if (book.lastClosed() && period + book.kept() <= *book.lastClosed()) {
+    return refusal(Refusal::InvalidRequest, what + " is no longer kept");
+  }
+  if (!book.includedAt(recordId(RecordKind::Commit, objectOf(period)))) {
+    return refusal(Refusal::Busy, what + " is not committed yet");
+  }
+  const auto closed = book.closedPeriod(period);
+  if (!closed) {
+    return refusal(Refusal::InvalidRequest, what + " is no longer kept");
+  }
+  auto tree = periodTree(*closed);
+  if (!tree || !closed->root) {
+    return refusal(Refusal::Busy, what + ": its tree doesn't build");
+  }
+  std::vector<common::Value> leaves;
+  for (const OwnedLeaf& leaf : closed->leaves) {
+    if (leaf.ids().accountId != account.bytes() && leaf.ids().payerId != account.bytes()) {
+      continue;
+    }
+    const auto index = indexOf(tree.value(), leaf.key());
+    if (!index) {
+      continue;
+    }
+    std::vector<common::Value> credits;
+    for (const auto& [id, amount] : leaf.credits()) {
+      common::Object credit;
+      credit.set("id", base64Url(id));
+      credit.set("amount", decimal(amount));
+      credits.push_back(common::ObjectValue(std::move(credit)));
+    }
+    common::Object out;
+    out.set("key", base64Url(leaf.key()));
+    out.set("salt", base64Url(leaf.salt()));
+    out.set("amount", decimal(leaf.amount()));
+    out.set("debited", decimal(leaf.debited()));
+    out.set("last_auth", base64Url(leaf.lastAuth()));
+    out.set("credited_before", decimal(leaf.creditedBefore()));
+    out.set("content", base64Url(leaf.content()));
+    out.set("credits", common::Object::array(std::move(credits)));
+    out.set("path", base64Url(tree.value().path(*index).encode()));
+    leaves.push_back(common::ObjectValue(std::move(out)));
+  }
+  common::Object out;
+  out.set("leaves", common::Object::array(std::move(leaves)));
+  out.set("commitment", commitmentOf(book, period, *closed));
+  return ok(out);
+}
+
 } // namespace
 
 Answer refusalAnswer(const Refused& refused) {
@@ -46,6 +117,9 @@ Answer refusalAnswer(const Refused& refused) {
     body.set("amount", decimal(refused.amount));
     body.set("debited", decimal(refused.debited));
     body.set("last_auth", base64Url(refused.lastAuth));
+  }
+  if (refused.code == Refusal::Busy && refused.retryAfterS > 0) {
+    body.set("retry_after_s", decimal(refused.retryAfterS));
   }
   return Answer{contract::statusOf(refused.code), common::DumpJson(body)};
 }
@@ -61,6 +135,27 @@ ResultOrError<std::unique_ptr<Bank>, RoeErrorBase> Bank::open(BankConfig config,
   return std::unique_ptr<Bank>(new Bank(std::move(config), std::move(book), std::move(journal)));
 }
 
+Answer Bank::anchors() const {
+  // Newest first: each closed period whose commitment is in a final block, the bank's root (the anchor checked it).
+  std::vector<common::Value> out;
+  const auto last = book_.lastClosed();
+  for (uint64_t back = 0; last && back < book_.kept() && back <= *last; ++back) {
+    const uint64_t p = *last - back;
+    const auto closed = book_.closedPeriod(p);
+    if (!closed) {
+      break;
+    }
+    if (closed->root && book_.includedAt(recordId(RecordKind::Commit, objectOf(p)))) {
+      common::Object anchor = commitmentOf(book_, p, *closed);
+      anchor.set("final", false);
+      out.push_back(common::ObjectValue(std::move(anchor)));
+    }
+  }
+  common::Object body;
+  body.set("anchors", common::Object::array(std::move(out)));
+  return ok(body);
+}
+
 Answer Bank::handle(std::string_view call, std::string_view body, int64_t nowMs) {
   const auto name = contract::callNamed(call);
   if (!name) {
@@ -69,11 +164,8 @@ Answer Bank::handle(std::string_view call, std::string_view body, int64_t nowMs)
   switch (*name) {
     case CallName::Describe:
       return describe();
-    case CallName::Anchors: {
-      common::Object out;
-      out.set("anchors", common::Object::array({}));
-      return ok(out);
-    }
+    case CallName::Anchors:
+      return anchors();
     case CallName::Watch:
       // Amp's alone: the host keeps its channel.
       return refusal(Refusal::Unsupported, "watch: Amp only");
@@ -105,6 +197,7 @@ Answer Bank::describe() const {
   }
   out.set("fees", common::ObjectValue(std::move(fees)));
   out.set("least_deposit", decimal(config_.leastDeposit));
+  out.set("open_refs", decimal(book_.config().openRefs));
   out.set("provider", config_.provider);
   return ok(out);
 }
@@ -136,7 +229,7 @@ Answer Bank::signedCall(CallName name, std::string_view body, int64_t nowMs) {
     return refusal(Refusal::BankUpgradeRequired, "an unknown critical entry");
   }
 
-  const auto period = book_.periods().periodAt(nowMs);
+  const auto period = book_.bookPeriod(nowMs);
   if (!period) {
     return refusal(Refusal::Busy, "before the series' first period");
   }
@@ -191,15 +284,26 @@ Answer Bank::signedCall(CallName name, std::string_view body, int64_t nowMs) {
       return ok(out);
     }
     case CallName::DepositRef: {
+      if (book_.closing()) {
+        return refusal(Refusal::Frozen, "deposit_ref: the bank is closing");
+      }
       const auto& f = std::get<contract::DepositRefFields>(call.fields);
+      // Kept before it is answered: only the account can open a reference, so a deposit is credited by it.
+      auto choice = book_.decideRef(call.account, f.refNonce);
+      if (choice.keep) {
+        if (auto written = journal_->append(*choice.keep); !written) {
+          return refusal(Refusal::Busy, written.error().message);
+        }
+        book_.apply(*choice.keep);
+      }
       common::Object out;
       out.set("vault", decimal(book_.config().vault));
-      out.set("reference", base64Url(ledger::program::owned::depositReference(call.account.bytes(), f.refNonce)));
+      out.set("reference", base64Url(choice.reference));
+      out.set("ref_nonce", base64Url(choice.nonce));
       return ok(out);
     }
     case CallName::Proof:
-      // Phase 3's, with the period's tree.
-      return refusal(Refusal::Unsupported, "proof: not yet");
+      return proofOf(book_, call.account, std::get<contract::ProofFields>(call.fields).period);
     default:
       return entryCall(call, nowMs);
   }
@@ -248,7 +352,7 @@ Answer Bank::entryCall(const contract::SignedCall& call, int64_t nowMs) {
   return receipt(decided.value(), call.account);
 }
 
-ResultOrError<void, RoeErrorBase> Bank::commit(EntryEffect& effect) {
+ResultOrError<void, RoeErrorBase> Bank::sign(EntryEffect& effect) const {
   for (size_t i = 0; i < effect.legs.size(); ++i) {
     auto statement = contract::legStatement(effect.entry, i, effect.legs[i].leg);
     if (!statement) {
@@ -258,6 +362,121 @@ ResultOrError<void, RoeErrorBase> Bank::commit(EntryEffect& effect) {
       return signedOk.error();
     }
     effect.legs[i].statement = statement->encode();
+  }
+  return {};
+}
+
+ResultOrError<DepositEffect, RoeErrorBase> Bank::depositSeen(const SeenDeposit& deposit, int64_t nowMs) {
+  auto decided = book_.decideSeen(deposit, nowMs);
+  if (!decided) {
+    return RoeErrorBase(decided.error().message);
+  }
+  DepositEffect effect = std::move(decided.value());
+  if (effect.credit) {
+    if (auto signedOk = sign(*effect.credit); !signedOk) {
+      return signedOk.error();
+    }
+  }
+  if (auto written = journal_->append(effect); !written) {
+    return written.error();
+  }
+  book_.apply(effect);
+  return effect;
+}
+
+ResultOrError<CloseEffect, RoeErrorBase> Bank::closePeriod(uint64_t due, uint64_t readSlot, int64_t nowMs) {
+  auto decided = book_.decideClose(due, readSlot, nowMs);
+  if (!decided) {
+    return RoeErrorBase(decided.error().message);
+  }
+  if (auto written = journal_->append(decided.value()); !written) {
+    return written.error();
+  }
+  book_.apply(decided.value());
+  return decided.value();
+}
+
+ResultOrError<RecordEffect, RoeErrorBase> Bank::recordBuilt(RecordKind kind, std::string object, std::string bytes,
+                                                            int64_t untilSec) {
+  auto decided = book_.decideRecord(kind, std::move(object), std::move(bytes), untilSec);
+  if (!decided) {
+    return decided.error();
+  }
+  if (auto written = journal_->append(decided.value()); !written) {
+    return written.error();
+  }
+  book_.apply(decided.value());
+  return decided.value();
+}
+
+ResultOrError<WithdrawnEffect, RoeErrorBase> Bank::withdrawn(uint64_t seq, uint64_t payout) {
+  auto decided = book_.decideWithdrawn(seq, payout);
+  if (!decided) {
+    return decided.error();
+  }
+  if (auto written = journal_->append(decided.value()); !written) {
+    return written.error();
+  }
+  book_.apply(decided.value());
+  return decided.value();
+}
+
+ResultOrError<FollowedEffect, RoeErrorBase> Bank::followed(uint64_t height, std::string hash,
+                                                           std::vector<uint64_t> challenges) {
+  auto decided = book_.decideFollowed(height, std::move(hash), std::move(challenges));
+  if (!decided) {
+    return decided.error();
+  }
+  if (auto written = journal_->append(decided.value()); !written) {
+    return written.error();
+  }
+  book_.apply(decided.value());
+  return decided.value();
+}
+
+ResultOrError<ClosingEffect, RoeErrorBase> Bank::closing(uint64_t last, int64_t nowMs) {
+  auto decided = book_.decideClosing(last, nowMs);
+  if (!decided) {
+    return decided.error();
+  }
+  if (book_.closing()) {
+    return decided.value();
+  }
+  if (auto written = journal_->append(decided.value()); !written) {
+    return written.error();
+  }
+  book_.apply(decided.value());
+  return decided.value();
+}
+
+ResultOrError<ChallengeEndedEffect, RoeErrorBase> Bank::challengeEnded(uint64_t account) {
+  auto decided = book_.decideChallengeEnded(account);
+  if (!decided) {
+    return decided.error();
+  }
+  if (auto written = journal_->append(decided.value()); !written) {
+    return written.error();
+  }
+  book_.apply(decided.value());
+  return decided.value();
+}
+
+ResultOrError<SettledEffect, RoeErrorBase> Bank::recordSettled(uint64_t id, SettledEffect::Outcome outcome,
+                                                               uint64_t height) {
+  auto decided = book_.decideSettled(id, outcome, height);
+  if (!decided) {
+    return decided.error();
+  }
+  if (auto written = journal_->append(decided.value()); !written) {
+    return written.error();
+  }
+  book_.apply(decided.value());
+  return decided.value();
+}
+
+ResultOrError<void, RoeErrorBase> Bank::commit(EntryEffect& effect) {
+  if (auto signedOk = sign(effect); !signedOk) {
+    return signedOk;
   }
   if (auto written = journal_->append(effect); !written) {
     return written.error();

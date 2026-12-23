@@ -3,8 +3,10 @@ add_library(pp_bank_engine STATIC
   Bank.cpp
   Book.cpp
   Effects.cpp
+  Records.cpp
   Journal.cpp
   OwnedLeaf.cpp
+  PeriodTree.cpp
   Periods.cpp
   Standby.cpp)
 add_library(pp::bank_engine ALIAS pp_bank_engine)

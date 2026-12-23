@@ -24,9 +24,9 @@ void OwnedLeaf::bringTo(uint64_t period) {
   state_ = owned::stateAfter(state_, period - period_);
   period_ = period;
   key_ = ids_.keyFor(salt());
-  debited_ = 0;
-  lastAuth_ = owned::zeros();
-  creditedBefore_ = amount_;
+  // `debited` is a running total along the chain, and `lastAuth` the authorization that brought it there: a later
+  // leaf below an earlier one's `debited` or floor is a fault (pp-ledger PG033, PG041).
+  creditedBefore_ = amount_ + debited_;
   credits_.clear();
 }
 
@@ -50,9 +50,14 @@ contract::Leg OwnedLeaf::creditLeg(uint64_t amount) const {
   return leg;
 }
 
-void OwnedLeaf::apply(const contract::Leg& leg, const std::string& entryHash, const std::string& creditId) {
+void OwnedLeaf::apply(const contract::Leg& leg, const std::string& entryHash, const std::string& creditId,
+                      const std::string& authorization) {
   if (leg.delta > 0) {
     credits_.emplace_back(creditId, static_cast<uint64_t>(leg.delta));
+  }
+  if (leg.lastAuth != lastAuth_) {
+    lastAuthorization_ = authorization;
+    lastAuthSalt_ = authorization.empty() ? std::string() : salt();
   }
   amount_ = leg.amountAfter;
   debited_ = leg.debitedAfter;
@@ -63,6 +68,7 @@ void OwnedLeaf::apply(const contract::Leg& leg, const std::string& entryHash, co
 bool OwnedLeaf::operator==(const OwnedLeaf& other) const {
   return ids_.encode() == other.ids_.encode() && state_ == other.state_ && period_ == other.period_ &&
          amount_ == other.amount_ && debited_ == other.debited_ && lastAuth_ == other.lastAuth_ &&
+         lastAuthorization_ == other.lastAuthorization_ && lastAuthSalt_ == other.lastAuthSalt_ &&
          creditedBefore_ == other.creditedBefore_ && credits_ == other.credits_ && content_ == other.content_;
 }
 

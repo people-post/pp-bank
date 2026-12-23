@@ -5,17 +5,21 @@
 #include "bank/host/BankNode.h"
 #include "bank/host/DataFolder.h"
 #include "bank/host/Host.h"
+#include "bank/host/LedgerLink.h"
 #include "bank/host/Teller.h"
 
 #include "common/metrics/MetricsRegistry.h"
 
+#include "amp/L1/Types.h"
 #include "common/ValueJson.h"
 
 #include <client.h>
 #include <gtest/gtest.h>
 
+#include <chrono>
 #include <filesystem>
 #include <memory>
+#include <thread>
 
 using namespace pp;
 using namespace pp::bank::engine;
@@ -105,5 +109,48 @@ TEST(HostStartTest, TheBinarysPiecesStartTogether) {
   ASSERT_TRUE(folder);
   EXPECT_EQ(audienceOf(folder.value()->seeds().transport).value(), audience) << "the transport seed's PeerId";
   folder.value().reset();
+  std::filesystem::remove_all(dir);
+}
+
+TEST(HostStartTest, ABoundHostReadsThroughItsLinkAndStopsWithAReadInFlight) {
+  const auto dir = std::filesystem::temp_directory_path() / "pp_bank_host_bound";
+  std::filesystem::remove_all(dir);
+  HostConfig config;
+  config.dataDir = dir.string();
+  config.mesh.reachabilityProbe = false;
+  config.status = StatusOptions{};
+  config.book.series = SERIES;
+  config.book.vault = VAULT;
+  config.book.periodSlots = 100;
+  config.book.clock = SlotClock{0, 1000};
+  // A relay that never answers: every read fails and is tried again, none stops the link.
+  const std::string relay = "/ip4/127.0.0.1/udp/9/adp/" + std::to_string(pp::adp::kWireVersion) + "/p2p/" +
+                            audienceOf(std::string(32, '\x43')).value();
+  config.ledger = LedgerSettings{relay, std::string(64, 'a'), std::chrono::milliseconds(20)};
+  ASSERT_TRUE(checkHostConfig(config));
+  {
+    auto host = Host::start(config);
+    ASSERT_TRUE(host) << host.error().message;
+    ASSERT_NE(host.value()->ledger(), nullptr);
+    EXPECT_TRUE(
+        host.value()->teller().withBank([](Bank& bank, int64_t) { return bank.book().config().closesByChain; }));
+
+    const auto endpoint = host.value()->statusEndpoint();
+    httplib::Client client("127.0.0.1", std::stoi(endpoint.substr(endpoint.rfind(':') + 1)));
+    auto status = client.Get("/status");
+    ASSERT_TRUE(status);
+    auto body = common::ParseObject(status->body);
+    ASSERT_TRUE(body) << status->body;
+    const auto ledger = body.value().getObject("ledger");
+    ASSERT_NE(ledger, nullptr) << status->body;
+    EXPECT_EQ(ledger->getString("relay"), relay);
+    EXPECT_EQ(ledger->getString("stop"), "") << status->body;
+
+    // A read is in flight to the silent relay now: the host stops without waiting out more than its timeout.
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    const auto stopping = std::chrono::steady_clock::now();
+    host.value().reset();
+    EXPECT_LT(std::chrono::steady_clock::now() - stopping, std::chrono::seconds(15));
+  }
   std::filesystem::remove_all(dir);
 }

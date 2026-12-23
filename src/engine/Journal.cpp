@@ -103,7 +103,7 @@ ResultOrError<uint64_t, RoeErrorBase> Journal::write(const std::string& record, 
 }
 
 ResultOrError<uint64_t, RoeErrorBase> Journal::append(const Effect& effect) {
-  const auto* entry = std::get_if<EntryEffect>(&effect);
+  const auto* entry = entryIn(effect);
   return write(encodeEffect(effect), entry ? std::optional<uint64_t>(entry->entry.seq) : std::nullopt);
 }
 
@@ -115,7 +115,7 @@ ResultOrError<uint64_t, RoeErrorBase> Journal::appendRecord(uint64_t position, c
   if (!effect) {
     return effect.error();
   }
-  const auto* entry = std::get_if<EntryEffect>(&effect.value());
+  const auto* entry = entryIn(effect.value());
   return write(record, entry ? std::optional<uint64_t>(entry->entry.seq) : std::nullopt);
 }
 
@@ -152,10 +152,11 @@ ResultOrError<std::optional<EntryEffect>, RoeErrorBase> Journal::entry(uint64_t 
     return failed(db_, "entry");
   }
   auto effect = decodeEffect(read.bytes(0));
-  if (!effect || !std::holds_alternative<EntryEffect>(effect.value())) {
+  const EntryEffect* entry = effect ? entryIn(effect.value()) : nullptr;
+  if (entry == nullptr) {
     return RoeErrorBase("journal: entry " + std::to_string(seq) + " does not decode");
   }
-  return std::optional<EntryEffect>(std::get<EntryEffect>(std::move(effect.value())));
+  return std::optional<EntryEffect>(*entry);
 }
 
 ResultOrError<void, RoeErrorBase> Journal::replay(Book& book) const {
