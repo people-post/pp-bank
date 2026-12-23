@@ -34,6 +34,7 @@ namespace series = pp::ledger::program::series;
 namespace vault = pp::ledger::program::vault;
 using pp::bank::contract::DepositRefFields;
 using pp::bank::contract::OpenFields;
+using pp::bank::contract::WithdrawFields;
 
 namespace {
 
@@ -70,6 +71,13 @@ protected:
     removeFiles();
     view.state.finalized = 1000;
     view.chainConfig = chainWith(1, 12);
+    openBank();
+    vaultAt(vault::Phase::Open, FINAL);
+    bondAt(bond::Status::Open, 0, FINAL);
+    seriesEnded(FINAL);
+  }
+  /** A bank from an empty journal: alice's 700 credited in period 0 (and `withdrawn` of it withdrawn), closed with it. */
+  void openBank(uint64_t withdrawn = 0) {
     auto journal = Journal::open(path.string());
     ASSERT_TRUE(journal);
     BankConfig config;
@@ -85,11 +93,18 @@ protected:
     const std::string ref = ledger::program::owned::depositReference(alice.id.bytes(), filled('\x61'));
     // Alice's 700 credited in period 0, the period the bank closes with.
     ASSERT_TRUE(bank->depositSeen(SeenDeposit{0, 900, 10, ref, 700}, IN_0));
+    if (withdrawn > 0) {
+      OwnedLeaf leaf = bank->book().account(alice.id)->leaf;
+      leaf.bringTo(0);
+      const uint64_t fee = 3;
+      const auto answer =
+          send(alice, WithdrawFields{"w", withdrawn, 1234,
+                                     authorize(alice, leaf, withdrawn + fee,
+                                               ledger::program::owned::payoutPurpose(VAULT, withdrawn, 1234))});
+      ASSERT_EQ(answer.status, 200) << answer.json;
+    }
     ASSERT_TRUE(bank->closing(0, IN_0));
     ASSERT_TRUE(bank->closePeriod(bank->book().depositsFrom(), 120, IN_1));
-    vaultAt(vault::Phase::Open, FINAL);
-    bondAt(bond::Status::Open, 0, FINAL);
-    seriesEnded(FINAL);
   }
   void TearDown() override {
     bank.reset();
@@ -251,6 +266,27 @@ TEST_F(ClosingStepsTest, AChallengeOpenHoldsTheClose) {
   bondAt(bond::Status::Open, 2, FINAL + RELEASE_DELAY);
   EXPECT_EQ(step().waits, "the vault closes once the bond's 2 challenge(s) end");
   EXPECT_TRUE(view.sent.empty());
+}
+
+TEST_F(ClosingStepsTest, TheVaultClosesOnlyOnceItHoldsEveryPayoutTheBookOwes) {
+  bank.reset();
+  removeFiles();
+  openBank(500); // alice's withdrawal debited in the final tree, its `withdraw` not held by the vault
+  ASSERT_EQ(bank->book().owedPayouts().size(), 1u);
+  const uint64_t seq = bank->book().owedPayouts().front().seq;
+
+  // The link stopped across the wait, and long past it: still no close while the vault doesn't hold the payout.
+  readAt(FINAL + 10 * RELEASE_DELAY);
+  ClosingRead read = step();
+  EXPECT_EQ(read.waits, "the vault closes once it holds the 1 payout(s) the book owes");
+  EXPECT_TRUE(read.built.empty());
+  EXPECT_TRUE(view.sent.empty());
+
+  // Held: the close.
+  ASSERT_TRUE(bank->withdrawn(seq, 0));
+  read = step();
+  ASSERT_EQ(read.built.size(), 1u) << read.waits << read.stop;
+  EXPECT_EQ(read.built[0].kind, RecordKind::Close);
 }
 
 TEST_F(ClosingStepsTest, AnotherFinalCommitmentThanTheBanksIsAStop) {

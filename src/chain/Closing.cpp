@@ -68,6 +68,7 @@ ClosingPlan Closing::plan(const engine::Book& book) {
   out.last = book.closing();
   if (out.last) {
     out.final = book.closedPeriod(*out.last);
+    out.payoutsOwed = book.owedPayouts().size() + book.returnsOwed().size();
   }
   for (const auto& [id, record] : book.pendingRecords()) {
     if (record.kind == RecordKind::Close) {
@@ -206,6 +207,11 @@ Roe<ClosingRead> Closing::read(const ClosingPlan& plan, int64_t nowS) {
       out.waits = "the vault closes from slot " + std::to_string(final.slot + wait);
     } else if (bs.openChallenges > 0) {
       out.waits = "the vault closes once the bond's " + std::to_string(bs.openChallenges) + " challenge(s) end";
+    } else if (plan.payoutsOwed > 0) {
+      // A withdrawal debited in the final tree, or a counted deposit's return, that the vault doesn't hold yet (the
+      // link stopped across the wait, say): after the close the vault takes neither, and the customer would be out of
+      // it for good. Payouts sends them; the close follows.
+      out.waits = "the vault closes once it holds the " + std::to_string(plan.payoutsOwed) + " payout(s) the book owes";
     } else {
       std::optional<uint8_t> shardDepth;
       for (const auto& config : rules.value().configs) {

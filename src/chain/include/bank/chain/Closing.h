@@ -30,6 +30,11 @@ struct ClosingPlan {
   /** That period as the book closed it, once it has: the final commitment's tree. */
   std::shared_ptr<const engine::ClosedPeriod> final;
   /** The close, the release and the refunds pending. */
+  /**
+   * The payouts the book owes that the vault doesn't hold yet: withdrawals without their payout, and returns without
+   * their record in a block. After its `close` the vault takes neither, so it closes only once there are none.
+   */
+  size_t payoutsOwed{0};
   std::optional<engine::RecordEffect> close;
   std::optional<engine::RecordEffect> release;
   std::map<uint64_t, engine::RecordEffect> refunds;
