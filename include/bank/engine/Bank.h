@@ -88,6 +88,8 @@ public:
 
   /** The audience its calls are signed for: the transport PeerId a host serves it under. */
   const std::string& audience() const { return config_.audience; }
+  /** Raw ML-DSA-65: the key its receipts are signed with, the bond's one key. */
+  const std::string& receiptPublicKey() const { return config_.receiptPublicKey; }
   const Book& book() const { return book_; }
   const Journal& journal() const { return *journal_; }
 

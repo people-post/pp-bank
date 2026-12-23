@@ -25,6 +25,8 @@ namespace pp::bank::host {
 struct BookSettings {
   uint64_t series{0};
   uint64_t vault{0};
+  /** The bond answering for the series: the setup makes it at this id; 0 before a setup. */
+  uint64_t bond{0};
   /** No account loads past it (BA019: deposits only). */
   uint64_t cap{0};
   uint64_t leastDeposit{0};
@@ -51,6 +53,31 @@ struct LedgerSettings {
   std::string genesisHash;
   /** How often the link reads the chain. */
   std::chrono::milliseconds step{2000};
+  /** The bank's ledger account, keyed by its ledger key alone: the setup makes the series' accounts from it. */
+  uint64_t account{0};
+  /** How far ahead of what its series needs each of the bank's program accounts has its rent paid. */
+  uint64_t rentWeeks{4};
+};
+
+/**
+ * What the setup makes the series, the vault and the bond with beside the book's terms (projects/ledger DESIGN § 2,
+ * "Setup, step by step"): fixed once they are made. A 0 (none for the prover's share) takes the network's bound.
+ */
+struct SetupSettings {
+  /** What the bond holds at stake: above 0. */
+  uint64_t stake{0};
+  /** The bond's check window and release delay, in slots: 0, the network's least. */
+  uint64_t checkWindowSlots{0};
+  uint64_t releaseDelaySlots{0};
+  /** The prover's share of a slash, in parts in 10 000: none, the network's most. */
+  std::optional<uint32_t> proverShare;
+  /** The renewal periods of rent each distribution of a slash gets: 0, the network's least. */
+  uint32_t rentPeriods{0};
+  /** What a day late costs, in parts in 10 000 of the stake: 0, the network's least. */
+  uint32_t lateFee{0};
+  /** The vault's rings: how many deposit records and payouts it keeps. */
+  uint32_t depositsKept{4096};
+  uint32_t payoutsKept{4096};
 };
 
 struct HostConfig {
@@ -67,6 +94,8 @@ struct HostConfig {
   BookSettings book;
   /** The chain; nothing: unbound, as in phase 2 (tests and conformance runs, no deposits). */
   std::optional<LedgerSettings> ledger;
+  /** Read by `pp-bank setup` alone. */
+  SetupSettings setup;
 };
 
 /** The settings from a file's text, its keys checked; the environment not read. */
@@ -86,6 +115,9 @@ Roe<void> applyHostEnvironment(HostConfig& config);
  * of 32 bytes.
  */
 Roe<void> checkHostConfig(const HostConfig& config);
+
+/** Whether the settings make the setup's accounts as well: a ledger, its account, the bond's id, a stake, the rings. */
+Roe<void> checkSetupConfig(const HostConfig& config);
 
 /** `ledger.genesis_hash` as raw bytes (32). */
 Roe<std::string> genesisHashBytes(const std::string& hex);

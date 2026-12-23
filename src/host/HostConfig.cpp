@@ -6,6 +6,7 @@
 #include "crypto/SodiumUtil.h"
 #include "core/product/status/StatusHttpProtocol.h"
 #include "ledger/program/Series.h"
+#include "ledger/program/Vault.h"
 
 #include <algorithm>
 #include <fstream>
@@ -205,8 +206,8 @@ Roe<void> readBook(const Object& file, BookSettings& book) {
   const Object& b = *found.value();
   if (auto known =
           onlyKnown(b,
-                    {"series", "vault", "cap", "least_deposit", "open_refs", "fees", "start_slot", "period_slots",
-                     "deadline_slots", "grace_slots", "kept", "genesis_ms", "slot_ms", "provider"},
+                    {"series", "vault", "bond", "cap", "least_deposit", "open_refs", "fees", "start_slot",
+                     "period_slots", "deadline_slots", "grace_slots", "kept", "genesis_ms", "slot_ms", "provider"},
                     "book");
       !known) {
     return known;
@@ -215,6 +216,7 @@ Roe<void> readBook(const Object& file, BookSettings& book) {
   for (auto [key, out] :
        std::initializer_list<std::pair<const char*, uint64_t*>>{{"series", &book.series},
                                                                 {"vault", &book.vault},
+                                                                {"bond", &book.bond},
                                                                 {"cap", &book.cap},
                                                                 {"least_deposit", &book.leastDeposit},
                                                                 {"open_refs", &book.openRefs},
@@ -265,7 +267,7 @@ Roe<void> readLedger(const Object& file, std::optional<LedgerSettings>& ledger) 
     return {};
   }
   const Object& l = *found.value();
-  if (auto known = onlyKnown(l, {"relay", "genesis_hash", "step_ms"}, "ledger"); !known) {
+  if (auto known = onlyKnown(l, {"relay", "genesis_hash", "step_ms", "account", "rent_weeks"}, "ledger"); !known) {
     return known;
   }
   LedgerSettings settings;
@@ -280,7 +282,69 @@ Roe<void> readLedger(const Object& file, std::optional<LedgerSettings>& ledger) 
     return read;
   }
   settings.step = std::chrono::milliseconds(static_cast<int64_t>(std::min<uint64_t>(stepMs, 86'400'000)));
+  if (auto read = readU64(l, "account", "ledger.", settings.account); !read) {
+    return read;
+  }
+  if (auto read = readU64(l, "rent_weeks", "ledger.", settings.rentWeeks); !read) {
+    return read;
+  }
   ledger = std::move(settings);
+  return {};
+}
+
+/** A whole number at `key` that fits 32 bits, if there is one. */
+Roe<void> readU32(const Object& object, const std::string& key, const std::string& where, uint32_t& out) {
+  uint64_t wide = out;
+  if (auto read = readU64(object, key, where, wide); !read) {
+    return read;
+  }
+  if (wide > std::numeric_limits<uint32_t>::max()) {
+    return Error("config: " + where + key + " is too big");
+  }
+  out = static_cast<uint32_t>(wide);
+  return {};
+}
+
+Roe<void> readSetup(const Object& file, SetupSettings& setup) {
+  auto found = readObject(file, "setup");
+  if (!found) {
+    return found.error();
+  }
+  if (found.value() == nullptr) {
+    return {};
+  }
+  const Object& s = *found.value();
+  if (auto known = onlyKnown(s,
+                             {"stake", "check_window_slots", "release_delay_slots", "prover_share", "rent_periods",
+                              "late_fee", "deposits_kept", "payouts_kept"},
+                             "setup");
+      !known) {
+    return known;
+  }
+  for (auto [key, out] :
+       std::initializer_list<std::pair<const char*, uint64_t*>>{{"stake", &setup.stake},
+                                                                {"check_window_slots", &setup.checkWindowSlots},
+                                                                {"release_delay_slots", &setup.releaseDelaySlots}}) {
+    if (auto read = readU64(s, key, "setup.", *out); !read) {
+      return read;
+    }
+  }
+  for (auto [key, out] :
+       std::initializer_list<std::pair<const char*, uint32_t*>>{{"rent_periods", &setup.rentPeriods},
+                                                                {"late_fee", &setup.lateFee},
+                                                                {"deposits_kept", &setup.depositsKept},
+                                                                {"payouts_kept", &setup.payoutsKept}}) {
+    if (auto read = readU32(s, key, "setup.", *out); !read) {
+      return read;
+    }
+  }
+  if (s.fields().tryGet("prover_share")) {
+    uint32_t share = 0;
+    if (auto read = readU32(s, "prover_share", "setup.", share); !read) {
+      return read;
+    }
+    setup.proverShare = share;
+  }
   return {};
 }
 
@@ -301,7 +365,9 @@ Roe<HostConfig> parseHostConfig(const std::string& json) {
   }
   const Object& file = parsed.value();
   if (auto known = onlyKnown(
-          file, {"config_version", "data_dir", "network", "http", "status", "mesh", "tick_ms", "book", "ledger"}, "");
+          file,
+          {"config_version", "data_dir", "network", "http", "status", "mesh", "tick_ms", "book", "ledger", "setup"},
+          "");
       !known) {
     return known.error();
   }
@@ -357,6 +423,9 @@ Roe<HostConfig> parseHostConfig(const std::string& json) {
     return read.error();
   }
   if (auto read = readBook(file, config.book); !read) {
+    return read.error();
+  }
+  if (auto read = readSetup(file, config.setup); !read) {
     return read.error();
   }
   if (auto read = readLedger(file, config.ledger); !read) {
@@ -431,6 +500,9 @@ Roe<void> checkHostConfig(const HostConfig& config) {
   if (book.series == 0 || book.vault == 0) {
     return Error("config: book.series and book.vault are the ledger's account numbers, not 0");
   }
+  if (book.series == book.vault || (book.bond != 0 && (book.bond == book.series || book.bond == book.vault))) {
+    return Error("config: book.series, book.vault and book.bond are three accounts");
+  }
   if (book.periodSlots == 0 || book.clock.slotMs == 0) {
     return Error("config: book.period_slots and book.slot_ms are above 0");
   }
@@ -468,6 +540,30 @@ Roe<void> checkHostConfig(const HostConfig& config) {
     if (config.ledger->step.count() <= 0) {
       return Error("config: ledger.step_ms is above 0");
     }
+  }
+  return {};
+}
+
+Roe<void> checkSetupConfig(const HostConfig& config) {
+  if (!config.ledger) {
+    return Error("config: the setup needs a ledger (ledger.relay and ledger.genesis_hash)");
+  }
+  if (config.ledger->account == 0) {
+    return Error("config: the setup needs ledger.account, the bank's ledger account");
+  }
+  if (config.book.bond == 0) {
+    return Error("config: the setup needs book.bond, the id it makes the bond at");
+  }
+  const SetupSettings& s = config.setup;
+  if (s.stake == 0) {
+    return Error("config: setup.stake is above 0");
+  }
+  constexpr uint32_t MOST_KEPT = ledger::program::vault::Terms::MAX_KEPT;
+  if (s.depositsKept == 0 || s.depositsKept > MOST_KEPT || s.payoutsKept == 0 || s.payoutsKept > MOST_KEPT) {
+    return Error("config: setup.deposits_kept and setup.payouts_kept are 1 to " + std::to_string(MOST_KEPT));
+  }
+  if (config.ledger->rentWeeks > 520) {
+    return Error("config: ledger.rent_weeks is at most 520");
   }
   return {};
 }

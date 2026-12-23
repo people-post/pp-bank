@@ -8,7 +8,8 @@ add_executable(pp_bank_chain_test
   payouts_test.cpp
   proven_test.cpp
   records_test.cpp
-  returns_test.cpp)
+  returns_test.cpp
+  setup_steps_test.cpp)
 # The engine tests' people and book (src/engine/tests/TestBank.h).
 target_include_directories(pp_bank_chain_test PRIVATE "${PROJECT_SOURCE_DIR}/src/engine/tests")
 target_link_libraries(pp_bank_chain_test PRIVATE GTest::gtest GTest::gtest_main pp_bank_chain)

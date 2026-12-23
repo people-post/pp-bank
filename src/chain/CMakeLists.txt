@@ -11,6 +11,7 @@ add_library(pp_bank_chain STATIC
   Records.cpp
   Payouts.cpp
   Returns.cpp
+  Setup.cpp
   programs/Challenge.cpp
   programs/Series.cpp
   programs/Vault.cpp)

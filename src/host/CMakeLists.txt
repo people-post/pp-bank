@@ -7,7 +7,9 @@ add_library(pp_bank_host STATIC
   Host.cpp
   HostConfig.cpp
   HttpBinding.cpp
+  LedgerClient.cpp
   LedgerLink.cpp
+  SetupRun.cpp
   StatusPage.cpp
   Teller.cpp
   Ticker.cpp)

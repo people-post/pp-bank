@@ -22,6 +22,19 @@ BankNode::~BankNode() {
 
 Roe<void> BankNode::start(const MeshOptions& options, const std::string& transportSeed, Teller& teller,
                           AmpOptions amp) {
+  if (auto started = startMesh(options, transportSeed); !started) {
+    return started;
+  }
+  auto binding = AmpBinding::serve(teller, *parts_->mesh->AmpGuest(), amp);
+  if (!binding) {
+    stop();
+    return binding.error();
+  }
+  parts_->binding = std::move(binding.value());
+  return {};
+}
+
+Roe<void> BankNode::startMesh(const MeshOptions& options, const std::string& transportSeed) {
   if (parts_->mesh) {
     return Error("the bank's node is started already");
   }
@@ -52,18 +65,11 @@ Roe<void> BankNode::start(const MeshOptions& options, const std::string& transpo
   if (auto started = host->Start(config); !started) {
     return Error("the mesh: " + started.error().message);
   }
-  auto guest = host->AmpGuest();
-  if (!guest) {
+  if (!host->AmpGuest()) {
     host->Stop();
     return Error("the mesh started without Amp");
   }
-  auto binding = AmpBinding::serve(teller, *guest, amp);
-  if (!binding) {
-    host->Stop();
-    return binding.error();
-  }
   parts_->mesh = std::move(host);
-  parts_->binding = std::move(binding.value());
   return {};
 }
 

@@ -24,7 +24,7 @@ a clock or opens a connection of its own.
 | `Anchor` | At each period's end: every leaf brought to it, the period's tree built (FORMATS § 6), the cover checked, the series' `commit` submitted, and the tree kept for the series' `kept` periods. |
 | `Payouts` | What the vault still owes: withdrawals (`withdraw` with the debit's statement) and returns (`return`), each proposed once its commitment exists, and followed to `Paid` or refused. |
 | `Answers` | Every challenge of the bank's bond, answered from the closed period of the commitment it copied (its tree rebuilt from the book and checked against the commitment) and the journal (the owner's last authorization, kept on the leaf), each answer checked by pp-ledger's own `answer` run over the proven bond and series before it is sent; what it can't answer raised with why. |
-| `Setup` | The operator's command line for the chain: make the series, the vault and the bond (in that order, PG047), keep their rent ahead, the final commitment, drain and close the vault, release the bond. |
+| `Setup` | The operator's command line for the chain (`pp-bank setup`): make the series, the vault and the bond (in that order, PG047), each checked first by the program's own `checkCreate` under every config in force and funded with its rent through what its series needs and `ledger.rent_weeks` beyond; then the close: the final commitment, drain and close the vault, release the bond. The rent kept ahead after the setup is the ledger link's. |
 
 The engine stays as it is: `Book` decides and applies, the `Journal` keeps effects, the `Standby` follows. Phase 3
 adds effects (a reference issued, a deposit seen and credited, a period closed, a record built and settled, a payout
@@ -186,11 +186,11 @@ above, which run only on the primary.
      the ledger, until its owner redirects it. A `pay` settles in a block once the vault shows the payout paid, or no
      longer owed, and dead past its window; after three of one payout's die unpaid for another reason, it waits for
      the operator (a restart tries again).
-- **The terms leave room for finality.** A deposit's return is sent once the deposit is final, at the latest as its
-  due period starts, and must be final before that period's commitment is due. So the setup refuses series terms
-  where the network's finality bound (`finalitySeconds`, on the status) plus a margin exceeds the period plus the
-  deadline, and `--check` says so. A config change that raises the bound later is an alarm: the anchor waits, the
-  series goes `late` (a fee) and, past its grace, `missed`.
+- **The terms leave room for finality.** A deposit's return is sent once the deposit is final, at the latest as its due
+  period starts, and must be final before that period's commitment is due. So the setup refuses series terms where twice
+  the network's finality bound (`finalitySeconds`: the deposit final, then its return) plus the record window (the
+  return landing) reaches the period plus the deadline. A config change that raises the bound later is an alarm: the
+  anchor waits, the series goes `late` (a fee) and, past its grace, `missed`.
 - **A commitment names its period.** The series takes a commitment only for its `next` period (pp-ledger adds the
   period to `Commit`, refused unless it is `next`), so a repeated or late record can't be taken for a later period.
   The anchor builds a commitment for `next` as read at the tip; a restart or a standby taking over reads it first.
@@ -235,19 +235,21 @@ above, which run only on the primary.
   window. One the bank can't answer from its own journal (a forged receipt, a debit it has no authorization for) is
   left unanswered on purpose and raised to the operator: answering falsely is not possible, and the challenge is right.
 - **Setup, step by step.** `pp-bank setup` is the operator's command line for the chain, on the bank's data folder with
-  the bank stopped: the journal has one writer, and these steps come once, at the start and at the close. Each run
-  starts pp-ledger's client as the ledger link does, reads the chain, does the next step it allows and says what it
-  did or what it waits for; a second run picks up where the first stopped. Each record it makes is journaled (kind
-  `setup`, its object the account's id) before its first send, sent again as the same bytes until it is in a final
-  block, and built again once dead. In order (PG047):
+  the bank stopped: the journal has one writer, and these steps come once, at the start and at the close. A run starts
+  pp-ledger's client as the ledger link does and steps until the three accounts are made and final, saying what it did
+  and what it waits for; stopped, or at a stop, a later run picks up where it ended. The bank's ledger account
+  (`ledger.account`) comes first, made by the operator with pp-ledger's tools: keyed by the bank's ledger key alone (the
+  setup prints it) and holding what the next account costs, rent and fee (the setup says how much). Each record it makes
+  is journaled (kind `setup`, its object the account's id) before its first send, sent again as the same bytes until it
+  is in a final block, and built again once dead. In order (PG047):
   1. the series, at the configured id (`book.series`), its terms from the configuration (the periods, deadline,
      grace and `kept`, the domain `pp-bank:balance`, the late fee, the vault's and the bond's ids), refused where
      finality leaves no room (above) or where the ledger account isn't its owner;
   2. the vault (`book.vault`), its rings of deposits and payouts and its least deposit, naming the series and the
      bond;
-  3. the bond, last, so it risks nothing until all it answers for exists: the receipt key its one key, its check
-     window and release delay, its stake held, its ring of timely periods sized by `timelyPeriodsNeeded`; once its
-     block is final, the setup journals that block as the follower's start;
+  3. the bond, last, so it risks nothing until all it answers for exists: the receipt key its one key, its check window
+     and release delay, its stake held, its ring of timely periods sized by `timelyPeriodsNeeded`; before its first send
+     the setup journals the final tip as the follower's start, as the bond can only be in a later block;
   4. each is funded with its rent through the windows its series needs (PG046) and `ledger.rent_weeks` beyond. An
      id a stranger took first is a stop: the operator configures another, before any deposit (the series and the
      vault are made before the bond, so the stake is never at risk of it).

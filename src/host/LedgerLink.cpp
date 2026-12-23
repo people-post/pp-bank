@@ -2,13 +2,8 @@
 
 #include "bank/host/BankNode.h"
 
-#include "bank/chain/ClientChainView.h"
-
 #include "common/Logger.h"
-#include "crypto/MlDsa.h"
 #include "common/ThreadExecutor.h"
-#include "ledger/client/Client.h"
-#include "ledger/network/HostedAmpRuntime.h"
 
 #include <optional>
 
@@ -16,31 +11,11 @@ namespace pp::bank::host {
 
 namespace {
 
-constexpr const char* RELAY_KEY = "relay";
-// The operator's own relay is near: a read that takes longer is a failure, tried again at the next step. A stop waits
-// at most this long (twice it for a block or an account) for a read in flight.
-constexpr std::chrono::milliseconds READ_TIMEOUT{5000};
-
 logging::Logger ledgerLog() {
   return logging::getLogger("bank.ledger");
 }
 
 } // namespace
-
-/** pp-ledger's client on the node's Amp; the hosted runtime closes before the node stops. */
-struct LedgerLink::Client {
-  std::unique_ptr<ledger::network::HostedAmpRuntime> amp;
-  std::unique_ptr<ledger::Client> client;
-  std::unique_ptr<chain::ClientChainView> view;
-
-  ~Client() {
-    view.reset();
-    client.reset();
-    if (amp) {
-      amp->closeHosted();
-    }
-  }
-};
 
 /** Steps every `every` on a thread of its own until it stops or the link goes. */
 struct LedgerLink::Stepper {
@@ -62,32 +37,16 @@ struct LedgerLink::Stepper {
 
 Roe<std::unique_ptr<LedgerLink>> LedgerLink::start(Teller& teller, BankNode& node, const LedgerSettings& settings,
                                                    const std::string& ledgerSeed) {
-  auto genesis = genesisHashBytes(settings.genesisHash);
-  if (!genesis) {
-    return genesis.error();
+  auto key = ledgerKeyOf(settings, ledgerSeed);
+  if (!key) {
+    return key.error();
   }
-  auto pair = crypto::MlDsa::GenerateKeyPairFromSeed(crypto::ByteVector(ledgerSeed.begin(), ledgerSeed.end()));
-  if (!pair) {
-    return Error("the ledger key: " + pair.error().message);
+  auto client = LedgerClient::open(node, settings, key.value().genesisHash);
+  if (!client) {
+    return client.error();
   }
-  LedgerKey key{std::string(pair->public_key.begin(), pair->public_key.end()),
-                std::string(pair->secret_key.begin(), pair->secret_key.end()), genesis.value()};
-  auto guest = node.ampGuest();
-  if (!guest) {
-    return Error("the ledger link: the bank's node has no Amp");
-  }
-  auto parts = std::make_unique<Client>();
-  parts->amp = std::make_unique<ledger::network::HostedAmpRuntime>(
-      ledger::network::HostedAmpRuntime::Host{*guest, [&node] { return node.listenAddress(); }});
-  parts->client = std::make_unique<ledger::Client>();
-  parts->client->setRequestTimeout(READ_TIMEOUT);
-  parts->client->attachAmpTransport(*parts->amp, RELAY_KEY);
-  if (auto peer = parts->client->setAmpPeer(RELAY_KEY, settings.relay); !peer) {
-    return Error("the ledger link: the relay " + settings.relay + ": " + peer.error().message);
-  }
-  parts->view = std::make_unique<chain::ClientChainView>(*parts->client, genesis.value());
-  auto link = std::make_unique<LedgerLink>(teller, *parts->view, settings.relay, std::move(key));
-  link->client_ = std::move(parts);
+  auto link = std::make_unique<LedgerLink>(teller, client.value()->view(), settings.relay, std::move(key.value()));
+  link->client_ = std::move(client.value());
   link->stepper_ = std::make_unique<Stepper>(*link, settings.step);
   return link;
 }

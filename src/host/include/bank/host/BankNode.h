@@ -47,6 +47,8 @@ public:
 
   /** Starts the mesh with the transport seed's key and serves `teller` on it. Once. */
   Roe<void> start(const MeshOptions& options, const std::string& transportSeed, Teller& teller, AmpOptions amp = {});
+  /** Starts the mesh alone, serving no calls: a client's Amp (the setup's). Once. */
+  Roe<void> startMesh(const MeshOptions& options, const std::string& transportSeed);
   /** Stops the binding, then the mesh. Idempotent. */
   void stop();
 

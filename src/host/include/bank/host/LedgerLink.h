@@ -2,6 +2,7 @@
 #define PP_BANK_HOST_LEDGER_LINK_H
 
 #include "bank/host/HostConfig.h"
+#include "bank/host/LedgerClient.h"
 #include "bank/host/Teller.h"
 
 #include "bank/chain/Anchor.h"
@@ -54,15 +55,6 @@ struct LedgerState {
   std::vector<std::string> challengeAlarms;
 };
 
-/** The bank's ledger key (projects/ledger DESIGN § 2, "The ledger key"), and the chain it signs for. */
-struct LedgerKey {
-  /** Raw ML-DSA-65. */
-  std::string publicKey;
-  std::string secretKey;
-  /** Raw 32 bytes: block 0's hash, which every record names. */
-  std::string genesisHash;
-};
-
 /**
  * Phase 3's link to the chain (projects/host DESIGN § 1, § 2): pp-ledger's client on the bank's mesh peer, its one
  * peer the operator's relay, under the checks of `ClientChainView`; the deposits' `Binding`, then, with the ledger key,
@@ -105,12 +97,11 @@ private:
   /** The answers' part: first, as they have deadlines; what fails is tried again next step, the rest goes on. */
   void stepAnswers(Records& out, uint64_t finalized);
 
-  struct Client;
   struct Stepper;
 
   Teller& teller_;
   /** The client parts when it made them (start); nothing over a chain handed in. */
-  std::unique_ptr<Client> client_;
+  std::unique_ptr<LedgerClient> client_;
   chain::ChainView& chain_;
   std::unique_ptr<chain::Binding> binding_;
   std::optional<LedgerKey> key_;
