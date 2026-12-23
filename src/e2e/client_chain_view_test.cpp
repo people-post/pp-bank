@@ -16,6 +16,7 @@
 #include <cstdint>
 #include <map>
 #include <memory>
+#include <optional>
 #include <set>
 #include <string>
 
@@ -37,6 +38,8 @@ struct Relay {
   bool keeps{false};
   std::map<uint32_t, std::string> kept;
   std::set<uint32_t> replays;
+  /** The certificate `STATUS` shows in place of the chain's. */
+  std::optional<ledger::Ledger::Record> showsCertificate;
 };
 
 /** The chain's transport with a relay's say put in between. */
@@ -65,7 +68,8 @@ public:
         return withoutARecord(reply.value());
       }
     }
-    if (request.value().type != Client::T_REQ_STATUS || (!relay_.callsTheTipFinal && !relay_.callsNothingFinal)) {
+    if (request.value().type != Client::T_REQ_STATUS ||
+        (!relay_.callsTheTipFinal && !relay_.callsNothingFinal && !relay_.showsCertificate)) {
       return reply;
     }
     auto response = ledger::utl::binaryUnpack<Client::Response>(reply.value());
@@ -75,7 +79,12 @@ public:
     Client::BeaconState state;
     EXPECT_TRUE(state.ltsFromMeta(meta.value()));
     EXPECT_TRUE(state.signedTip);
-    state.finalizedHeight = relay_.callsTheTipFinal ? state.signedTip->height : 0;
+    if (relay_.callsTheTipFinal || relay_.callsNothingFinal) {
+      state.finalizedHeight = relay_.callsTheTipFinal ? state.signedTip->height : 0;
+    }
+    if (relay_.showsCertificate) {
+      state.certificate = relay_.showsCertificate;
+    }
     response.value().payload = ledger::utl::binaryPack(state.ltsToMeta());
     return ledger::utl::binaryPack(response.value());
   }
@@ -171,6 +180,61 @@ TEST_F(ClientChainViewTest, ARelayThatCallsItsTipFinalMakesNothingFinalEarly) {
   ASSERT_TRUE(status) << status.error().message;
   EXPECT_EQ(status.value().finalized, tip);
   EXPECT_EQ(status.value().finalizedSlot, block(tip).block.slot);
+}
+
+// A planned rotation committed: the relay's STATUS then shows the certificate on chain, of the generation in force,
+// which is nothing to hold out of band and no takeover (projects/ledger DESIGN § 2, "Stop, don't guess").
+TEST_F(ClientChainViewTest, ACertificateAlreadyOnChainIsNoStop) {
+  open(3'600);
+  blocks(2);
+  auto v = view();
+  auto status = v.status();
+  ASSERT_TRUE(status) << status.error().message;
+  EXPECT_TRUE(status.value().stop.empty()) << status.value().stop;
+
+  auto rotated = chain->rotateBeacon();
+  ASSERT_TRUE(rotated) << rotated.error().message;
+  ASSERT_EQ(chain->beaconKeys().size(), 2u);
+  blocks(2);
+  auto shown = client.fetchBeaconState();
+  ASSERT_TRUE(shown) << shown.error().message;
+  ASSERT_TRUE(shown.value().certificate) << "the relay shows the certificate in force";
+  status = v.status();
+  ASSERT_TRUE(status) << status.error().message;
+  EXPECT_TRUE(status.value().stop.empty()) << status.value().stop;
+  EXPECT_GT(status.value().tip, rotated.value().block.index) << "a tip of the new generation, checked";
+}
+
+// One above the generation in force is still weighed: one that does not check is a doubt, a takeover a stop.
+TEST_F(ClientChainViewTest, ACertificateAboveTheGenerationInForceThatDoesNotCheckIsAStop) {
+  open(3'600);
+  blocks(2);
+  auto next = chain->certifyNextBeacon();
+  ASSERT_TRUE(next) << next.error().message;
+  ledger::Ledger::Record unsigned_ = next.value().certificate;
+  unsigned_.signatures.clear();
+  relay.showsCertificate = unsigned_;
+  auto v = view();
+  auto status = v.status();
+  ASSERT_TRUE(status) << status.error().message;
+  EXPECT_NE(status.value().stop.find("does not check"), std::string::npos) << status.value().stop;
+
+  relay.showsCertificate = next.value().certificate; // a rotation's (no cutover), admin-signed: held, no stop
+  status = v.status();
+  ASSERT_TRUE(status) << status.error().message;
+  EXPECT_TRUE(status.value().stop.empty()) << status.value().stop;
+}
+
+TEST_F(ClientChainViewTest, ATakeoverWithACutoverIsAStop) {
+  open(3'600);
+  blocks(3);
+  auto takeover = chain->certifyNextBeacon(2);
+  ASSERT_TRUE(takeover) << takeover.error().message;
+  relay.showsCertificate = takeover.value().certificate;
+  auto v = view();
+  auto status = v.status();
+  ASSERT_TRUE(status) << status.error().message;
+  EXPECT_NE(status.value().stop.find("a takeover under way"), std::string::npos) << status.value().stop;
 }
 
 TEST_F(ClientChainViewTest, ARelayThatCallsNothingFinalHoldsNothingBack) {
