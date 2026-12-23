@@ -145,10 +145,14 @@ above, which run only on the primary.
   SHA-256 over `pp-bank/record-id/v1`, the kind's byte (1 commit, 2 return, 3 payout, 4 answer, 5 rent, 6 setup, 7
   pay, 8 close, 9 release, 10 refund) and the object as the engine's `Records.h` gives it for the kind (the period;
   the deposit's number; the debit; the challenge's account; for rent the account, the slot it pays through and the
-  slot of the read that built it; the account made; the vault's payout number; the vault; the bond; the deposit's
-  number), never 0. A rent top-up names its read's slot because no two of an account's share one: one is built only
-  with none pending, and one pending settles only once its account is proven past its window. So a rent rise that keeps
-  the same target is a new record, not an included id; the amount could repeat and is not named. A rent object journaled
+  slot its account was proven at when it was built; the account made; the vault's payout number; the vault; the bond;
+  the deposit's number), never 0. A rent top-up names its account's slot because no two of an account's share one: one
+  is built only with none pending, and one pending settles only once its account is proven past its window, at a later
+  slot than the one it was built from, which starts before its window ends. Only a bank clock behind the chain's by
+  more than a window breaks that: the node refuses such a top-up as past its window, and the one built after it can be
+  the same record under the same id, which the book takes again for a dead id (never for a pending or included one).
+  So a rent rise that keeps the same target is a new record, not an included id; the amount could repeat and is not
+  named. A rent object journaled
   before, the account and the slot alone, is still read. The window opens a minute before the bank's clock and lasts an
   hour, or the network's `maxValidationTimespanSeconds` when that is shorter: one not in a block by then is dead and
   built again, and the series' period and deadline must hold finality twice and a window (the setup

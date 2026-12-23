@@ -213,13 +213,18 @@ TEST_F(RentTest, ATopUpIsSettledByItsOwnAccountsProofNotTheSeries) {
 
 TEST_F(RentTest, ATopUpDeadPastItsWindowIsBuiltAgain) {
   balanceOf(BOND, 50'000); // its stake alone: nothing above `held` pays rent
-  ASSERT_EQ(step().built.size(), 1u);
-  view.accounts[BOND].slot = 1'000'000; // read at a block past the window, the bond still short
+  const RentRead first = step();
+  ASSERT_EQ(first.built.size(), 1u);
+  view.accounts[BOND].slot = 1'000'000; // read at a block past the window, the bond still short; the series' slot stays
   const RentRead read = step();
   ASSERT_EQ(read.settle.size(), 1u);
   EXPECT_EQ(read.settle.front().outcome, SettledEffect::Outcome::Dead);
   EXPECT_TRUE(read.built.empty()) << "pending this read";
-  ASSERT_EQ(step().built.size(), 1u) << "built again";
+  const RentRead again = step();
+  ASSERT_EQ(again.built.size(), 1u) << "built again";
+  const auto objectOfBuilt = [](const BuiltRent& b) { return rentObject(b.account, b.through, b.provenSlot); };
+  EXPECT_NE(objectOfBuilt(again.built.front()), objectOfBuilt(first.built.front()))
+      << "a new record, not the dead one's id: its account's slot named";
 }
 
 TEST_F(RentTest, ALedgerAccountShortIsAnAlarmNotARecord) {
@@ -241,7 +246,7 @@ TEST_F(RentTest, ALedgerAccountShortIsAnAlarmNotARecord) {
 
 TEST_F(RentTest, ARentObjectNamesItsAccount) {
   EXPECT_EQ(rentAccountOf(rentObject(SERIES, 1234, 500)), SERIES);
-  EXPECT_NE(rentObject(SERIES, 1234, 500), rentObject(SERIES, 1234, 501)) << "the read's slot named";
+  EXPECT_NE(rentObject(SERIES, 1234, 500), rentObject(SERIES, 1234, 501)) << "the account's slot named";
   EXPECT_EQ(rentAccountOf(objectOf(SERIES) + objectOf(1234)), SERIES) << "one journaled before, account and slot";
   EXPECT_FALSE(rentAccountOf(objectOf(SERIES)));
 }
