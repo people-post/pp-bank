@@ -487,7 +487,8 @@ Roe<SetupRead> Setup::read(const SetupPlan& plan, int64_t nowS) {
     before = false;
     // Its turn: funded through its rent, checked by the program's own `checkCreate` under every config in force.
     Step make = step;
-    auto rent = rentFor(rules.value(), make.spec, until, status.value().slot);
+    // The slot of the newest proven read, never the relay's word: rent is paid through from there.
+    auto rent = rentFor(rules.value(), make.spec, until, atSlot);
     if (!rent) {
       // From the config alone (the account at its capacity too large, say): the same every read.
       out.stop =
@@ -500,8 +501,8 @@ Roe<SetupRead> Setup::read(const SetupPlan& plan, int64_t nowS) {
       return out;
     }
     make.spec.amount = make.spec.held + rent.value();
-    const ledger::program::Now now{out.at.height, status.value().slot,
-                                   config.genesisTime + static_cast<int64_t>(status.value().slot * slotDuration), 0};
+    const ledger::program::Now now{out.at.height, atSlot,
+                                   config.genesisTime + static_cast<int64_t>(atSlot * slotDuration), 0};
     // What each config, in force and pending, says of it: empty when it takes it.
     const auto faultUnder = [&](const ledger::BlockChainConfig& c) -> std::string {
       if (std::string fault = newAccountFault(c, make.spec); !fault.empty()) {

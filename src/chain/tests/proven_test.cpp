@@ -17,17 +17,17 @@ namespace {
 TEST(ProvenTest, FinalityIsCountedInWholeSlots) {
   auto f = finalityOf(chainWith(5, 61));
   ASSERT_TRUE(f) << f.error().message;
-  EXPECT_EQ(f.value(), (Finality{5, 13, 13})) << "ceil(61 / 5)";
-  EXPECT_EQ(finalityOf(chainWith(5, 60)).value().creditSlots, 12u);
+  EXPECT_EQ(f.value(), (Finality{5, 13})) << "ceil(61 / 5)";
+  EXPECT_EQ(finalityOf(chainWith(5, 60)).value().countSlots, 12u);
 }
 
-TEST(ProvenTest, WithAChangePendingCreditTakesTheLargerAndTheCountTheSmaller) {
+TEST(ProvenTest, WithAChangePendingTheCountTakesTheSmaller) {
   auto lower = finalityOf(chainWith(5, 60, 30));
   ASSERT_TRUE(lower);
-  EXPECT_EQ(lower.value(), (Finality{5, 12, 6}));
+  EXPECT_EQ(lower.value(), (Finality{5, 6}));
   auto higher = finalityOf(chainWith(5, 60, 90));
   ASSERT_TRUE(higher);
-  EXPECT_EQ(higher.value(), (Finality{5, 18, 12}));
+  EXPECT_EQ(higher.value(), (Finality{5, 12}));
 }
 
 TEST(ProvenTest, AConfigWithoutSlotsOrAPendingOneChangingThemIsSaid) {

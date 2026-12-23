@@ -37,11 +37,12 @@ protected:
 
 TEST_F(DepositsTest, FinalOnesComeInOrderAndTheRestArePending) {
   vaultAt(100, {deposit(1, 500, 80), deposit(2, 300, 87), deposit(3, 200, 88), deposit(4, 100, 99)});
+  view.state.finalizedSlot = 87;
   auto read = deposits.read(DepositsAsk{});
   ASSERT_TRUE(read) << read.error().message;
   EXPECT_TRUE(read.value().stop.empty()) << read.value().stop;
   EXPECT_EQ(read.value().recorded, 4u);
-  ASSERT_EQ(read.value().final.size(), 2u) << "100 - 87 = 13 > 12; 100 - 88 = 12 is not";
+  ASSERT_EQ(read.value().final.size(), 2u) << "the final block's slot is 87: 88 is not final";
   EXPECT_EQ(read.value().final[0], (VaultDeposit{0, 1, 500, 0, 80, std::string(32, 'r')}));
   EXPECT_EQ(read.value().final[1].number, 1u);
   ASSERT_EQ(read.value().pending.size(), 2u);
@@ -56,13 +57,22 @@ TEST_F(DepositsTest, FinalOnesComeInOrderAndTheRestArePending) {
   EXPECT_EQ(next.value().pending.size(), 1u) << "the limit counts the pending too";
 }
 
-TEST_F(DepositsTest, WithAChangePendingCreditWaitsForTheLargerFinality) {
-  view.chainConfig = chainWith(5, 60, 90);
+// Final by the chain's own rule (the final block's slot), never by a distance: a lowered finality still carries the
+// larger bound in the blocks' `finalAt`, so a distance would credit a deposit a rewind can still undo.
+TEST_F(DepositsTest, CreditWaitsForTheFinalBlocksSlotNotADistance) {
+  view.chainConfig = chainWith(5, 60);
   vaultAt(100, {deposit(1, 500, 80), deposit(2, 300, 85)});
+  view.state.finalizedSlot = 84;
   auto read = deposits.read(DepositsAsk{});
+  ASSERT_TRUE(read) << read.error().message;
+  ASSERT_EQ(read.value().final.size(), 1u) << "the one at slot 85, 15 slots back and past 12, is not final yet";
+  EXPECT_EQ(read.value().final[0].slot, 80u);
+  EXPECT_EQ(read.value().pending.size(), 1u);
+
+  view.state.finalizedSlot = 85;
+  read = deposits.read(DepositsAsk{});
   ASSERT_TRUE(read);
-  EXPECT_EQ(read.value().finality, (Finality{5, 18, 12}));
-  EXPECT_EQ(read.value().final.size(), 1u) << "100 - 85 = 15 is past 12, not 18";
+  EXPECT_EQ(read.value().final.size(), 2u);
 }
 
 TEST_F(DepositsTest, ThePeriodsDueCountIsTheVaultsOwn) {

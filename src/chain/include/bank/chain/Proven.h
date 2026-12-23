@@ -23,14 +23,13 @@ Roe<std::pair<ProvenAccount, ledger::ProgramAccount>> programAt(ChainView& chain
                                                                 const std::string& what);
 
 /**
- * The finality distance in slots, `ceil(finalitySeconds / slotDuration)` as pp-ledger's series counts it, from the
- * chain's config as the authority proof shows it (ChainView::config, never the status's word). With a change pending the two differ:
- * a deposit is credited only past the larger, and a period's due count is taken with the smaller, which the chain may
- * count by when the commitment is included (DESIGN § 2).
+ * The finality distance in slots, `ceil(finalitySeconds / slotDuration)` as pp-ledger's series counts a period's due
+ * deposits (`vault::dueBefore`), from the chain's config as the authority proof shows it (ChainView::config): with a
+ * change pending, the smaller, which the chain may count by when the commitment is included (DESIGN § 2). Only that
+ * count: whether a block is final is the chain's own rule (ChainView::status), never a distance.
  */
 struct Finality {
   uint64_t slotDuration{0};
-  uint64_t creditSlots{0};
   uint64_t countSlots{0};
 
   bool operator==(const Finality&) const = default;

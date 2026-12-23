@@ -7,7 +7,9 @@
 #include "ledger/chain/AuthorityTrail.h"
 #include "ledger/client/Client.h"
 
+#include <cstdint>
 #include <optional>
+#include <utility>
 #include <string>
 
 namespace pp::bank::chain {
@@ -31,6 +33,8 @@ public:
 
 private:
   Roe<void> checkGenesis();
+  /** The highest final block at most `said`, and its slot: its `finalAt` at or before the checked tip's slot start. */
+  Roe<std::pair<uint64_t, uint64_t>> finalBy(uint64_t said);
   /** Block `height` (at most the checked tip), its hash the run's. */
   Roe<ledger::Ledger::Block> checkedBlock(uint64_t height);
 
@@ -41,7 +45,10 @@ private:
   std::optional<ledger::Client::SignedTip> tip_;
   std::optional<ledger::AuthorityTrail> trail_;
   std::optional<ChainConfig> config_;
+  /** When the checked tip's slot starts (Unix seconds, by the config at its epoch): what `finalAt` is measured by. */
+  int64_t tipStartS_{0};
   uint64_t finalized_{0};
+  uint64_t finalizedSlot_{0};
   LinkedRun run_;
 };
 

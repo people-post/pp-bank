@@ -18,6 +18,17 @@ VaultDeposit numbered(uint64_t number, const vault::Deposit& d) {
 Deposits::Deposits(ChainView& chain, uint64_t vault) : chain_(chain), vault_(vault) {}
 
 Roe<DepositsRead> Deposits::read(const DepositsAsk& ask) {
+  // Final by the chain's own rule (ChainView::status): a deposit at or below the final block's slot. Never a slot
+  // distance: `finalAt` carries the largest bound in force on the way, so a distance credits early after it is lowered.
+  auto status = chain_.status();
+  if (!status) {
+    return status.error();
+  }
+  if (!status.value().stop.empty()) {
+    DepositsRead stopped;
+    stopped.stop = status.value().stop;
+    return stopped;
+  }
   auto chainConfig = chain_.config();
   if (!chainConfig) {
     return chainConfig.error();
@@ -49,6 +60,7 @@ Roe<DepositsRead> Deposits::read(const DepositsAsk& ask) {
   out.block = proven.value().block;
   out.slot = proven.value().slot;
   out.finality = finality.value();
+  out.finalizedSlot = status.value().finalizedSlot;
   out.recorded = state.value().deposits;
 
   if (ask.newest) {
@@ -79,7 +91,7 @@ Roe<DepositsRead> Deposits::read(const DepositsAsk& ask) {
       return out;
     }
     const VaultDeposit deposit = numbered(n, d.value());
-    const bool isFinal = out.slot > deposit.slot && out.slot - deposit.slot > out.finality.creditSlots;
+    const bool isFinal = deposit.slot <= out.finalizedSlot && deposit.slot <= out.slot;
     if (!isFinal || !out.pending.empty()) {
       out.pending.push_back(deposit);
       continue;

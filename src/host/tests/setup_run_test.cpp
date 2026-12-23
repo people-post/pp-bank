@@ -94,7 +94,6 @@ protected:
 
     view.state.tip = SLOT + 10;
     view.state.finalized = SLOT + 5;
-    view.state.slot = SLOT;
     view.chainConfig = chainWithPrograms();
 
     auto journal = Journal::open(path.string());

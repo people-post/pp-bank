@@ -18,6 +18,7 @@
 #include "ledger/common/BinaryPack.hpp"
 #include "ledger/common/Utilities.h"
 
+#include <limits>
 #include <map>
 #include <optional>
 #include <string>
@@ -92,7 +93,8 @@ class ScriptedView final : public ChainView {
 public:
   explicit ScriptedView(TestChain& chain) : chain_(chain) {}
 
-  ChainStatus state;
+  /** Every block final unless a test says (`finalized`, `finalizedSlot`). */
+  ChainStatus state{0, 0, std::numeric_limits<uint64_t>::max(), {}};
 
   Roe<ChainStatus> status() override { return state; }
   Roe<std::vector<Node>> blocks(uint64_t from, size_t limit) override {

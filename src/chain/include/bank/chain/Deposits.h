@@ -56,6 +56,8 @@ struct DepositsRead {
   uint64_t block{0};
   uint64_t slot{0};
   Finality finality;
+  /** The final block's slot (ChainView::status): a deposit at or below it is final. */
+  uint64_t finalizedSlot{0};
   /** How many deposits the vault has recorded. */
   uint64_t recorded{0};
   /** From `from`, in order, each final (credit them at `left`); with `pending`, at most `limit`. */
@@ -74,8 +76,8 @@ struct DepositsRead {
 /**
  * The deposits, read from the proven vault by number, not from blocks (projects/ledger DESIGN § 1): the vault keeps
  * every one the bank still has to credit or return, and `vault::dueBefore` counts them by the series' own rule.
- * Final when the proven block's slot is more than `finalitySlots` past the deposit's (the larger, with a change
- * pending), `finalitySlots` from the chain's config. It holds no state: what it held is the caller's.
+ * Final when at or below the final block's slot by the chain's own rule (ChainView::status). It holds no state: what
+ * it held is the caller's.
  */
 class Deposits {
 public:

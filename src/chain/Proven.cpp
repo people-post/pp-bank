@@ -41,13 +41,12 @@ Roe<Finality> finalityOf(const ChainConfig& config) {
   const auto slotsOf = [slot](uint64_t seconds) { return seconds / slot + (seconds % slot != 0 ? 1 : 0); };
   Finality out;
   out.slotDuration = slot;
-  out.creditSlots = out.countSlots = slotsOf(config.inForce.finalitySeconds);
+  out.countSlots = slotsOf(config.inForce.finalitySeconds);
   if (config.pending) {
     if (config.pending->config.slotDuration != slot) {
       return RoeErrorBase("a pending config changes the slot duration");
     }
     const uint64_t pending = slotsOf(config.pending->config.finalitySeconds);
-    out.creditSlots = std::max(out.creditSlots, pending);
     out.countSlots = std::min(out.countSlots, pending);
   }
   return out;

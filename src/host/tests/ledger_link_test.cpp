@@ -127,9 +127,10 @@ protected:
 TEST_F(LedgerLinkTest, AStepCreditsTheFinalDepositsThroughTheTeller) {
   LedgerLink link(*teller, flaky, RELAY);
   vaultAt(50, {to(400, 10), to(300, 45)});
+  view.state.finalizedSlot = 40;
   const LedgerState state = link.step();
   EXPECT_TRUE(state.stop.empty()) << state.stop;
-  EXPECT_EQ(state.pending, 1u) << "45 is 5 slots back";
+  EXPECT_EQ(state.pending, 1u) << "45 is past the final block's slot";
   EXPECT_EQ(state.relay, RELAY);
   EXPECT_EQ(aliceHas(), 400u);
   link.step();

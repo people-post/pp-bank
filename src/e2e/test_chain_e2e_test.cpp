@@ -51,6 +51,10 @@ namespace {
 constexpr int MAX_ROUNDS = 3000;
 /** How far the clock moves when nothing is pooled and every block is final: well inside a commitment's deadline. */
 constexpr uint64_t IDLE_SECONDS = 600;
+// A clock transfer's fee (move()).
+constexpr uint64_t CLOCK_FEE = 10'000;
+// The clock's step while it moves slowly (move()).
+constexpr uint64_t SLOW_SECONDS = 60;
 constexpr uint64_t DEPOSIT = 10'000;
 constexpr uint64_t PAID = 3'000;
 constexpr uint64_t WITHDRAWN = 2'000;
@@ -78,8 +82,9 @@ std::string bytes(const common::Object& o, const std::string& key) {
 }
 
 /**
- * The parameter: a restart before each of the link's steps, the view, the data folder, the bank and the link all made
- * again from the journal, as a new process would (projects/ledger DESIGN § 4, "a restart at each step's edge").
+ * The parameter: a restart before every third of the link's steps, the view, the data folder, the bank and the link
+ * all made again from the journal, as a new process would (projects/ledger DESIGN § 4, "a restart at each step's
+ * edge").
  */
 class TestChainEndToEnd : public ::testing::TestWithParam<bool> {
 protected:
@@ -102,11 +107,20 @@ protected:
   const ledger::TestChain::Account& ledgerAccount() const { return chain->accounts().at(0); }
   const ledger::TestChain::Account& payer() const { return chain->accounts().at(1); }
   const ledger::TestChain::Account& destination() const { return chain->accounts().at(2); }
+  /** The accounts whose transfers stand for a live network's traffic (move()). */
+  const ledger::TestChain::Account& clock() const { return chain->accounts().at(3); }
+  const ledger::TestChain::Account& clockTo() const { return chain->accounts().at(4); }
+  uint64_t clockTransfers{0};
+  /** The clock a minute on at a time, nothing made final ahead of it (move()). */
+  bool slowly{false};
+  /** The link's steps so far: with the parameter, a restart before every third one (until()). */
+  uint64_t steps{0};
 
   void SetUp() override {
     ledger::TestChain::Options options;
-    options.accounts = 3;
-    options.balance = 300'000'000; // the ledger account's stake, rent and fees; the payer's deposits
+    options.accounts = 5;
+    // The ledger account's stake, rent and fees; the payer's deposits; the clock's transfers (move()).
+    options.balance = 180'000'000; // five, within the reserve (2^30 less the miner's tenth)
     auto made = ledger::TestChain::create(options);
     ASSERT_TRUE(made) << made.error().message;
     chain = std::move(made.value());
@@ -168,16 +182,41 @@ protected:
     std::filesystem::remove_all(dir, ec);
   }
 
-  /** The chain on: what is pooled into the next block; else every block final; else the clock a little on. */
+  /**
+   * The chain on: what is pooled into the next block; else every block final (else the clock a little on) and a
+   * block after it, as a live network's traffic makes. A block is final to the bank only under a tip whose slot
+   * starts at or after its `finalAt` (ClientChainView), so a chain that made none after would hold nothing final.
+   */
   void move() {
     if (chain->step()) {
       return;
     }
-    const int64_t before = chain->now();
-    ASSERT_TRUE(chain->finalize());
-    if (chain->now() == before) {
-      ASSERT_TRUE(chain->advance(IDLE_SECONDS));
+    if (slowly) {
+      ASSERT_TRUE(chain->advance(SLOW_SECONDS));
+    } else {
+      const int64_t before = chain->now();
+      ASSERT_TRUE(chain->finalize());
+      if (chain->now() == before) {
+        ASSERT_TRUE(chain->advance(IDLE_SECONDS));
+      }
     }
+    namespace op = ledger::operation;
+    op::Common common;
+    common.networkId = chain->networkId();
+    common.genesisHash = chain->genesisHash();
+    common.signers.account = clock().id;
+    common.signers.publicKeys = {clock().publicKey};
+    common.window = op::windowFrom(chain->now(), 600);
+    common.idempotentId = ++clockTransfers;
+    common.createdAt = chain->now();
+    auto built = op::transfer(common, clockTo().id, 1, CLOCK_FEE);
+    ASSERT_TRUE(built) << built.error().message;
+    ASSERT_TRUE(op::sign(built.value(), clock().privateKey));
+    auto record = op::signedRecord(built.value());
+    ASSERT_TRUE(record) << record.error().message;
+    auto sent = client.submitTransaction(record.value(), std::chrono::seconds(5));
+    ASSERT_TRUE(sent) << sent.error().message;
+    ASSERT_TRUE(chain->step());
   }
 
   /** `pp-bank setup`'s steps on the chain's clock, the chain moved at each pause. */
@@ -224,7 +263,10 @@ protected:
   ::testing::AssertionResult until(const std::string& what, const std::function<bool()>& done) {
     host::LedgerState& state = last;
     for (int round = 0; round < MAX_ROUNDS; ++round) {
-      if (GetParam()) {
+      // Before every third step, not every one: a read's conclusions wait in memory for its block to be final (DESIGN
+      // § 2), so a bank restarted before a later step sees the block final settles nothing. Every third step moves
+      // the restart across each kind of step's edge.
+      if (GetParam() && steps++ % 3 == 0) {
         restart();
         if (::testing::Test::HasFatalFailure()) {
           return ::testing::AssertionFailure() << what << ": the restart failed";
@@ -436,9 +478,33 @@ TEST_P(TestChainEndToEnd, ReturnsThenTheCloseRefundingWhatTheFinalCommitmentDidn
       teller->withBank([](engine::Bank& bank, int64_t nowMs) { return bank.closing(bank.book().firstOpen(), nowMs); });
   ASSERT_TRUE(closing) << closing.error().message;
   const int64_t ledgerBefore = balanceOnChain(ledgerAccount().id);
-  // A deposit landing in the closing period: a period's commitment counts the deposits final before the period began
-  // (`vault::dueBefore`, DESIGN § 2), so the final one leaves it out and the close refunds it to its sender.
+  // A deposit landing once the closing period has taken its count and before the final commitment is in a block (the
+  // vault takes none after): no commitment counts it, so the close refunds it to its sender. The window, made sure of:
+  // a deposit (returned whole, a closing bank takes no new money) an hour and a half before the period's end, so the
+  // close counts it while its return is not final yet, and the anchor holds the final commitment until it is.
+  const uint64_t finalPeriod = closing.value().last;
+  const uint64_t endSlot = config.book.startSlot + (finalPeriod + 1) * config.book.periodSlots;
+  const int64_t endS = (config.book.clock.genesisMs + static_cast<int64_t>(endSlot * config.book.clock.slotMs)) / 1000;
+  slowly = true;
+  ASSERT_TRUE(
+      until("an hour and a half before the closing period's end", [&] { return chain->now() >= endS - 5'400; }));
+  ASSERT_LT(chain->now(), endS - 3'600);
+  // From here the payer is out only the two deposits' call fees once both are back.
   const int64_t payerBeforeLate = balanceOnChain(payer().id);
+  deposit(bytes(ref, "reference"), 2'000, 5);
+  ASSERT_TRUE(until("the closing period's count", [&] {
+    return teller->withBank([](engine::Bank& bank, int64_t) {
+      const engine::Book& book = bank.book();
+      return book.closing() && book.closedDeposits(*book.closing()).has_value();
+    });
+  }));
+  teller->withBank([&](engine::Bank& bank, int64_t) {
+    const engine::Book& book = bank.book();
+    EXPECT_EQ(book.closedDeposits(*book.closing()), std::optional<uint64_t>(book.depositsFrom()))
+        << "the deposit before the end counted";
+    EXPECT_EQ(book.returnsOwed().size(), 1u) << "its return not final yet: the final commitment waits for it";
+  });
+  slowly = false;
   deposit(bytes(ref, "reference"), 4'000, 4);
   bool closed = false;
   ASSERT_TRUE(until("the bank closed", [&] { return closed = link->state().closed; }));
@@ -454,7 +520,7 @@ TEST_P(TestChainEndToEnd, ReturnsThenTheCloseRefundingWhatTheFinalCommitmentDidn
     });
   };
   ASSERT_TRUE(until("the late deposit refunded", [&] {
-    return balanceOnChain(payer().id) == payerBeforeLate - static_cast<int64_t>(CALL_FEE) && refundSettled();
+    return balanceOnChain(payer().id) == payerBeforeLate - static_cast<int64_t>(2 * CALL_FEE) && refundSettled();
   }));
   teller->withBank([&](engine::Bank& bank, int64_t) {
     const engine::Book& book = bank.book();
@@ -472,7 +538,7 @@ TEST_P(TestChainEndToEnd, ReturnsThenTheCloseRefundingWhatTheFinalCommitmentDidn
 }
 
 INSTANTIATE_TEST_SUITE_P(Steps, TestChainEndToEnd, ::testing::Bool(), [](const ::testing::TestParamInfo<bool>& test) {
-  return test.param ? "RestartedBeforeEachStep" : "Running";
+  return test.param ? "RestartedEveryThirdStep" : "Running";
 });
 
 } // namespace

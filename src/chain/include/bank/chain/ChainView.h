@@ -27,13 +27,13 @@ using Roe = ResultOrError<T, RoeErrorBase>;
 struct ChainStatus {
   /** The signed tip's height: every block up to it can be read checked. */
   uint64_t tip{0};
-  /** The highest block no node undoes on its own (FN002). */
+  /**
+   * The highest block final by the chain's own rule (pp-ledger PROGRAMS § 9.3, FN007), never the relay's word alone:
+   * under the checked tip, its `finalAt` at or before the start of the tip's slot. And that block's slot: a block at
+   * or below it is final, as is a deposit or a call made there.
+   */
   uint64_t finalized{0};
-  /** The finality bound in force (FN001). */
-  uint64_t finalitySeconds{0};
-  /** The relay's now (Unix seconds) and slot. */
-  int64_t nowSec{0};
-  uint64_t slot{0};
+  uint64_t finalizedSlot{0};
   /** Why the bank stops for its operator: an equivocation, a takeover under way; empty when none. */
   std::string stop;
 };
@@ -83,8 +83,8 @@ public:
   virtual ~ChainView() = default;
 
   /**
-   * The status, its tip signed and checked under the authority the bank checked from block 0. `finalized` is the
-   * relay's word, at most the tip: the follower holds a block final also by its own clock (DESIGN § 2).
+   * The status, its tip signed and checked under the authority the bank checked from block 0, and the highest final
+   * block by the chain's own rule under it (the relay's word only lowers it).
    */
   virtual Roe<ChainStatus> status() = 0;
   /**

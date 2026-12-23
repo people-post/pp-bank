@@ -5,6 +5,8 @@
 #include "ledger/common/BinaryPack.hpp"
 
 #include <algorithm>
+#include <map>
+#include <utility>
 
 namespace pp::bank::chain {
 
@@ -57,6 +59,9 @@ Roe<ChainStatus> ClientChainView::status() {
     return RoeErrorBase("status: the relay shows no signed tip yet");
   }
   const auto& tip = *s.signedTip;
+  // The config the proof shows at the tip's epoch, kept only once the tip checks under it.
+  std::optional<ChainConfig> config;
+  std::optional<int64_t> tipStartS;
   if (!tip_ || !(*tip_ == tip) || !trail_) {
     auto tipBlock = client_.fetchBlock(tip.height);
     if (!tipBlock) {
@@ -75,15 +80,14 @@ Roe<ChainStatus> ClientChainView::status() {
       return failed("authority", trail.error().message);
     }
     // The config as the same proof left it at the tip's epoch: in force, and an update not yet (pp-ledger's trail).
-    config_ = ChainConfig{trail.value().config(), trail.value().pending()};
+    config = ChainConfig{trail.value().config(), trail.value().pending()};
+    const auto& inForce = trail.value().config();
+    tipStartS = inForce.genesisTime + static_cast<int64_t>(tipBlock.value().block.slot * inForce.slotDuration);
     trail_.reset();
     trail_.emplace(std::move(trail.value()));
   }
 
   ChainStatus out;
-  out.finalitySeconds = s.finalitySeconds;
-  out.nowSec = s.currentTimestamp;
-  out.slot = s.currentSlot;
   // Stop, don't guess (pp-ledger SERVICE_API § Following): an equivocation, or a takeover under way.
   if (s.equivocation) {
     out.stop = "the relay holds an equivocation: beacon generation " + std::to_string(s.equivocation->generation()) +
@@ -101,6 +105,7 @@ Roe<ChainStatus> ClientChainView::status() {
     // Nothing moves across a stop: the tip stays the last one checked.
     out.tip = tip_ ? tip_->height : 0;
     out.finalized = finalized_;
+    out.finalizedSlot = finalizedSlot_;
     return out;
   }
   if (auto ok = trail_->verifyTip(tip); !ok) {
@@ -108,9 +113,19 @@ Roe<ChainStatus> ClientChainView::status() {
     return failed("signed tip", ok.error().message);
   }
   tip_ = tip;
-  finalized_ = std::min(s.finalizedHeight.value_or(0), tip.height);
+  if (config) {
+    config_ = std::move(config);
+    tipStartS_ = *tipStartS;
+  }
+  auto final = finalBy(std::min(s.finalizedHeight.value_or(0), tip.height));
+  if (!final) {
+    return final.error();
+  }
+  finalized_ = final.value().first;
+  finalizedSlot_ = final.value().second;
   out.tip = tip.height;
   out.finalized = finalized_;
+  out.finalizedSlot = finalizedSlot_;
   return out;
 }
 
@@ -142,6 +157,72 @@ Roe<std::vector<Node>> ClientChainView::blocks(uint64_t from, size_t limit) {
   }
   std::reverse(out.begin(), out.end());
   return out;
+}
+
+Roe<std::pair<uint64_t, uint64_t>> ClientChainView::finalBy(uint64_t said) {
+  // Final by the chain's own rule (pp-ledger PROGRAMS § 9.3, FN007), the relay's word only lowering it: the highest
+  // block at most `said` whose `finalAt` (hashed into it) is at or before the start of the checked tip's slot. A stale
+  // tip only holds the bank back. `finalAt` never falls with the height, so on a miss the search steps down from `said`
+  // in doubling steps (never below the last height found final, while it still is) and then halves: what it links
+  // under the tip stays near the top, a few times the distance the relay was wrong by, however long the chain.
+  std::map<uint64_t, uint64_t> slots;
+  const auto isFinal = [&](uint64_t height) -> Roe<bool> {
+    auto block = checkedBlock(height);
+    if (!block) {
+      return block.error();
+    }
+    slots[height] = block.value().slot;
+    return block.value().finalAt <= tipStartS_;
+  };
+  auto top = isFinal(said);
+  if (!top) {
+    return top.error();
+  }
+  if (top.value()) {
+    return std::make_pair(said, slots.at(said));
+  }
+  uint64_t floor = 0;
+  bool floorFinal = false;
+  if (finalized_ > 0 && finalized_ < said) {
+    auto known = isFinal(finalized_);
+    if (!known) {
+      return known.error();
+    }
+    if (known.value()) {
+      floor = finalized_;
+      floorFinal = true;
+    }
+  }
+  uint64_t hi = said; // not final
+  uint64_t lo = 0;
+  for (uint64_t step = 1;; step *= 2) {
+    const uint64_t probe = hi - std::min(step, hi - floor);
+    if (probe == floor && floorFinal) {
+      lo = floor;
+      break;
+    }
+    auto at = isFinal(probe);
+    if (!at) {
+      return at.error();
+    }
+    if (at.value()) {
+      lo = probe;
+      break;
+    }
+    if (probe == 0) {
+      return RoeErrorBase("status: no block is final under the signed tip");
+    }
+    hi = probe;
+  }
+  while (hi - lo > 1) {
+    const uint64_t mid = lo + (hi - lo) / 2;
+    auto at = isFinal(mid);
+    if (!at) {
+      return at.error();
+    }
+    (at.value() ? lo : hi) = mid;
+  }
+  return std::make_pair(lo, slots.at(lo));
 }
 
 Roe<ledger::Ledger::Block> ClientChainView::checkedBlock(uint64_t height) {

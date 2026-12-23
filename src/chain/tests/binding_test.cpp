@@ -84,11 +84,12 @@ protected:
 TEST_F(BindingTest, FinalDepositsAreCreditedOnceInOrder) {
   Binding binding(view, VAULT);
   vaultAt(50, {to(400, 10), to(300, 45)});
+  view.state.finalizedSlot = 40;
   auto tick = binding.tick(*bank, IN_0);
   ASSERT_TRUE(tick) << tick.error().message;
   EXPECT_TRUE(tick.value().stop.empty()) << tick.value().stop;
   EXPECT_EQ(tick.value().deposits, 1u);
-  ASSERT_EQ(tick.value().pending.size(), 1u) << "45 is 5 slots back";
+  ASSERT_EQ(tick.value().pending.size(), 1u) << "45 is past the final block's slot";
   EXPECT_EQ(aliceHas(0), 400u);
 
   auto again = binding.tick(*bank, IN_0);
@@ -97,6 +98,7 @@ TEST_F(BindingTest, FinalDepositsAreCreditedOnceInOrder) {
   EXPECT_EQ(aliceHas(0), 400u);
 
   vaultAt(60, {to(400, 10), to(300, 45)});
+  view.state.finalizedSlot = 50;
   ASSERT_EQ(binding.tick(*bank, IN_0).value().deposits, 1u);
   EXPECT_EQ(aliceHas(0), 700u);
   EXPECT_EQ(bank->book().depositsFrom(), 2u);

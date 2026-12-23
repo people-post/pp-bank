@@ -136,8 +136,6 @@ protected:
 
     view.state.tip = SLOT;
     view.state.finalized = SLOT - 5;
-    view.state.slot = SLOT;
-    view.state.nowSec = NOW_S;
     view.chainConfig = chainWithPrograms();
     ProvenAccount owner = keyedBy(signer.publicKey);
     owner.block = SLOT;
@@ -311,9 +309,9 @@ TEST_F(SetupStepsTest, ARecordDeadIsBuiltAgain) {
   ChainSetup setup(view, terms, signer, chain.at(0).hash);
   ASSERT_TRUE(step(setup).built);
   const uint64_t id = bank->book().pendingRecords().begin()->first;
-  // A block past its window, the series not in it.
-  view.accounts[OWNER].slot = 1'000'000;
-  view.accounts[ID_SERIES].slot = 1'000'000;
+  // A block past its window (an hour on, 1 s slots), the series not in it; still before the series' start.
+  view.accounts[OWNER].slot = 5'000;
+  view.accounts[ID_SERIES].slot = 5'000;
   view.accounts[ID_SERIES].block = SLOT;
   SetupRead read = step(setup);
   ASSERT_EQ(read.settle.size(), 1u);
