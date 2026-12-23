@@ -316,13 +316,14 @@ above, which run only on the primary.
 - **Rent and fees ahead.** The ledger link keeps the series', the vault's and the bond's rent paid `ledger.rent_weeks`
   ahead (FORMATS § 7) of the slot the series needs it through for its next commitment (`livesThrough`, PG046), under
   every config in force, the smallest any gives. An account paid less than half the weeks ahead gets one transfer from
-  the ledger account back to the whole weeks, journaled as a record (kind `rent`, its object the account and the slot
-  it pays through) before its first send and sent again as the same bytes; it is settled once the account no longer
-  needs one, and dead once a block past its window shows the account still short, then built again. An account short
-  of what its series needs now, a top-up the ledger account can't pay, and a ledger account holding less than the
-  weeks ahead of all three are alarms: `/status` shows how far each is paid, what its series needs and the ledger
-  account's balance, and `/metrics` the balance and the alarms (the operator tops the ledger account up; nothing else
-  does). The step runs before the commitment, which the series takes only with its accounts' rent paid.
+  the ledger account back to the whole weeks, journaled as a record (kind `rent`, its object the account, the slot it
+  pays through and the slot of the read that built it) before its first send and sent again as the same bytes; it is
+  settled once the account no longer needs one, and dead once a block past its window shows the account still short,
+  then built again. An account short of what its series needs now, a top-up the ledger account can't pay, and a ledger
+  account holding less than the weeks ahead of all three are alarms: `/status` shows how far each is paid, what its
+  series needs and the ledger account's balance, and `/metrics` the balance and the alarms (the operator tops the ledger
+  account up; nothing else does). The step runs before the commitment, which the series takes only with its accounts'
+  rent paid.
 - **Closing, step by step.** A bank closes as a late one is frozen (pp-specs BA015): for new money, never for
   withdrawals.
   1. `pp-bank setup close` journals a closing effect naming the period it ends with (the open one, or a later one
