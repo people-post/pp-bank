@@ -91,7 +91,8 @@ SetupEnd stepSetup(chain::Setup& setup, chain::ChainView& chain, engine::Bank& b
       tell("the journal: " + toSend.error().message);
       return SetupEnd::Stopped;
     }
-    for (const chain::SendResult& sent : setup.send(toSend.value())) {
+    // One past its window is not sent again (the chain would refuse it): it waits to be settled dead.
+    for (const chain::SendResult& sent : setup.send(chain::stillOpen(std::move(toSend.value()), nowS()))) {
       if (sent.sent == chain::Sent::Refused) {
         tell("the chain refused a record: " + sent.message);
       }

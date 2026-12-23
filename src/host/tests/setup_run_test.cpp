@@ -73,6 +73,7 @@ protected:
   std::vector<std::string> said;
   int pauses{0};
   int interruptAfter{1000};
+  int64_t now{1'000};
 
   void SetUp() override {
     removeFiles();
@@ -120,8 +121,8 @@ protected:
   SetupEnd run() {
     ChainSetup setup(view, setupTermsOf(config, receiptKey.publicKey), signer, chain.at(0).hash);
     return stepSetup(
-        setup, view, *bank, [] { return int64_t{1'000}; }, [this] { return pauses >= interruptAfter; },
-        [this] { ++pauses; }, [this](const std::string& line) { said.push_back(line); });
+        setup, view, *bank, [this] { return now; }, [this] { return pauses >= interruptAfter; }, [this] { ++pauses; },
+        [this](const std::string& line) { said.push_back(line); });
   }
 };
 
@@ -154,6 +155,22 @@ TEST_F(SetupRunTest, AStopEndsItAndSaysWhy) {
   EXPECT_EQ(run(), SetupEnd::Stopped);
   ASSERT_EQ(said.size(), 1u);
   EXPECT_NE(said.front().find("not keyed by the bank's ledger key alone"), std::string::npos) << said.front();
+}
+
+TEST_F(SetupRunTest, ARecordPastItsWindowIsNotSentAgain) {
+  view.accounts[signer.account] = keyedBy(signer.publicKey);
+  view.accounts[signer.account].wallet->mBalances[ledger::AccountIds::ID_GENESIS] = 1'000'000'000'000;
+  interruptAfter = 1;
+  EXPECT_EQ(run(), SetupEnd::Interrupted);
+  ASSERT_EQ(view.sent.size(), 1u) << "the series' record, built and sent";
+  pauses = 0;
+  EXPECT_EQ(run(), SetupEnd::Interrupted);
+  EXPECT_EQ(view.sent.size(), 2u) << "still in its window: the same bytes again";
+  EXPECT_EQ(view.sent[1], view.sent[0]);
+  now += RECORD_WINDOW_SECONDS;
+  pauses = 0;
+  EXPECT_EQ(run(), SetupEnd::Interrupted);
+  EXPECT_EQ(view.sent.size(), 2u) << "past its window: not sent, it waits to be settled dead";
 }
 
 TEST_F(SetupRunTest, ItIsDoneOnceTheThreeAreInAFinalBlock) {
