@@ -188,6 +188,7 @@ Roe<ClosingRead> Closing::read(const ClosingPlan& plan, int64_t nowS) {
   if (final.period != *plan.last) {
     out.stop = "the series ended with period " + std::to_string(final.period) + ", but the bank closes with period " +
                std::to_string(*plan.last);
+    out.everyPiece = true;
     return out;
   }
   const auto built = [&](const CallRecord& call) -> Roe<void> {
@@ -237,6 +238,7 @@ Roe<ClosingRead> Closing::read(const ClosingPlan& plan, int64_t nowS) {
       const ledger::program::Tree& t = tree.value();
       if (t.root().hash != final.root || t.root().sum != final.total || t.depth() != final.depth) {
         out.stop = "period " + std::to_string(final.period) + "'s tree is not the final commitment the series keeps";
+        out.everyPiece = true;
         return out;
       }
       programs::VaultClose close;

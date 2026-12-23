@@ -106,6 +106,8 @@ LedgerState LedgerLink::stepOnce() {
   // The deposits, a piece of their own: what they wait for waits by the book (a period closes once they are read).
   std::optional<chain::BindingTick> tick;
   std::string failed;
+  // Stopped, the deposits are not read, nor their newest read back: within a run the checked view sees a final block
+  // rewound (the status's stop), and after a restart the read-back runs again first.
   if (!isStopped(PIECE_DEPOSITS)) {
     const auto ask =
         teller_.withBank([](engine::Bank& bank, int64_t nowMs) { return chain::Binding::plan(bank.book(), nowMs); });
@@ -130,7 +132,8 @@ LedgerState LedgerLink::stepOnce() {
     ledgerLog().error << "the ledger link stops until a restart: " << state_.stop;
     return state_;
   }
-  // The records once the deposits are read: a return or a commitment is built from what the book holds after them.
+  // The records, the deposits read or stopped: a return or a commitment is built from what the book holds after them,
+  // and what waits for the deposits waits by the book.
   Records records = stepRecords(stopped);
   std::lock_guard lock(mutex_);
   if (!failed.empty()) {
@@ -244,8 +247,8 @@ LedgerLink::Records LedgerLink::stepRecords(const std::map<std::string, std::str
   out.finalized = finalized;
   out.relayFinalized = status.value().relayFinalized;
 
-  // Each piece on its own (DESIGN § 2, "Stop, don't guess"): what one waits for, it waits for by the book; one's stop
-  // or failure leaves the others stepping, the answers above all.
+  // Each piece on its own (DESIGN § 2, "Stop, don't guess"): what one waits for, it waits for by the book; one's own
+  // stop or failure leaves the others stepping, the answers above all. A stop for every piece ends the step.
   stepAnswers(out, finalized);
   if (!out.stop.empty()) {
     return out;
@@ -434,6 +437,10 @@ void LedgerLink::stepClosing(Records& out, uint64_t finalized) {
     return;
   }
   if (!read.value().stop.empty()) {
+    if (read.value().everyPiece) {
+      out.stop = read.value().stop;
+      return;
+    }
     out.stops.emplace_back(PIECE_CLOSE, read.value().stop);
     return;
   }
