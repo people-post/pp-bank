@@ -309,7 +309,8 @@ above, which run only on the primary.
      bond;
   3. the bond, last, so it risks nothing until all it answers for exists: the receipt key its one key, its check window
      and release delay, its stake held, its ring of timely periods sized by `timelyPeriodsNeeded`; before its first send
-     the setup journals the final tip as the follower's start, as the bond can only be in a later block;
+     the setup journals the final tip as the follower's start, as the bond can only be in a later block. A bond found
+     made with the configured terms but holding another stake than `setup.stake` is a stop naming the setting;
   4. each is funded with its rent through the windows its series needs (PG046) and `ledger.rent_weeks` beyond. An
      id a stranger took first is a stop: the operator configures another, before any deposit (the series and the
      vault are made before the bond, so the stake is never at risk of it).
@@ -497,9 +498,6 @@ One branch and one PR, a commit per step, draft until the end-to-end passes:
   - A record the chain refuses (`Sent::Refused`) is counted and warned of, sent again to its window's end, dead, and
     built again, without end: "refused is a stop" holds when a record is built, not when it is sent. Follow-up: a
     refusal that names the record itself (not a transport or a busy relay) stops its piece with the chain's reason.
-  - Bounds are checked at setup only: `ledger.rent_weeks` in the running link, the period, slot and deadline numbers,
-    and a found bond's `held` against `setup.stake`. Follow-up: the link checks the same bounds when it starts, a stop
-    naming the setting.
   - Text a relay sends (its errors, a refusal's reason) goes into the log as it came. Follow-up: log it as outside text
     (pp-cpp-common's `LogOutsideText`, from v1.15.0) at the next common pin.
   - The stop for a final block a new signed tip is not over (a final block rewound) is covered by reading, not a test:
