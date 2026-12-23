@@ -71,22 +71,25 @@ Roe<ChainStatus> ClientChainView::status() {
     return RoeErrorBase("status: the relay shows no signed tip yet");
   }
   const auto& tip = *s.signedTip;
-  ChainStatus out;
-  // Stop, don't guess (pp-ledger SERVICE_API § Following): an equivocation.
-  if (s.equivocation) {
-    out.stop = "the relay holds an equivocation: beacon generation " + std::to_string(s.equivocation->generation()) +
-               " signed two blocks at height " + std::to_string(s.equivocation->height());
-    return stopped(out);
-  }
   if (tip_ && tip.generation < tip_->generation) {
     // The generation of a checked tip never falls: once a block commits one, a relay that leaves that block out (still
     // syncing, or wrong) shows the older generation going on, perhaps beside a certificate that block committed. Judged
-    // before anything is read under the tip, so nothing it shows is weighed: a wait, never a stop. Unverified, the
-    // tip's generation only refuses here; it takes nothing.
+    // before anything is read under the tip, so nothing it shows is weighed (an equivocation included): a wait, never a
+    // stop. Unverified, the tip's generation only refuses here; it takes nothing.
     return RoeErrorBase("waiting: beacon generation " + std::to_string(tip_->generation) +
                         " signed the tip checked last, at block " + std::to_string(tip_->height) + ", and generation " +
                         std::to_string(tip.generation) + "'s tip is at block " + std::to_string(tip.height) +
                         ": until the relay shows generation " + std::to_string(tip_->generation) + "'s chain");
+  }
+  ChainStatus out;
+  // Stop, don't guess (pp-ledger SERVICE_API § Following): an equivocation against the generation of the tip checked
+  // last or a later one; with none checked yet (a start), any. One against an older generation is ignored, as a node
+  // ignores evidence against a superseded generation: the checked floor judges it, never the generation of the tip
+  // `STATUS` shows, which a relay could raise to hide evidence.
+  if (s.equivocation && (!tip_ || s.equivocation->generation() >= tip_->generation)) {
+    out.stop = "the relay holds an equivocation: beacon generation " + std::to_string(s.equivocation->generation()) +
+               " signed two blocks at height " + std::to_string(s.equivocation->height());
+    return stopped(out);
   }
   // The config the proof shows at the tip's epoch, kept only once the tip checks under it.
   std::optional<ChainConfig> config;
