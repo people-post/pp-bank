@@ -89,7 +89,8 @@ public:
   virtual Roe<ChainStatus> status() = 0;
   /**
    * The blocks from `from` up to the tip the last status() checked, at most `limit`, oldest first: each hashing to its
-   * hash and linked to the next, the chain up to that tip. Above that tip, none.
+   * hash and linked to the next, the chain up to that tip, and each one's records the ones its header commits. Above
+   * that tip, none.
    */
   virtual Roe<std::vector<ledger::Ledger::ChainNode>> blocks(uint64_t from, size_t limit) = 0;
   /**

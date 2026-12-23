@@ -7,6 +7,8 @@ namespace pp::bank::chain {
 LinkedRun::LinkedRun(Fetch fetch) : fetch_(std::move(fetch)) {}
 
 Roe<LinkedRun::Walk> LinkedRun::walk(uint64_t top, const std::string& topHash, uint64_t floor) const {
+  // Each block checked as it is read (its hash recomputed, the one the block above names) and only its two hashes
+  // kept: a long walk holds about 200 bytes a block, never the blocks.
   Walk w;
   uint64_t h = top;
   std::string want = topHash;
@@ -22,29 +24,25 @@ Roe<LinkedRun::Walk> LinkedRun::walk(uint64_t top, const std::string& topHash, u
     if (!node) {
       return RoeErrorBase("block " + std::to_string(h) + ": " + node.error().message);
     }
+    ledger::Client::SignedTip anchor;
+    anchor.height = h;
+    anchor.blockHash = want;
+    if (auto ok = ledger::verify::checkBlocksUnderTip(anchor, {node.value()}); !ok) {
+      return RoeErrorBase(ok.error().message);
+    }
     want = node.value().block.previousHash;
-    w.nodes.push_back(std::move(node.value()));
+    w.links.emplace_back(h, Link{node.value().hash, want});
     if (h == 0) {
       break;
     }
     --h;
   }
-  if (!w.nodes.empty()) {
-    // Each hash recomputed from its block, each linked to the next, the first the one asked for. The lowest one's
-    // previousHash is what joined the run, and its hash covers it.
-    ledger::Client::SignedTip anchor;
-    anchor.height = top;
-    anchor.blockHash = topHash;
-    if (auto ok = ledger::verify::checkBlocksUnderTip(anchor, w.nodes); !ok) {
-      return RoeErrorBase(ok.error().message);
-    }
-  }
   return w;
 }
 
-void LinkedRun::keep(const std::vector<Node>& nodes) {
-  for (const auto& node : nodes) {
-    links_[node.block.index] = Link{node.hash, node.block.previousHash};
+void LinkedRun::keep(const std::vector<std::pair<uint64_t, Link>>& links) {
+  for (const auto& [height, link] : links) {
+    links_[height] = link;
   }
 }
 
@@ -58,12 +56,12 @@ Roe<void> LinkedRun::cover(uint64_t from, uint64_t tipHeight, const std::string&
   }
   if (down.value().joined) {
     // Joined at the height below what was read: what the run held above it was another chain's.
-    const uint64_t joinedAt = tipHeight - down.value().nodes.size();
+    const uint64_t joinedAt = tipHeight - down.value().links.size();
     links_.erase(links_.upper_bound(joinedAt), links_.end());
   } else {
     links_.clear();
   }
-  keep(down.value().nodes);
+  keep(down.value().links);
   const auto lowest = links_.begin();
   if (lowest->first <= from) {
     return {};
@@ -72,7 +70,7 @@ Roe<void> LinkedRun::cover(uint64_t from, uint64_t tipHeight, const std::string&
   if (!below) {
     return below.error();
   }
-  keep(below.value().nodes);
+  keep(below.value().links);
   return {};
 }
 

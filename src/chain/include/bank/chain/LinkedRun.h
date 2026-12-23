@@ -8,6 +8,8 @@
 #include <map>
 #include <optional>
 #include <string>
+#include <utility>
+#include <vector>
 
 namespace pp::bank::chain {
 
@@ -15,7 +17,8 @@ namespace pp::bank::chain {
  * The block hashes checked under a signed tip: one run of consecutive heights, each block hashing to its hash and
  * linked to the one above, the top the tip's. A new tip is joined to the run by reading only the blocks above the
  * height where they agree, so a follower reading forward reads each block about twice, not once per page; a rewind
- * replaces the run above the height where the new chain meets it.
+ * replaces the run above the height where the new chain meets it. It holds two hashes a height (about 200 bytes), never a
+ * block, and lives in memory only: a new process walks down from its first tip again, one read a block.
  */
 class LinkedRun {
 public:
@@ -39,15 +42,15 @@ private:
     std::string previous;
   };
   struct Walk {
-    /** From the top down, consecutive, checked. */
-    std::vector<Node> nodes;
+    /** From the top down, consecutive, each checked as read. */
+    std::vector<std::pair<uint64_t, Link>> links;
     /** The lowest one links to the run (or the top is the run's own). */
     bool joined{false};
   };
 
   /** Reads down from `top` (hashing to `topHash`) to the run or below `floor`, and checks what it read. */
   Roe<Walk> walk(uint64_t top, const std::string& topHash, uint64_t floor) const;
-  void keep(const std::vector<Node>& nodes);
+  void keep(const std::vector<std::pair<uint64_t, Link>>& links);
 
   Fetch fetch_;
   std::map<uint64_t, Link> links_;
