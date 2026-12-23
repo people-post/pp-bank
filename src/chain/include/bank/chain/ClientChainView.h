@@ -50,6 +50,8 @@ private:
    * force; kept until a tip of it checks.
    */
   void holdInto(ledger::AuthorityTrail& trail);
+  /** `out`, its stop set, with the last checked tip and final block: nothing moves across a stop. */
+  ChainStatus stopped(ChainStatus out) const;
   /** `STATUS`' certificate, if above the generation in force: checked, and held if the trail keeps it. Why it stops. */
   std::string weighCertificate(const ledger::Client::BeaconState& s, uint64_t tipGeneration);
   /** A tip read of the held generation, to the trail: kept if lower. An error: one of it that does not check. */

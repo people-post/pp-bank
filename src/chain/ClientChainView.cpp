@@ -71,6 +71,23 @@ Roe<ChainStatus> ClientChainView::status() {
     return RoeErrorBase("status: the relay shows no signed tip yet");
   }
   const auto& tip = *s.signedTip;
+  ChainStatus out;
+  // Stop, don't guess (pp-ledger SERVICE_API § Following): an equivocation.
+  if (s.equivocation) {
+    out.stop = "the relay holds an equivocation: beacon generation " + std::to_string(s.equivocation->generation()) +
+               " signed two blocks at height " + std::to_string(s.equivocation->height());
+    return stopped(out);
+  }
+  if (tip_ && tip.generation < tip_->generation) {
+    // The generation of a checked tip never falls: once a block commits one, a relay that leaves that block out (still
+    // syncing, or wrong) shows the older generation going on, perhaps beside a certificate that block committed. Judged
+    // before anything is read under the tip, so nothing it shows is weighed: a wait, never a stop. Unverified, the
+    // tip's generation only refuses here; it takes nothing.
+    return RoeErrorBase("waiting: beacon generation " + std::to_string(tip_->generation) +
+                        " signed the tip checked last, at block " + std::to_string(tip_->height) + ", and generation " +
+                        std::to_string(tip.generation) + "'s tip is at block " + std::to_string(tip.height) +
+                        ": until the relay shows generation " + std::to_string(tip_->generation) + "'s chain");
+  }
   // The config the proof shows at the tip's epoch, kept only once the tip checks under it.
   std::optional<ChainConfig> config;
   std::optional<int64_t> tipStartS;
@@ -100,20 +117,10 @@ Roe<ChainStatus> ClientChainView::status() {
     holdInto(*trail_);
   }
 
-  ChainStatus out;
-  // Stop, don't guess (pp-ledger SERVICE_API § Following): an equivocation, or a takeover under way.
-  if (s.equivocation) {
-    out.stop = "the relay holds an equivocation: beacon generation " + std::to_string(s.equivocation->generation()) +
-               " signed two blocks at height " + std::to_string(s.equivocation->height());
-  } else {
-    out.stop = weighCertificate(s, tip.generation);
-  }
+  // Stop, don't guess: a takeover under way.
+  out.stop = weighCertificate(s, tip.generation);
   if (!out.stop.empty()) {
-    // Nothing moves across a stop: the tip stays the last one checked.
-    out.tip = tip_ ? tip_->height : 0;
-    out.finalized = finalized_;
-    out.finalizedSlot = finalizedSlot_;
-    return out;
+    return stopped(out);
   }
   // Every tip read of the held generation bounds the older ones (B038): the relay's lowest, then its newest.
   for (const auto* read : {&s.generationTip, &s.signedTip}) {
@@ -136,15 +143,6 @@ Roe<ChainStatus> ClientChainView::status() {
     }
     return failed("signed tip", ok.error().message);
   }
-  if (tip_ && tip.generation < tip_->generation) {
-    // The generation of a checked tip never falls: once a block commits one, a relay that leaves that block out of its
-    // proof (still syncing, or wrong) shows the older generation going on. A wait as above, never a stop.
-    trail_.reset();
-    return RoeErrorBase("waiting: beacon generation " + std::to_string(tip_->generation) +
-                        " signed the tip checked last, at block " + std::to_string(tip_->height) + ", and generation " +
-                        std::to_string(tip.generation) + "'s tip is at block " + std::to_string(tip.height) +
-                        ": until the relay shows generation " + std::to_string(tip_->generation) + "'s chain");
-  }
   const bool newTip = !finalFor_ || !(*finalFor_ == tip);
   if (newTip && !finalizedHash_.empty()) {
     // The block found final never falls: a tip below it is stale (ask again), and one it is not under rewound a final
@@ -161,10 +159,7 @@ Roe<ChainStatus> ClientChainView::status() {
       out.stop = "block " + std::to_string(finalized_) +
                  ", final under an earlier tip, is not under the signed tip at " + std::to_string(tip.height) +
                  ": a final block rewound";
-      out.tip = tip_ ? tip_->height : 0;
-      out.finalized = finalized_;
-      out.finalizedSlot = finalizedSlot_;
-      return out;
+      return stopped(out);
     }
   }
   tip_ = tip;
@@ -193,6 +188,14 @@ Roe<ChainStatus> ClientChainView::status() {
     }
     finalFor_ = tip;
   }
+  out.finalized = finalized_;
+  out.finalizedSlot = finalizedSlot_;
+  return out;
+}
+
+ChainStatus ClientChainView::stopped(ChainStatus out) const {
+  // Nothing moves across a stop: the tip stays the last one checked.
+  out.tip = tip_ ? tip_->height : 0;
   out.finalized = finalized_;
   out.finalizedSlot = finalizedSlot_;
   return out;

@@ -300,6 +300,33 @@ TEST_F(ClientChainViewTest, TheGenerationOfACheckedTipNeverFalls) {
   EXPECT_GT(status.value().tip, checked);
 }
 
+TEST_F(ClientChainViewTest, ACommittedGenerationsTakeoverShownUnderAnOlderTipIsAWaitNotAStop) {
+  open(3'600);
+  blocks(3);
+  auto v = view();
+  auto status = v.status();
+  ASSERT_TRUE(status) << status.error().message;
+  auto takeover = chain->certifyNextBeacon(status.value().tip); // generation 2's, with a cutover, out of band
+  ASSERT_TRUE(takeover) << takeover.error().message;
+  auto rotated = chain->rotateBeacon(); // generation 2 committed
+  ASSERT_TRUE(rotated) << rotated.error().message;
+  blocks(1);
+  status = v.status();
+  ASSERT_TRUE(status) << status.error().message;
+  const uint64_t checked = status.value().tip;
+  blocks(1);
+  leaveTheRotationOut();
+  relay.showsCertificate = takeover.value().certificate; // a relay restored from before the commit, still syncing
+  status = v.status();
+  EXPECT_TRUE(waitsForGeneration2(status)) << (status ? "stop: " + status.value().stop : status.error().message);
+
+  relay = Relay{}; // a stop would hold until a restart; a wait ends once the relay catches up
+  status = v.status();
+  ASSERT_TRUE(status) << status.error().message;
+  EXPECT_TRUE(status.value().stop.empty()) << status.value().stop;
+  EXPECT_GT(status.value().tip, checked);
+}
+
 TEST_F(ClientChainViewTest, ATakeoverWithACutoverIsAStop) {
   open(3'600);
   blocks(3);
