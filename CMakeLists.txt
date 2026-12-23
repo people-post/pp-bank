@@ -84,6 +84,9 @@ endif()
 
 if(PP_BANK_BUILD_TESTS)
   enable_testing()
+  # Tests are listed when ctest runs, not after each build: CMake 4.4's post-build listing leaves the target out of its
+  # file's name, so two test binaries in one directory race for one file in a parallel build.
+  set(CMAKE_GTEST_DISCOVER_TESTS_DISCOVERY_MODE PRE_TEST)
   if(NOT TARGET GTest::gtest)
     include("${_pp_bank_third_party}/cmake/PpThirdPartyGoogletest.cmake")
   endif()
