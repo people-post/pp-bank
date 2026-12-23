@@ -24,7 +24,7 @@ Roe<std::pair<ProvenAccount, ledger::ProgramAccount>> programAt(ChainView& chain
 
 /**
  * The finality distance in slots, `ceil(finalitySeconds / slotDuration)` as pp-ledger's series counts it, from the
- * chain's config as the genesis account proves it (never the status's word). With a change pending the two differ:
+ * chain's config as the authority proof shows it (ChainView::config, never the status's word). With a change pending the two differ:
  * a deposit is credited only past the larger, and a period's due count is taken with the smaller, which the chain may
  * count by when the commitment is included (DESIGN § 2).
  */
@@ -36,8 +36,7 @@ struct Finality {
   bool operator==(const Finality&) const = default;
 };
 
-/** From the genesis account (ledger::AccountIds::ID_GENESIS), proven. */
-Roe<Finality> finalityOf(const ProvenAccount& genesis);
+Roe<Finality> finalityOf(const ChainConfig& config);
 
 /** The network's parameters as a program reads them under `config` (pp-ledger's program engine reads the same). */
 ledger::program::Network networkOf(const ledger::BlockChainConfig& config);

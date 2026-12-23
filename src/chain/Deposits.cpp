@@ -1,6 +1,5 @@
 #include "bank/chain/Deposits.h"
 
-#include "ledger/ledger/AccountIds.h"
 #include "ledger/program/BuiltIn.h"
 #include "ledger/program/Vault.h"
 
@@ -19,11 +18,11 @@ VaultDeposit numbered(uint64_t number, const vault::Deposit& d) {
 Deposits::Deposits(ChainView& chain, uint64_t vault) : chain_(chain), vault_(vault) {}
 
 Roe<DepositsRead> Deposits::read(const DepositsAsk& ask) {
-  auto genesis = chain_.account(ledger::AccountIds::ID_GENESIS);
-  if (!genesis) {
-    return genesis.error();
+  auto chainConfig = chain_.config();
+  if (!chainConfig) {
+    return chainConfig.error();
   }
-  auto finality = finalityOf(genesis.value());
+  auto finality = finalityOf(chainConfig.value());
   if (!finality) {
     return RoeErrorBase("the chain's config: " + finality.error().message);
   }

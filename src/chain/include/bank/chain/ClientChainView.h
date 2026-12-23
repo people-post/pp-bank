@@ -15,8 +15,8 @@ namespace pp::bank::chain {
 /**
  * The chain through pp-ledger's client, over the transport the host attached to it (Amp to the operator's own relay),
  * with the checks `pp-client` makes (projects/ledger DESIGN § 2): block 0 against the pinned genesis hash, the signed
- * tip by the authority trail from block 0, the blocks under it by their hashes, a program account by its proof and
- * its attachment's hash. A relay that is wrong can stop the bank, not move its money. One thread.
+ * tip by the authority trail from block 0, the config by the same proof, the blocks under it by their hashes, a
+ * program account by its proof and its attachment's hash. A relay that is wrong can stop the bank, not move its money. One thread.
  */
 class ClientChainView final : public ChainView {
 public:
@@ -25,6 +25,7 @@ public:
 
   Roe<ChainStatus> status() override;
   Roe<std::vector<ledger::Ledger::ChainNode>> blocks(uint64_t from, size_t limit) override;
+  Roe<ChainConfig> config() override;
   Roe<ProvenAccount> account(uint64_t id) override;
   SendResult send(const std::string& record) override;
 
@@ -36,9 +37,10 @@ private:
   ledger::Client& client_;
   std::string genesisHash_;
   std::optional<ledger::Ledger::ChainNode> genesis_;
-  /** The last tip checked, and the trail that checked it. */
+  /** The last tip checked, the trail that checked it, and the config at its epoch. */
   std::optional<ledger::Client::SignedTip> tip_;
   std::optional<ledger::AuthorityTrail> trail_;
+  std::optional<ChainConfig> config_;
   uint64_t finalized_{0};
   LinkedRun run_;
 };

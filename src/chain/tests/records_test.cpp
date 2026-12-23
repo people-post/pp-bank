@@ -44,18 +44,13 @@ ledger::BlockChainConfig configWith(int64_t span, uint64_t returnCost) {
   return config;
 }
 
-ProvenAccount genesisOf(const ledger::BlockChainConfig& config, std::optional<ledger::BlockChainConfig> pending = {}) {
-  ledger::GenesisAccountMeta meta;
-  meta.config = config;
+ChainConfig chainOf(const ledger::BlockChainConfig& config, std::optional<ledger::BlockChainConfig> pending = {}) {
+  ChainConfig out;
+  out.inForce = config;
   if (pending) {
-    meta.hasPending = true;
-    meta.pending.activationEpoch = 9;
-    meta.pending.config = *pending;
+    out.pending = ledger::PendingChainConfig{9, *pending};
   }
-  ProvenAccount account;
-  account.wallet = ledger::Wallet{};
-  account.attachment = meta.ltsToString();
-  return account;
+  return out;
 }
 
 LedgerSigner signer() {
@@ -90,23 +85,27 @@ TEST(RecordsTest, AnIdIsTheEnginesPinned) {
 }
 
 TEST(RecordsTest, TheRulesComeFromTheProvenConfigTheStricterWithAChangePending) {
-  auto rules = recordRulesOf(genesisOf(configWith(3600, RETURN_COST)));
+  auto rules = recordRulesOf(chainOf(configWith(3600, RETURN_COST)));
   ASSERT_TRUE(rules) << rules.error().message;
   EXPECT_EQ(rules.value().networkId, "testnet");
   EXPECT_EQ(rules.value().windowSeconds, 3600);
+  EXPECT_EQ(recordRulesOf(chainOf(configWith(86400, RETURN_COST))).value().windowSeconds, RECORD_WINDOW_SECONDS)
+      << "a network's day is cut to the bank's hour";
   EXPECT_EQ(rules.value().configs.size(), 1u);
 
-  auto pending = recordRulesOf(genesisOf(configWith(3600, RETURN_COST), configWith(600, RETURN_COST * 2)));
+  auto pending = recordRulesOf(chainOf(configWith(3600, RETURN_COST), configWith(600, RETURN_COST * 2)));
   ASSERT_TRUE(pending);
   EXPECT_EQ(pending.value().windowSeconds, 600) << "the shorter window";
   EXPECT_EQ(pending.value().configs.size(), 2u);
 
-  EXPECT_FALSE(recordRulesOf(genesisOf(configWith(60, RETURN_COST)))) << "no room past the minute's opening";
-  EXPECT_FALSE(recordRulesOf(ProvenAccount{})) << "no genesis account";
+  EXPECT_FALSE(recordRulesOf(chainOf(configWith(60, RETURN_COST)))) << "no room past the minute's opening";
+  auto otherNetwork = configWith(3600, RETURN_COST);
+  otherNetwork.networkId = "another";
+  EXPECT_FALSE(recordRulesOf(chainOf(configWith(3600, RETURN_COST), otherNetwork))) << "a pending network change";
 }
 
 TEST(RecordsTest, AReturnIsBuiltSignedAndReadBack) {
-  const auto rules = recordRulesOf(genesisOf(configWith(3600, RETURN_COST))).value();
+  const auto rules = recordRulesOf(chainOf(configWith(3600, RETURN_COST))).value();
   const LedgerSigner by = signer();
   const CallRecord call = returnCall(VAULT_ID, DepositReturn{3, 400});
   auto built = buildRecord(rules, std::string(32, '\x01'), by, call, NOW_S);
@@ -130,7 +129,7 @@ TEST(RecordsTest, AReturnIsBuiltSignedAndReadBack) {
 }
 
 TEST(RecordsTest, WithAChangePendingTheFeeIsTheLarger) {
-  const auto rules = recordRulesOf(genesisOf(configWith(3600, RETURN_COST), configWith(3600, 50))).value();
+  const auto rules = recordRulesOf(chainOf(configWith(3600, RETURN_COST), configWith(3600, 50))).value();
   const LedgerSigner by = signer();
   auto built = buildRecord(rules, std::string(32, '\x01'), by, returnCall(VAULT_ID, DepositReturn{3, 400}), NOW_S);
   ASSERT_TRUE(built) << built.error().message;
@@ -141,7 +140,7 @@ TEST(RecordsTest, WithAChangePendingTheFeeIsTheLarger) {
 }
 
 TEST(RecordsTest, ACommitmentIsBuiltForItsPeriodAndReadBack) {
-  const auto rules = recordRulesOf(genesisOf(configWith(3600, RETURN_COST))).value();
+  const auto rules = recordRulesOf(chainOf(configWith(3600, RETURN_COST))).value();
   const LedgerSigner by = signer();
   const Commitment c{4, std::string(32, '\x7e'), 12'345, 3, 17, false, 6};
   auto built = buildRecord(rules, std::string(32, '\x01'), by, commitCall(SERIES_ID, c, 250), NOW_S);

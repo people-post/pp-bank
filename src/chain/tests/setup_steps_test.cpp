@@ -47,22 +47,18 @@ LedgerSigner signerOf(char seed) {
 }
 
 /**
- * A genesis of one-second slots, finality 12 s, the series, the vault and the bond switched on with a new network's
+ * A chain of one-second slots, finality 12 s, the series, the vault and the bond switched on with a new network's
  * parameters (the series' least late fee `lateFeeMin`).
  */
-ProvenAccount genesisWithPrograms(uint64_t finalitySeconds = 12, uint32_t lateFeeMin = 100) {
-  ledger::GenesisAccountMeta meta;
-  EXPECT_TRUE(meta.ltsFromString(genesisWith(1, finalitySeconds).attachment));
-  meta.config.programs.enabled = {BuiltIn::SERIES, BuiltIn::BOND, BuiltIn::VAULT}; // ascending
+ChainConfig chainWithPrograms(uint64_t finalitySeconds = 12, uint32_t lateFeeMin = 100) {
+  ChainConfig out = chainWith(1, finalitySeconds);
+  out.inForce.programs.enabled = {BuiltIn::SERIES, BuiltIn::BOND, BuiltIn::VAULT}; // ascending
   series::Params seriesParams;
   seriesParams.lateFeeMin = lateFeeMin;
-  meta.config.programs.params.push_back({BuiltIn::SERIES, seriesParams.encode()});
-  meta.config.programs.params.push_back({BuiltIn::VAULT, vault::Params{}.encode()});
-  meta.config.programs.params.push_back({BuiltIn::BOND, bond::Params{}.encode()});
-  ProvenAccount account;
-  account.wallet = ledger::Wallet{};
-  account.attachment = meta.ltsToString();
-  return account;
+  out.inForce.programs.params.push_back({BuiltIn::SERIES, seriesParams.encode()});
+  out.inForce.programs.params.push_back({BuiltIn::VAULT, vault::Params{}.encode()});
+  out.inForce.programs.params.push_back({BuiltIn::BOND, bond::Params{}.encode()});
+  return out;
 }
 
 /** `program` with `terms` as the chain has it once made, holding `held`, its rent paid far ahead. */
@@ -142,7 +138,7 @@ protected:
     view.state.finalized = SLOT - 5;
     view.state.slot = SLOT;
     view.state.nowSec = NOW_S;
-    view.accounts[ledger::AccountIds::ID_GENESIS] = genesisWithPrograms();
+    view.chainConfig = chainWithPrograms();
     ProvenAccount owner = keyedBy(signer.publicKey);
     owner.block = SLOT;
     owner.slot = SLOT;
@@ -171,7 +167,7 @@ protected:
   }
 
   RecordRules rules() {
-    auto r = recordRulesOf(view.accounts[ledger::AccountIds::ID_GENESIS]);
+    auto r = recordRulesOf(view.chainConfig);
     EXPECT_TRUE(r);
     return r.value();
   }
@@ -330,17 +326,13 @@ TEST_F(SetupStepsTest, ARecordDeadIsBuiltAgain) {
 }
 
 TEST_F(SetupStepsTest, ProgramsOffOnTheNetworkAreAStopNotARecordRefusedForEver) {
-  ledger::GenesisAccountMeta meta;
-  ASSERT_TRUE(meta.ltsFromString(view.accounts[ledger::AccountIds::ID_GENESIS].attachment));
-  meta.config.programs.enabled.clear();
-  view.accounts[ledger::AccountIds::ID_GENESIS].attachment = meta.ltsToString();
+  view.chainConfig.inForce.programs.enabled.clear();
   ChainSetup setup(view, terms, signer, chain.at(0).hash);
   SetupRead read = step(setup);
   EXPECT_NE(read.stop.find("programs are not on this network"), std::string::npos) << read.stop;
 
-  meta.config.programs.enabled = {BuiltIn::SERIES, BuiltIn::BOND, BuiltIn::VAULT};
-  meta.config.programs.closed = {BuiltIn::VAULT};
-  view.accounts[ledger::AccountIds::ID_GENESIS].attachment = meta.ltsToString();
+  view.chainConfig.inForce.programs.enabled = {BuiltIn::SERIES, BuiltIn::BOND, BuiltIn::VAULT};
+  view.chainConfig.inForce.programs.closed = {BuiltIn::VAULT};
   read = step(setup);
   EXPECT_NE(read.stop.find("take no new accounts"), std::string::npos) << read.stop;
   EXPECT_TRUE(view.sent.empty());
@@ -353,7 +345,7 @@ TEST_F(SetupStepsTest, TheSeriesMadeStaysTheBanksWhenTheNetworksBoundsChange) {
   const series::Terms then = made().series;
   ASSERT_EQ(then.lateFee, 100u);
   view.accounts[ID_SERIES] = madeAs(BuiltIn::SERIES, then.encode());
-  view.accounts[ledger::AccountIds::ID_GENESIS] = genesisWithPrograms(12, 200);
+  view.chainConfig = chainWithPrograms(12, 200);
   ASSERT_EQ(made().series.lateFee, 200u) << "made again today, it would differ";
   ChainSetup setup(view, terms, signer, chain.at(0).hash);
   SetupRead read = step(setup);

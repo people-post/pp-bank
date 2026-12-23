@@ -3,7 +3,6 @@
 #include "bank/chain/Proven.h"
 #include "bank/chain/programs/Vault.h"
 
-#include "ledger/ledger/AccountIds.h"
 #include "ledger/program/Bond.h"
 #include "ledger/program/BuiltIn.h"
 #include "ledger/program/Series.h"
@@ -82,11 +81,11 @@ PayoutsPlan Payouts::plan(const engine::Book& book) {
 
 Roe<PayoutsRead> Payouts::read(const PayoutsPlan& plan, int64_t nowS) {
   PayoutsRead out;
-  auto genesis = chain_.account(ledger::AccountIds::ID_GENESIS);
-  if (!genesis) {
-    return genesis.error();
+  auto chainConfig = chain_.config();
+  if (!chainConfig) {
+    return chainConfig.error();
   }
-  auto rules = recordRulesOf(genesis.value());
+  auto rules = recordRulesOf(chainConfig.value());
   if (!rules) {
     return RoeErrorBase("the chain's config: " + rules.error().message);
   }

@@ -5,6 +5,7 @@
 #include "ledger/common/BinaryPack.hpp"
 
 #include <algorithm>
+#include <variant>
 
 namespace pp::bank::chain {
 
@@ -15,6 +16,58 @@ using Node = ledger::Ledger::ChainNode;
 
 RoeErrorBase failed(const std::string& what, const std::string& why) {
   return RoeErrorBase(what + ": " + why);
+}
+
+/**
+ * The config at `epoch`, from block 0 and the config updates in `proof` (which authorityAt checked, each signed by
+ * the admin set in force): an update binds from the epoch after its block's (pp-ledger WIRE_SCHEMA § Config updates).
+ * Until pp-ledger's AuthorityTrail keeps the config itself, the bank replays it here.
+ */
+Roe<ChainConfig> configFrom(const Node& genesis, const Client::AuthorityProof& proof, uint64_t epoch) {
+  const auto metaOf = [](const ledger::Ledger::Record& record) -> Roe<ledger::GenesisAccountMeta> {
+    auto typed = record.decode();
+    if (!typed) {
+      return RoeErrorBase(typed.error().message);
+    }
+    std::string bytes;
+    if (const auto* tx = std::get_if<ledger::Ledger::TxGenesis>(&typed.value())) {
+      bytes = tx->meta;
+    } else if (const auto* update = std::get_if<ledger::Ledger::TxConfig>(&typed.value())) {
+      bytes = update->meta;
+    } else {
+      return RoeErrorBase("not a genesis or a config update");
+    }
+    ledger::GenesisAccountMeta meta;
+    if (!meta.ltsFromString(bytes)) {
+      return RoeErrorBase("its config does not read");
+    }
+    return meta;
+  };
+  if (genesis.block.records.empty()) {
+    return failed("block 0", "no genesis record");
+  }
+  auto first = metaOf(genesis.block.records.front());
+  if (!first) {
+    return failed("block 0", first.error().message);
+  }
+  ChainConfig out;
+  out.inForce = first.value().config;
+  for (const auto& step : proof.steps) {
+    if (step.record.type != ledger::Ledger::T_CONFIG) {
+      continue;
+    }
+    auto update = metaOf(step.record);
+    if (!update) {
+      return failed("the config update in block " + std::to_string(step.blockId), update.error().message);
+    }
+    if (step.epoch + 1 <= epoch) {
+      out.inForce = std::move(update.value().config);
+      out.pending.reset();
+    } else {
+      out.pending = ledger::PendingChainConfig{step.epoch + 1, std::move(update.value().config)};
+    }
+  }
+  return out;
 }
 
 } // namespace
@@ -74,8 +127,13 @@ Roe<ChainStatus> ClientChainView::status() {
     if (!trail) {
       return failed("authority", trail.error().message);
     }
+    auto config = configFrom(*genesis_, proof.value(), tipBlock.value().block.epoch);
+    if (!config) {
+      return config.error();
+    }
     trail_.reset();
     trail_.emplace(std::move(trail.value()));
+    config_ = std::move(config.value());
   }
 
   ChainStatus out;
@@ -203,6 +261,13 @@ Roe<ProvenAccount> ClientChainView::account(uint64_t id) {
   }
   out.attachment = std::move(user.value().meta);
   return out;
+}
+
+Roe<ChainConfig> ClientChainView::config() {
+  if (!config_) {
+    return RoeErrorBase("the chain's config: no tip checked yet");
+  }
+  return *config_;
 }
 
 SendResult ClientChainView::send(const std::string& record) {

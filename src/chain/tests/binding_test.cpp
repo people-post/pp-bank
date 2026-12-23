@@ -46,7 +46,7 @@ protected:
 
   void SetUp() override {
     removeFiles();
-    view.accounts[ledger::AccountIds::ID_GENESIS] = genesisWith(1, 12);
+    view.chainConfig = chainWith(1, 12);
     auto journal = Journal::open(path.string());
     ASSERT_TRUE(journal);
     BankConfig config;

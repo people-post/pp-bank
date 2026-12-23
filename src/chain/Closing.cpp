@@ -88,11 +88,11 @@ Roe<ClosingRead> Closing::read(const ClosingPlan& plan, int64_t nowS) {
   if (!plan.last) {
     return out;
   }
-  auto genesis = chain_.account(ledger::AccountIds::ID_GENESIS);
-  if (!genesis) {
-    return genesis.error();
+  auto chainConfig = chain_.config();
+  if (!chainConfig) {
+    return chainConfig.error();
   }
-  auto rules = recordRulesOf(genesis.value());
+  auto rules = recordRulesOf(chainConfig.value());
   if (!rules) {
     return RoeErrorBase("the chain's config: " + rules.error().message);
   }

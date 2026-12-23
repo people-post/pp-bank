@@ -30,7 +30,7 @@ protected:
 
   void SetUp() override {
     // 60 s of finality in 5 s slots: 12 slots.
-    view.accounts[ledger::AccountIds::ID_GENESIS] = genesisWith(5, 60);
+    view.chainConfig = chainWith(5, 60);
   }
   void vaultAt(uint64_t slot, const std::vector<vault::Deposit>& ds) { view.accounts[VAULT] = vaultWith(ds, slot); }
 };
@@ -57,7 +57,7 @@ TEST_F(DepositsTest, FinalOnesComeInOrderAndTheRestArePending) {
 }
 
 TEST_F(DepositsTest, WithAChangePendingCreditWaitsForTheLargerFinality) {
-  view.accounts[ledger::AccountIds::ID_GENESIS] = genesisWith(5, 60, 90);
+  view.chainConfig = chainWith(5, 60, 90);
   vaultAt(100, {deposit(1, 500, 80), deposit(2, 300, 85)});
   auto read = deposits.read(DepositsAsk{});
   ASSERT_TRUE(read);
@@ -82,7 +82,7 @@ TEST_F(DepositsTest, ThePeriodsDueCountIsTheVaultsOwn) {
   EXPECT_FALSE(early.value().due);
 
   // With a lower finality pending, the count takes it: the chain may count by it at the commitment.
-  view.accounts[ledger::AccountIds::ID_GENESIS] = genesisWith(5, 60, 30);
+  view.chainConfig = chainWith(5, 60, 30);
   vaultAt(130, {deposit(1, 500, 80), deposit(2, 300, 87), deposit(3, 200, 93)});
   auto lower = deposits.read(ask);
   ASSERT_TRUE(lower);
@@ -131,7 +131,9 @@ TEST_F(DepositsTest, WhatTheBankCannotAccountForStopsIt) {
   EXPECT_NE(deposits.read(DepositsAsk{}).value().stop.find("gone from vault"), std::string::npos);
 
   // Not a vault.
-  view.accounts[VAULT] = view.accounts[ledger::AccountIds::ID_GENESIS];
+  ProvenAccount plain;
+  plain.wallet = ledger::Wallet{};
+  view.accounts[VAULT] = plain;
   EXPECT_FALSE(deposits.read(DepositsAsk{}));
 }
 

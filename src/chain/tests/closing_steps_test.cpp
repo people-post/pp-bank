@@ -68,7 +68,7 @@ protected:
   void SetUp() override {
     removeFiles();
     view.state.finalized = 1000;
-    view.accounts[ledger::AccountIds::ID_GENESIS] = genesisWith(1, 12);
+    view.chainConfig = chainWith(1, 12);
     auto journal = Journal::open(path.string());
     ASSERT_TRUE(journal);
     BankConfig config;
@@ -236,11 +236,10 @@ TEST_F(ClosingStepsTest, AnotherFinalCommitmentThanTheBanksIsAStop) {
 }
 
 TEST_F(ClosingStepsTest, ADeeperTreeIsSplitAtTheShardLevel) {
-  ledger::GenesisAccountMeta meta = genesisMetaWith(1, 12);
   ledger::program::distribution::Params params;
   params.shardLeaves = 1; // a shard of one leaf: every leaf its own distribution
-  meta.config.programs.params.push_back(ledger::ProgramParams{ledger::program::BuiltIn::DISTRIBUTION, params.encode()});
-  view.accounts[ledger::AccountIds::ID_GENESIS] = genesisOf(meta);
+  view.chainConfig.inForce.programs.params.push_back(
+      ledger::ProgramParams{ledger::program::BuiltIn::DISTRIBUTION, params.encode()});
   const auto tree = finalTree();
   ASSERT_GT(tree.depth(), 0u);
   readAt(FINAL + RELEASE_DELAY);

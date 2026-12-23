@@ -6,7 +6,6 @@
 #include "bank/contract/Receipt.h"
 #include "bank/engine/PeriodTree.h"
 
-#include "ledger/ledger/AccountIds.h"
 #include "ledger/program/BuiltIn.h"
 #include "ledger/program/Owner.h"
 
@@ -287,11 +286,11 @@ Roe<FollowStep> Answers::follow(const std::optional<Position>& at, size_t limit)
 
 Roe<AnswersRead> Answers::read(const std::set<uint64_t>& open) {
   AnswersRead out;
-  auto genesis = chain_.account(ledger::AccountIds::ID_GENESIS);
-  if (!genesis) {
-    return genesis.error();
+  auto chainConfig = chain_.config();
+  if (!chainConfig) {
+    return chainConfig.error();
   }
-  auto rules = recordRulesOf(genesis.value());
+  auto rules = recordRulesOf(chainConfig.value());
   if (!rules) {
     return RoeErrorBase("the chain's config: " + rules.error().message);
   }

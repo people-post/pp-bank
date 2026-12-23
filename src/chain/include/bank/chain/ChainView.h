@@ -1,6 +1,7 @@
 #ifndef PP_BANK_CHAIN_CHAINVIEW_H
 #define PP_BANK_CHAIN_CHAINVIEW_H
 
+#include "ledger/chain/Types.h"
 #include "ledger/ledger/Account.h"
 #include "ledger/ledger/Ledger.h"
 
@@ -37,6 +38,15 @@ struct ChainStatus {
   std::string stop;
 };
 
+/**
+ * The chain's config at the signed tip's epoch, as the authority proof shows it (DESIGN § 2): the one in force, and
+ * an update waiting for its epoch when one is.
+ */
+struct ChainConfig {
+  ledger::BlockChainConfig inForce;
+  std::optional<ledger::PendingChainConfig> pending;
+};
+
 /** An account proven against a checked block: none (no wallet) when it isn't there. */
 struct ProvenAccount {
   /** The block the proof is against, and its slot and epoch: what "final" and "in force" are measured at. */
@@ -47,7 +57,7 @@ struct ProvenAccount {
   std::string blockHash;
   /** Its balances, as the proof's leaf holds them. */
   std::optional<ledger::Wallet> wallet;
-  /** Its attachment (`UserAccount.meta`), which hashes to the leaf's: a program's state, the chain's config. */
+  /** Its attachment (`UserAccount.meta`), which hashes to the leaf's: a program's state. */
   std::string attachment;
 };
 
@@ -82,6 +92,11 @@ public:
    * hash and linked to the next, the chain up to that tip. Above that tip, none.
    */
   virtual Roe<std::vector<ledger::Ledger::ChainNode>> blocks(uint64_t from, size_t limit) = 0;
+  /**
+   * The config at the epoch of the tip the last status() checked: from pinned block 0 and the admin-signed config
+   * updates since, which the authority proof carries.
+   */
+  virtual Roe<ChainConfig> config() = 0;
   /** Account `id`, by its account proof and its attachment's hash. */
   virtual Roe<ProvenAccount> account(uint64_t id) = 0;
   /** Sends a signed record (its packed bytes), as they are: never re-signed here. */

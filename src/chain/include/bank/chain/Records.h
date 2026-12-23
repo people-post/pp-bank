@@ -17,21 +17,28 @@
 /**
  * The records the bank sends, built (projects/ledger DESIGN § 2, "A record's id, window and fee, exactly"): each a
  * program call by the bank's ledger account, its id the engine's (`engine::recordId`, from what it is for), its window
- * and fee from the chain's config as the genesis account proves it, signed by the ledger key and packed as a node
+ * and fee from the chain's config as the authority proof shows it (ChainView::config), signed by the ledger key and packed as a node
  * takes it. The engine journals the bytes before the first send (`engine::RecordEffect`).
  */
 namespace pp::bank::chain {
 
-/** What the chain's config asks of a record, from the proven genesis account. */
+/**
+ * How long a record's window lasts at most: a record not in a block by its end is dead and built again, and the series'
+ * period and deadline must hold finality twice and a window (DESIGN § 2), so a day's window would ask days of them.
+ */
+constexpr int64_t RECORD_WINDOW_SECONDS = 3600;
+
+/** What the chain's config asks of a record. */
 struct RecordRules {
   std::string networkId;
-  /** The window's length, in seconds: the shorter with a change pending. */
+  /** The window's length, in seconds: RECORD_WINDOW_SECONDS, or the network's maximum when shorter (the shorter of
+   *  the two configs with a change pending). */
   int64_t windowSeconds{0};
   /** The configs in force (the one, and the pending one): a fee is the larger either asks. */
   std::vector<ledger::BlockChainConfig> configs;
 };
 
-Roe<RecordRules> recordRulesOf(const ProvenAccount& genesis);
+Roe<RecordRules> recordRulesOf(const ChainConfig& config);
 
 /** The bank's ledger account and its key (raw ML-DSA-65). */
 struct LedgerSigner {

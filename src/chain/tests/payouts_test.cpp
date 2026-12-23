@@ -68,7 +68,7 @@ protected:
 
   void SetUp() override {
     removeFiles();
-    view.accounts[ledger::AccountIds::ID_GENESIS] = genesisWith(1, 12);
+    view.chainConfig = chainWith(1, 12);
     view.accounts[BOND] = bondWith(50'000, CHECK_WINDOW);
     view.accounts[1234] = keyedBy("destination");
     view.accounts[901] = keyedBy("sender");

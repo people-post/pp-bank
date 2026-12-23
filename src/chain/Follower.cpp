@@ -1,6 +1,7 @@
 #include "bank/chain/Follower.h"
 
 #include "ledger/program/Bond.h"
+#include "ledger/common/BinaryPack.hpp"
 
 #include <algorithm>
 #include <variant>
@@ -58,9 +59,21 @@ Roe<FollowStep> Follower::step(const Position& at, size_t limit) {
         return out;
       }
       const auto* call = std::get_if<ledger::Ledger::TxProgramCall>(&typed.value());
-      if (call != nullptr && call->toWalletId == bond_ && call->method == ledger::program::bond::M_CHALLENGE &&
-          call->outcome == ledger::Ledger::TxProgramCall::OUTCOME_OK) {
-        challenges.insert(challenges.end(), call->newAccountIds.begin(), call->newAccountIds.end());
+      if (call == nullptr || call->toWalletId != bond_ || call->method != ledger::program::bond::M_CHALLENGE ||
+          call->outcome != ledger::Ledger::TxProgramCall::OUTCOME_OK) {
+        continue;
+      }
+      // The accounts the call made, as its effects say: a call may name ids it never makes.
+      auto effects = ledger::utl::binaryUnpack<ledger::Ledger::ProgramEffects>(call->effects);
+      if (!effects) {
+        out.stop = "block " + std::to_string(node.block.index) +
+                   " holds a challenge whose effects the bank can't read (an upgrade?): " + effects.error().message;
+        return out;
+      }
+      for (const auto& account : effects.value().accounts) {
+        if (!account.created.empty()) {
+          challenges.push_back(account.id);
+        }
       }
     }
     out.to = Position{node.block.index, node.hash};

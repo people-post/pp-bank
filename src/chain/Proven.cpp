@@ -33,27 +33,20 @@ Roe<std::pair<ProvenAccount, ledger::ProgramAccount>> programAt(ChainView& chain
   return std::make_pair(std::move(proven.value()), std::move(*account.value()));
 }
 
-Roe<Finality> finalityOf(const ProvenAccount& genesis) {
-  if (!genesis.wallet) {
-    return RoeErrorBase("no genesis account");
-  }
-  ledger::GenesisAccountMeta meta;
-  if (!meta.ltsFromString(genesis.attachment)) {
-    return RoeErrorBase("the genesis account's config does not read");
-  }
-  const uint64_t slot = meta.config.slotDuration;
+Roe<Finality> finalityOf(const ChainConfig& config) {
+  const uint64_t slot = config.inForce.slotDuration;
   if (slot == 0) {
     return RoeErrorBase("the chain's config has no slot duration");
   }
   const auto slotsOf = [slot](uint64_t seconds) { return seconds / slot + (seconds % slot != 0 ? 1 : 0); };
   Finality out;
   out.slotDuration = slot;
-  out.creditSlots = out.countSlots = slotsOf(meta.config.finalitySeconds);
-  if (meta.hasPending) {
-    if (meta.pending.config.slotDuration != slot) {
+  out.creditSlots = out.countSlots = slotsOf(config.inForce.finalitySeconds);
+  if (config.pending) {
+    if (config.pending->config.slotDuration != slot) {
       return RoeErrorBase("a pending config changes the slot duration");
     }
-    const uint64_t pending = slotsOf(meta.pending.config.finalitySeconds);
+    const uint64_t pending = slotsOf(config.pending->config.finalitySeconds);
     out.creditSlots = std::max(out.creditSlots, pending);
     out.countSlots = std::min(out.countSlots, pending);
   }

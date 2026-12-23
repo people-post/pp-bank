@@ -39,14 +39,18 @@ above, which run only on the primary.
   genesis hash, and checks block 0's hash itself (SERVICE_API § Trust). A wrong genesis stops it before anything else.
 - **Proven reads for money.** What decides money is checked, not taken on the relay's word, as `pp-client` checks it:
   the blocks the follower reads, under the signed tip and the beacon's authority trail (`checkBlocksUnderTip`); and a
-  program account (the series, the vault and its deposits, the bond, a challenge) by its account proof against a checked
-  block (`verify::checkAccountProof`), its attachment hashing to the proven `attachmentHash`. The account read alone
-  (`ACCOUNT_GET`) is for display. So a relay that is wrong, or not the operator's, can stop the bank but not move its
-  money.
+  program account (the series, the vault and its deposits, the bond, a challenge) by its account proof against a
+  checked block (`verify::checkAccountProof`), its attachment hashing to the proven `attachmentHash`. The chain's
+  config (its slots, finality, fees, window and program parameters), with an update pending, comes from the same
+  authority proof: block 0's, as the pinned genesis hash checks it, then each admin-signed config update the proof
+  carries, in force from the epoch after its block's. No account holds it (the genesis account's attachment is its
+  own). The relay's config read and its account read (`ACCOUNT_GET`) alone are for display. So a relay that is wrong,
+  or not the operator's, can stop the bank but not move its money. A config update can be left out of a proof but not
+  forged, as for the authority: the bank asks the operator's own relay.
 - **Final before credit** (BA018). A deposit not yet final (the proven block's slot no more than `finalitySlots` past
   its own, the distance `dueBefore` counts by) is shown as pending in `balance` and moves nothing. It is credited by an
   effect only once final, so a rewind above finality has nothing to undo: a later read shows it again, or not.
-  `finalitySlots` is `ceil(finalitySeconds / slotDuration)` from the chain's config as the genesis account proves it,
+  `finalitySlots` is `ceil(finalitySeconds / slotDuration)` from the chain's config as the authority proof shows it,
   never the status's word; with a change pending, the larger of the two, so nothing is credited early.
 - **Stop, don't guess.** A rewind of a block at or below the finalized height last read, an equivocation, or a
   takeover with a cutover stops the follower, the anchor and the payouts. `/status` says why, and the operator
@@ -107,16 +111,18 @@ above, which run only on the primary.
   pay, 8 close, 9 release, 10 refund) and the object as the engine's `Records.h` gives it for the kind (the period;
   the deposit's number; the debit; the challenge's account; the account and the period; the account made; the vault's
   payout number; the vault; the bond; the deposit's number), never 0. The window opens a minute before the bank's
-  clock and lasts the network's `maxValidationTimespanSeconds`; the fee is what a node asks of a program call
-  (pp-ledger's ProgramTxHandler): the size fee (`calculateSizeFee`) on its arguments and the effects the node fills in
-  when it runs it, plus the cost (`programs.costOf`) of every frame it runs, nested calls included, and the charge for
-  each account it makes (its rent fee and the new-account fee, its whole first record in the effects). The effects
-  aren't known before a node runs the call, so each adapter states the most its method's can take (the storage writes
-  the program's layout fixes, every number at full width), and the fee is priced on that bound: a fee above the
-  minimum is taken whole, never refused. Both from the chain's config as the genesis account proves it; with a change
-  pending, the shorter window and the larger fee, so neither config refuses it. The records are built with pp-ledger's
-  operation library (`programCall`, `sign`, `signedRecord`), signed by the ledger key, and packed as a node takes
-  them; the adapters are the only code that names a program's method or arguments.
+  clock and lasts an hour, or the network's `maxValidationTimespanSeconds` when that is shorter: one not in a block by
+  then is dead and built again, and the series' period and deadline must hold finality twice and a window (the setup
+  checks it), so the network's day would ask days of them; the fee is what a node asks of a program call (pp-ledger's
+  ProgramTxHandler): the size fee (`calculateSizeFee`) on its arguments and the effects the node fills in when it runs
+  it, plus the cost (`programs.costOf`) of every frame it runs, nested calls included, and the charge for each account
+  it makes (its rent fee and the new-account fee, its whole first record in the effects). The effects aren't known
+  before a node runs the call, so each adapter states the most its method's can take (the storage writes the program's
+  layout fixes, every number at full width), and the fee is priced on that bound: a fee above the minimum is taken
+  whole, never refused. Both from the chain's config as the authority proof shows it; with a change pending, the
+  shorter window and the larger fee, so neither config refuses it. The records are built with pp-ledger's operation
+  library (`programCall`, `sign`, `signedRecord`), signed by the ledger key, and packed as a node takes them; the
+  adapters are the only code that names a program's method or arguments.
 - **The anchor, step by step.** Period p's tree is taken when the book closes p: the close gate holds back every entry
   of p + 1 until then, so no leaf has moved past p (one that has is a stop). The book keeps, for each closed period,
   every leaf open at its end brought to p (each account's, a zero-amount one too; the bank's own; each hold's while it

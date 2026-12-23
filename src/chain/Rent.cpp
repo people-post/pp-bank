@@ -143,11 +143,11 @@ RentPlan Rent::plan(const engine::Book& book) {
 
 Roe<RentRead> Rent::read(const RentPlan& plan, int64_t nowS) {
   RentRead out;
-  auto genesis = chain_.account(ledger::AccountIds::ID_GENESIS);
-  if (!genesis) {
-    return genesis.error();
+  auto chainConfig = chain_.config();
+  if (!chainConfig) {
+    return chainConfig.error();
   }
-  auto rules = recordRulesOf(genesis.value());
+  auto rules = recordRulesOf(chainConfig.value());
   if (!rules) {
     return RoeErrorBase("the chain's config: " + rules.error().message);
   }

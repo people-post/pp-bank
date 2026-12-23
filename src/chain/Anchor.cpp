@@ -5,7 +5,6 @@
 #include "bank/engine/PeriodTree.h"
 
 #include "ledger/chain/TxFees.h"
-#include "ledger/ledger/AccountIds.h"
 #include "ledger/program/Bond.h"
 #include "ledger/program/BuiltIn.h"
 #include "ledger/program/Distribution.h"
@@ -92,15 +91,15 @@ Roe<AnchorRead> Anchor::read() {
     return status.error();
   }
   out.finalized = status.value().finalized;
-  auto genesis = chain_.account(ledger::AccountIds::ID_GENESIS);
-  if (!genesis) {
-    return genesis.error();
+  auto chainConfig = chain_.config();
+  if (!chainConfig) {
+    return chainConfig.error();
   }
-  auto rules = recordRulesOf(genesis.value());
+  auto rules = recordRulesOf(chainConfig.value());
   if (!rules) {
     return RoeErrorBase("the chain's config: " + rules.error().message);
   }
-  auto finality = finalityOf(genesis.value());
+  auto finality = finalityOf(chainConfig.value());
   if (!finality) {
     return RoeErrorBase("the chain's config: " + finality.error().message);
   }

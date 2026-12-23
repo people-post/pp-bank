@@ -19,6 +19,7 @@
 #include "ledger/common/Utilities.h"
 
 #include <map>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -57,15 +58,29 @@ private:
   std::map<uint64_t, Node> blocks_;
 };
 
-/** A program call record, as a block holds it once run. */
+/**
+ * A program call record, as a block holds it once run: run, its effects create the accounts `made` (by default
+ * every id it names).
+ */
 inline ledger::Ledger::Record programCall(uint64_t from, uint64_t to, uint16_t method, std::vector<uint64_t> newIds,
-                                          uint8_t outcome = ledger::Ledger::TxProgramCall::OUTCOME_OK) {
+                                          uint8_t outcome = ledger::Ledger::TxProgramCall::OUTCOME_OK,
+                                          std::optional<std::vector<uint64_t>> made = std::nullopt) {
   ledger::Ledger::TxProgramCall call;
   call.fromWalletId = from;
   call.toWalletId = to;
   call.method = method;
   call.newAccountIds = std::move(newIds);
   call.outcome = outcome;
+  if (outcome == ledger::Ledger::TxProgramCall::OUTCOME_OK) {
+    ledger::Ledger::ProgramEffects effects;
+    for (uint64_t id : made.value_or(call.newAccountIds)) {
+      ledger::Ledger::ProgramEffects::Account account;
+      account.id = id;
+      account.created = "made";
+      effects.accounts.push_back(std::move(account));
+    }
+    call.effects = ledger::utl::binaryPack(effects);
+  }
   ledger::Ledger::Record record;
   record.type = ledger::Ledger::T_PROGRAM_CALL;
   record.data = ledger::utl::binaryPack(call);
@@ -87,6 +102,7 @@ public:
     }
     return out;
   }
+  Roe<ChainConfig> config() override { return chainConfig; }
   Roe<ProvenAccount> account(uint64_t id) override {
     const auto it = accounts.find(id);
     if (it == accounts.end()) {
@@ -103,6 +119,7 @@ public:
     return {Sent::Taken, ""};
   }
 
+  ChainConfig chainConfig;
   std::map<uint64_t, ProvenAccount> accounts;
   std::vector<std::string> sent;
 
@@ -110,45 +127,29 @@ private:
   TestChain& chain_;
 };
 
-/** The genesis account's meta: its config's slot duration and finality (and a change pending). */
-inline ledger::GenesisAccountMeta genesisMetaWith(uint64_t slotDuration, uint64_t finalitySeconds,
-                                                  std::optional<uint64_t> pending = {}) {
-  ledger::GenesisAccountMeta meta;
-  meta.config.slotDuration = slotDuration;
-  meta.config.finalitySeconds = finalitySeconds;
+/** The chain's config: its slot duration and finality (and a change pending). */
+inline ChainConfig chainWith(uint64_t slotDuration, uint64_t finalitySeconds, std::optional<uint64_t> pending = {}) {
+  ChainConfig out;
+  out.inForce.slotDuration = slotDuration;
+  out.inForce.finalitySeconds = finalitySeconds;
   // What a record needs (Records.h): the network, a window, fees by size.
-  meta.config.networkId = "testnet";
-  meta.config.maxValidationTimespanSeconds = 3600;
-  meta.config.maxCustomMetaSize = 1 << 20; // a new network's default: a withdrawal carries two signatures and a key
-  meta.config.minFeeCoefficients = {1, 1, 1};
+  out.inForce.networkId = "testnet";
+  out.inForce.maxValidationTimespanSeconds = 3600;
+  out.inForce.maxCustomMetaSize = 1 << 20; // a new network's default: a withdrawal carries two signatures and a key
+  out.inForce.minFeeCoefficients = {1, 1, 1};
   if (pending) {
-    meta.hasPending = true;
-    meta.pending.activationEpoch = 9;
-    meta.pending.config = meta.config;
-    meta.pending.config.finalitySeconds = *pending;
+    ledger::PendingChainConfig update{9, out.inForce};
+    update.config.finalitySeconds = *pending;
+    out.pending = std::move(update);
   }
-  return meta;
+  return out;
 }
 
-/** The genesis account as proven, its meta as `genesisMetaWith` makes it. */
-inline ProvenAccount genesisOf(const ledger::GenesisAccountMeta& meta) {
-  ProvenAccount account;
-  account.wallet = ledger::Wallet{};
-  account.attachment = meta.ltsToString();
-  return account;
-}
-
-/** The genesis account as proven, its config's slot duration and finality (and a change pending). */
-inline ProvenAccount genesisWith(uint64_t slotDuration, uint64_t finalitySeconds,
-                                 std::optional<uint64_t> pending = {}) {
-  return genesisOf(genesisMetaWith(slotDuration, finalitySeconds, pending));
-}
-
-/** The test genesis renewing daily (the checkpoint's least age), so that a program account's rent counts. */
-inline ProvenAccount genesisRenewingDaily(uint64_t slotDuration, uint64_t finalitySeconds) {
-  ledger::GenesisAccountMeta meta = genesisMetaWith(slotDuration, finalitySeconds);
-  meta.config.checkpoint.minAgeSeconds = 24 * 3600;
-  return genesisOf(meta);
+/** The test chain's config renewing daily (the checkpoint's least age), so that a program account's rent counts. */
+inline ChainConfig chainRenewingDaily(uint64_t slotDuration, uint64_t finalitySeconds) {
+  ChainConfig out = chainWith(slotDuration, finalitySeconds);
+  out.inForce.checkpoint.minAgeSeconds = 24 * 3600;
+  return out;
 }
 
 /** The test book's series (the engine tests' `SERIES`), its bond, and its owner: the bank's ledger account. */

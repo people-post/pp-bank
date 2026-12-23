@@ -38,17 +38,13 @@ LedgerSigner signerOf(char seed) {
                       std::string(pair->secret_key.begin(), pair->secret_key.end())};
 }
 
-ProvenAccount genesisWithPrograms() {
-  ledger::GenesisAccountMeta meta;
-  EXPECT_TRUE(meta.ltsFromString(genesisWith(1, 12).attachment));
-  meta.config.programs.enabled = {BuiltIn::SERIES, BuiltIn::BOND, BuiltIn::VAULT}; // ascending
-  meta.config.programs.params.push_back({BuiltIn::SERIES, ledger::program::series::Params{}.encode()});
-  meta.config.programs.params.push_back({BuiltIn::VAULT, ledger::program::vault::Params{}.encode()});
-  meta.config.programs.params.push_back({BuiltIn::BOND, ledger::program::bond::Params{}.encode()});
-  ProvenAccount account;
-  account.wallet = ledger::Wallet{};
-  account.attachment = meta.ltsToString();
-  return account;
+ChainConfig chainWithPrograms() {
+  ChainConfig out = chainWith(1, 12);
+  out.inForce.programs.enabled = {BuiltIn::SERIES, BuiltIn::BOND, BuiltIn::VAULT}; // ascending
+  out.inForce.programs.params.push_back({BuiltIn::SERIES, ledger::program::series::Params{}.encode()});
+  out.inForce.programs.params.push_back({BuiltIn::VAULT, ledger::program::vault::Params{}.encode()});
+  out.inForce.programs.params.push_back({BuiltIn::BOND, ledger::program::bond::Params{}.encode()});
+  return out;
 }
 
 ProvenAccount madeAs(uint64_t program, const std::string& terms) {
@@ -98,7 +94,7 @@ protected:
     view.state.tip = SLOT + 10;
     view.state.finalized = SLOT + 5;
     view.state.slot = SLOT;
-    view.accounts[ledger::AccountIds::ID_GENESIS] = genesisWithPrograms();
+    view.chainConfig = chainWithPrograms();
 
     auto journal = Journal::open(path.string());
     ASSERT_TRUE(journal);
@@ -162,7 +158,7 @@ TEST_F(SetupRunTest, AStopEndsItAndSaysWhy) {
 
 TEST_F(SetupRunTest, ItIsDoneOnceTheThreeAreInAFinalBlock) {
   view.accounts[signer.account] = keyedBy(signer.publicKey);
-  auto rules = recordRulesOf(view.accounts[ledger::AccountIds::ID_GENESIS]);
+  auto rules = recordRulesOf(view.chainConfig);
   ASSERT_TRUE(rules);
   auto made = setupMade(setupTermsOf(config, receiptKey.publicKey), rules.value());
   ASSERT_TRUE(made) << made.error().message;

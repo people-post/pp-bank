@@ -54,15 +54,11 @@ LedgerSigner ledgerSigner() {
                       std::string(pair->secret_key.begin(), pair->secret_key.end())};
 }
 
-/** The test genesis, with the network's challenge parameters (a new network's defaults). */
-ProvenAccount genesisWithChallenges() {
-  ledger::GenesisAccountMeta meta;
-  EXPECT_TRUE(meta.ltsFromString(genesisWith(1, 12).attachment));
-  meta.config.programs.params.push_back({ledger::program::BuiltIn::CHALLENGE, challenge::Params{}.encode()});
-  ProvenAccount account;
-  account.wallet = ledger::Wallet{};
-  account.attachment = meta.ltsToString();
-  return account;
+/** The test chain's config, with the network's challenge parameters (a new network's defaults). */
+ChainConfig chainWithChallenges() {
+  ChainConfig out = chainWith(1, 12);
+  out.inForce.programs.params.push_back({ledger::program::BuiltIn::CHALLENGE, challenge::Params{}.encode()});
+  return out;
 }
 
 class AnswersTest : public ::testing::Test {
@@ -89,7 +85,7 @@ protected:
     removeFiles();
     terms.domain = std::string(pp::bank::contract::STATEMENT_DOMAIN);
     view.state.finalized = 1000;
-    view.accounts[ledger::AccountIds::ID_GENESIS] = genesisWithChallenges();
+    view.chainConfig = chainWithChallenges();
     bondAt(SLOT);
     view.accounts[SERIES] = seriesWith(terms, 1, {}, SLOT);
     auto journal = Journal::open(path.string());

@@ -52,7 +52,7 @@ protected:
     removeFiles();
     view.state.tip = SLOT + 10;
     view.state.finalized = SLOT + 5;
-    view.accounts[ledger::AccountIds::ID_GENESIS] = genesisRenewingDaily(1, 12);
+    view.chainConfig = chainRenewingDaily(1, 12);
     view.accounts[SERIES] = seriesWith(seriesTerms(VAULT, 1'000), 1, {}, SLOT);
     ProvenAccount b = bondWith(50'000, 100);
     b.block = b.slot = SLOT;

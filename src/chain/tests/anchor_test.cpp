@@ -68,7 +68,7 @@ protected:
   void SetUp() override {
     removeFiles();
     view.state.finalized = 1000;
-    view.accounts[ledger::AccountIds::ID_GENESIS] = genesisWith(1, 12);
+    view.chainConfig = chainWith(1, 12);
     view.accounts[BOND] = bondWith(BOND_HELD);
     auto journal = Journal::open(path.string());
     ASSERT_TRUE(journal);

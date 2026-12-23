@@ -88,30 +88,23 @@ size_t createdBound(const ledger::ProgramAccount& account) {
   return ledger::utl::binaryPack(one).size() - ledger::utl::binaryPack(ledger::Ledger::ProgramEffects{}).size();
 }
 
-Roe<RecordRules> recordRulesOf(const ProvenAccount& genesis) {
-  if (!genesis.wallet) {
-    return RoeErrorBase("no genesis account");
-  }
-  ledger::GenesisAccountMeta meta;
-  if (!meta.ltsFromString(genesis.attachment)) {
-    return RoeErrorBase("the genesis account's config does not read");
-  }
+Roe<RecordRules> recordRulesOf(const ChainConfig& config) {
   RecordRules rules;
-  rules.networkId = meta.config.networkId;
-  rules.configs.push_back(meta.config);
-  uint64_t span = meta.config.maxValidationTimespanSeconds;
-  if (meta.hasPending) {
-    if (meta.pending.config.networkId != rules.networkId) {
+  rules.networkId = config.inForce.networkId;
+  rules.configs.push_back(config.inForce);
+  uint64_t span = config.inForce.maxValidationTimespanSeconds;
+  if (config.pending) {
+    if (config.pending->config.networkId != rules.networkId) {
       return RoeErrorBase("a pending config changes the network");
     }
-    rules.configs.push_back(meta.pending.config);
-    span = std::min(span, meta.pending.config.maxValidationTimespanSeconds);
+    rules.configs.push_back(config.pending->config);
+    span = std::min(span, config.pending->config.maxValidationTimespanSeconds);
   }
   // Past a minute's opening there must be room: a window the chain caps below it takes no record.
   if (span <= 60 || span > static_cast<uint64_t>(std::numeric_limits<int64_t>::max())) {
     return RoeErrorBase("the chain's window of " + std::to_string(span) + " s leaves no room for a record");
   }
-  rules.windowSeconds = static_cast<int64_t>(span);
+  rules.windowSeconds = std::min(static_cast<int64_t>(span), RECORD_WINDOW_SECONDS);
   return rules;
 }
 

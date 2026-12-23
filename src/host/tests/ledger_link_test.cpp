@@ -44,6 +44,12 @@ public:
 
   chain::Roe<chain::ChainStatus> status() override { return view_.status(); }
   chain::Roe<std::vector<Node>> blocks(uint64_t from, size_t limit) override { return view_.blocks(from, limit); }
+  chain::Roe<chain::ChainConfig> config() override {
+    if (down) {
+      return pp::RoeErrorBase("the relay is not reached");
+    }
+    return view_.config();
+  }
   chain::Roe<chain::ProvenAccount> account(uint64_t id) override {
     if (down) {
       return pp::RoeErrorBase("the relay is not reached");
@@ -81,7 +87,7 @@ protected:
 
   void SetUp() override {
     removeFiles();
-    view.accounts[ledger::AccountIds::ID_GENESIS] = genesisWith(1, 12);
+    view.chainConfig = chainWith(1, 12);
     auto journal = Journal::open(path.string());
     ASSERT_TRUE(journal);
     BankConfig config;
@@ -274,7 +280,7 @@ TEST_F(LedgerLinkTest, AnAccountShortOfRentIsToppedUpFromTheLedgerAccountAndShow
   LedgerKey key = ledgerKey(0x5d);
   key.genesisHash = testChain.at(0).hash;
   LedgerLink link(*teller, flaky, RELAY, key);
-  view.accounts[ledger::AccountIds::ID_GENESIS] = genesisRenewingDaily(1, 12);
+  view.chainConfig = chainRenewingDaily(1, 12);
   view.accounts[SERIES] = seriesWith(seriesTerms(VAULT), 0, {}, 50);
   view.accounts[SERIES].wallet = fundedWallet(0, 0);
   chain::ProvenAccount owner = keyedBy(key.publicKey);

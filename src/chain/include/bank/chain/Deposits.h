@@ -75,7 +75,7 @@ struct DepositsRead {
  * The deposits, read from the proven vault by number, not from blocks (projects/ledger DESIGN § 1): the vault keeps
  * every one the bank still has to credit or return, and `vault::dueBefore` counts them by the series' own rule.
  * Final when the proven block's slot is more than `finalitySlots` past the deposit's (the larger, with a change
- * pending), `finalitySlots` from the genesis account's config. It holds no state: what it held is the caller's.
+ * pending), `finalitySlots` from the chain's config. It holds no state: what it held is the caller's.
  */
 class Deposits {
 public:

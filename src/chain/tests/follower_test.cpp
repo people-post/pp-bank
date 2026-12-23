@@ -52,12 +52,13 @@ TEST_F(FollowerTest, ItPicksOutTheChallengesTheBondOpened) {
   chain.grow(11, {programCall(7, BOND, bond::M_CHALLENGE, {500}), programCall(7, BOND + 1, bond::M_CHALLENGE, {501}),
                   programCall(7, BOND, bond::M_SLASH, {502})});
   chain.grow(12, {programCall(8, BOND, bond::M_CHALLENGE, {503}, pp::ledger::Ledger::TxProgramCall::OUTCOME_NONE)});
-  chain.grow(13, {programCall(9, BOND, bond::M_CHALLENGE, {504})});
+  chain.grow(13, {programCall(9, BOND, bond::M_CHALLENGE, {504, 7, 505}, pp::ledger::Ledger::TxProgramCall::OUTCOME_OK,
+                              std::vector<uint64_t>{504})});
   view.state.tip = view.state.finalized = 13;
   auto step = follower.step(at(10), 100);
   ASSERT_TRUE(step);
   EXPECT_EQ(step.value().challenges, (std::vector<uint64_t>{500, 504}))
-      << "another account's challenge, another method, a call not run: none of the bond's";
+      << "another account's challenge, another method, a call not run, ids named and not made: none of the bond's";
   EXPECT_EQ(step.value().to, at(13));
 }
 
