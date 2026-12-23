@@ -411,6 +411,19 @@ TEST_F(SetupStepsTest, ABondFoundHoldingAnotherStakeIsAStop) {
   ChainSetup again(view, terms, signer, chain.at(0).hash);
   read = step(again);
   EXPECT_TRUE(read.stop.empty()) << read.stop;
+
+  // Slashed, its held is what the slash left: no longer the setup's to compare.
+  ProvenAccount slashed = madeAs(BuiltIn::BOND, made().bond.encode(), terms.stake / 2);
+  ledger::ProgramAccount account;
+  ASSERT_TRUE(account.ltsFromString(slashed.attachment));
+  bond::State state;
+  state.status = bond::Status::Slashed;
+  account.storage["state"] = state.encode();
+  slashed.attachment = account.ltsToString();
+  view.accounts[ID_BOND] = slashed;
+  ChainSetup later(view, terms, signer, chain.at(0).hash);
+  read = step(later);
+  EXPECT_EQ(read.stop.find("not setup.stake"), std::string::npos) << read.stop;
 }
 
 TEST_F(SetupStepsTest, AnIdTakenIsAStop) {

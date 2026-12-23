@@ -310,7 +310,8 @@ above, which run only on the primary.
   3. the bond, last, so it risks nothing until all it answers for exists: the receipt key its one key, its check window
      and release delay, its stake held, its ring of timely periods sized by `timelyPeriodsNeeded`; before its first send
      the setup journals the final tip as the follower's start, as the bond can only be in a later block. A bond found
-     made with the configured terms but holding another stake than `setup.stake` is a stop naming the setting;
+     made with the configured terms, still open, holding another stake than `setup.stake` is a stop naming the
+     setting (an open bond holds the stake it was made with; a slash, a settle or a release changes it and closes it);
   4. each is funded with its rent through the windows its series needs (PG046) and `ledger.rent_weeks` beyond. An
      id a stranger took first is a stop: the operator configures another, before any deposit (the series and the
      vault are made before the bond, so the stake is never at risk of it).
