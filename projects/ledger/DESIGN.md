@@ -123,9 +123,11 @@ above, which run only on the primary.
   on that bound: a fee above the minimum is taken whole, never refused. Both from the chain's config as the authority
   proof shows it; with a change pending, the shorter window and the larger fee, so neither config refuses it. A call a
   config refuses on its bytes alone (above `maxCustomMetaSize`: a close over a deep tree on a small network, say) is a
-  stop, the same every read, not a record tried again. The records are built with pp-ledger's operation library
-  (`programCall`, `sign`, `signedRecord`), signed by the ledger key, and packed as a node takes them; the adapters are
-  the only code that names a program's method or arguments.
+  stop, the same every read, not a record tried again; with a config pending it is a stop when either refuses it, since
+  only a pending one raising `maxCustomMetaSize` would take it later (the setup, below, waits instead when only the
+  config in force refuses). The records are built with pp-ledger's operation library (`programCall`, `sign`,
+  `signedRecord`), signed by the ledger key, and packed as a node takes them; the adapters are the only code that names
+  a program's method or arguments.
 - **The anchor, step by step.** Period p's tree is taken when the book closes p: the close gate holds back every entry
   of p + 1 until then, so no leaf has moved past p (one that has is a stop). The book keeps, for each closed period,
   every leaf open at its end brought to p (each account's, a zero-amount one too; the bank's own; each hold's while it
@@ -257,10 +259,11 @@ above, which run only on the primary.
   is journaled (kind `setup`, its object the account's id) before its first send, sent again as the same bytes until it
   is in a final block, and built again once dead. Before a record is built, it is checked as the chain checks a new
   program account (the programs on and open to new accounts, a user id, where its balances go) and by its program's own
-  `checkCreate`, under every config in force: what the chain would refuse is a stop, never a record refused and built
-  again for ever. An account made is the bank's when it is what the configuration names; what the configuration leaves
-  to the network (0) is read back from the chain, and the later steps are made for the series as it is, never as today's
-  config would make it again. In order (PG047):
+  `checkCreate`, under every config in force: what the newest of them would refuse is a stop, never a record refused and
+  built again for ever; what only the one in force refuses and a pending one takes waits for it (programs switched on
+  take effect in the next epoch, so a new network shows them pending first). An account made is the bank's when it is
+  what the configuration names; what the configuration leaves to the network (0) is read back from the chain, and the
+  later steps are made for the series as it is, never as today's config would make it again. In order (PG047):
   1. the series, at the configured id (`book.series`), its terms from the configuration (the periods, deadline,
      grace and `kept`, the domain `pp-bank:balance`, the late fee, the vault's and the bond's ids), refused where
      finality leaves no room (above) or where the ledger account isn't its owner;

@@ -436,8 +436,8 @@ TEST_P(TestChainEndToEnd, ReturnsThenTheCloseRefundingWhatTheFinalCommitmentDidn
       teller->withBank([](engine::Bank& bank, int64_t nowMs) { return bank.closing(bank.book().firstOpen(), nowMs); });
   ASSERT_TRUE(closing) << closing.error().message;
   const int64_t ledgerBefore = balanceOnChain(ledgerAccount().id);
-  // A deposit landing after the close took its count: the final commitment doesn't count it, so the close refunds it
-  // to its sender.
+  // A deposit landing in the closing period: a period's commitment counts the deposits final before the period began
+  // (`vault::dueBefore`, DESIGN § 2), so the final one leaves it out and the close refunds it to its sender.
   const int64_t payerBeforeLate = balanceOnChain(payer().id);
   deposit(bytes(ref, "reference"), 4'000, 4);
   bool closed = false;
@@ -446,8 +446,29 @@ TEST_P(TestChainEndToEnd, ReturnsThenTheCloseRefundingWhatTheFinalCommitmentDidn
   const auto s = series();
   EXPECT_TRUE(s.ended) << "the final commitment";
   EXPECT_GT(balanceOnChain(ledgerAccount().id), ledgerBefore) << "the bond's stake back to the ledger account";
-  ASSERT_TRUE(until("the late deposit refunded",
-                    [&] { return balanceOnChain(payer().id) == payerBeforeLate - static_cast<int64_t>(CALL_FEE); }));
+  // Back by the close's refund, not by a return: past the final count, no return of it built, its refund settled.
+  const uint64_t late = teller->withBank([](engine::Bank& bank, int64_t) { return bank.book().depositsFrom(); }) - 1;
+  const auto refundSettled = [&] {
+    return teller->withBank([&](engine::Bank& bank, int64_t) {
+      return bank.book().includedAt(engine::recordId(engine::RecordKind::Refund, engine::objectOf(late))).has_value();
+    });
+  };
+  ASSERT_TRUE(until("the late deposit refunded", [&] {
+    return balanceOnChain(payer().id) == payerBeforeLate - static_cast<int64_t>(CALL_FEE) && refundSettled();
+  }));
+  teller->withBank([&](engine::Bank& bank, int64_t) {
+    const engine::Book& book = bank.book();
+    EXPECT_EQ(book.depositsFrom(), late + 1) << "no deposit after it";
+    ASSERT_NE(book.deposit(late), nullptr);
+    EXPECT_EQ(book.deposit(late)->deposit.amount, 4'000u) << "the late deposit is the last the bank saw";
+    ASSERT_TRUE(book.closing());
+    const auto counted = book.closedDeposits(*book.closing());
+    ASSERT_TRUE(counted) << "the closing period closed";
+    EXPECT_GE(late, *counted) << "the final commitment doesn't count it";
+    const std::string object = engine::objectOf(late);
+    EXPECT_FALSE(book.includedAt(engine::recordId(engine::RecordKind::Return, object))) << "no return in a block";
+    EXPECT_EQ(book.pendingRecords().count(engine::recordId(engine::RecordKind::Return, object)), 0u);
+  });
 }
 
 INSTANTIATE_TEST_SUITE_P(Steps, TestChainEndToEnd, ::testing::Bool(), [](const ::testing::TestParamInfo<bool>& info) {
