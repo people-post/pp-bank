@@ -386,9 +386,10 @@ What first use must not find open:
   `proof` checked against the root the series keeps; a withdrawal, paid once due; then `setup close`: the final
   commitment, the vault's close once the release delay and the check window have passed, distributions over the final
   tree, a deposit seen after the final period's close refunded (no return of it sent), the bond released; every record
-  the bank sent taken by the chain. Then, one at a time: a challenge of each kind answered, a restart and a standby
-  takeover at each step's edge, the deposits' read stopped across a period's end with a deposit due, a return sent
-  twice, a takeover between a record's send and its journal reaching the standby.
+  the bank sent taken by the chain. Each run twice: as it is, and with a restart before each of the link's steps (the
+  view, the data folder, the bank and the link made again from the journal). Then, one at a time: a challenge of each
+  kind answered, a standby takeover at each step's edge, the deposits' read stopped across a period's end with a
+  deposit due, a return sent twice, a takeover between a record's send and its journal reaching the standby.
 - The live part: `scripts/e2e/live.sh` brings up pp-ledger's smoke network from a checkout at the pin (its own
   scripts: beacon, relay, miners; the programs switched on by the admin keys), makes the bank's ledger account keyed
   by its ledger key alone, runs `pp-bank setup` and then the bank, and drives two customers with `pp_bank_e2e` (built

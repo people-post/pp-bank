@@ -30,6 +30,7 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <filesystem>
 #include <functional>
 #include <memory>
@@ -76,7 +77,11 @@ std::string bytes(const common::Object& o, const std::string& key) {
   return raw.value_or("");
 }
 
-class TestChainEndToEnd : public ::testing::Test {
+/**
+ * The parameter: a restart before each of the link's steps, the view, the data folder, the bank and the link all made
+ * again from the journal, as a new process would (projects/ledger DESIGN § 4, "a restart at each step's edge").
+ */
+class TestChainEndToEnd : public ::testing::TestWithParam<bool> {
 protected:
   std::unique_ptr<ledger::TestChain> chain;
   ledger::Client client;
@@ -88,8 +93,10 @@ protected:
   host::LedgerKey key;
   std::unique_ptr<host::Teller> teller;
   std::unique_ptr<host::LedgerLink> link;
-  /** The link's state after its last step. */
+  /** The link's state after its last step; the sends refused by the links before a restart, and the last reason. */
   host::LedgerState last;
+  uint64_t refusedBefore{0};
+  std::string refusalBefore;
   std::vector<std::string> said;
 
   const ledger::TestChain::Account& ledgerAccount() const { return chain->accounts().at(0); }
@@ -109,8 +116,9 @@ protected:
     ASSERT_TRUE(meta) << meta.error().message;
     const auto& net = meta.value().config;
 
-    dir = std::filesystem::temp_directory_path() /
-          (std::string("pp_bank_test_chain_e2e_") + ::testing::UnitTest::GetInstance()->current_test_info()->name());
+    std::string name = ::testing::UnitTest::GetInstance()->current_test_info()->name();
+    std::replace(name.begin(), name.end(), '/', '_');
+    dir = std::filesystem::temp_directory_path() / ("pp_bank_test_chain_e2e_" + name);
     std::filesystem::remove_all(dir);
     config.dataDir = dir.string();
     const uint64_t first = destination().id + 100; // the setup's accounts, past the chain's own
@@ -150,7 +158,7 @@ protected:
 
   void TearDown() override {
     // Every record the bank sent was one the chain took: a refusal is an alarm (a fee unpaid, a record out of turn).
-    EXPECT_EQ(last.refused, 0u) << last.lastRefusal;
+    EXPECT_EQ(refusedBefore + last.refused, 0u) << (last.lastRefusal.empty() ? refusalBefore : last.lastRefusal);
     link.reset();
     teller.reset();
     opened.reset();
@@ -192,10 +200,36 @@ protected:
     link = std::make_unique<host::LedgerLink>(*teller, *view, config.ledger->relay, key, config.ledger->rentWeeks);
   }
 
+  /** The bank stopped and started again: nothing kept but the journal in the data folder and the chain. */
+  void restart() {
+    refusedBefore += last.refused;
+    if (!last.lastRefusal.empty()) {
+      refusalBefore = last.lastRefusal;
+    }
+    last = {};
+    link.reset();
+    teller.reset();
+    folder.reset();
+    view = std::make_unique<chain::ClientChainView>(client, chain->genesisHash());
+    auto f = host::DataFolder::open(config.dataDir);
+    ASSERT_TRUE(f) << f.error().message;
+    folder = std::move(f.value());
+    auto bank = host::openBank(config, *folder);
+    ASSERT_TRUE(bank) << bank.error().message;
+    opened = std::move(bank.value());
+    run();
+  }
+
   /** The link stepped and the chain moved until `done`; false, with what the link last said, when it never is. */
   ::testing::AssertionResult until(const std::string& what, const std::function<bool()>& done) {
     host::LedgerState& state = last;
     for (int round = 0; round < MAX_ROUNDS; ++round) {
+      if (GetParam()) {
+        restart();
+        if (::testing::Test::HasFatalFailure()) {
+          return ::testing::AssertionFailure() << what << ": the restart failed";
+        }
+      }
       state = link->step();
       if (!state.stop.empty()) {
         return ::testing::AssertionFailure() << what << ": the link stopped: " << state.stop;
@@ -318,7 +352,7 @@ protected:
   }
 };
 
-TEST_F(TestChainEndToEnd, SetupDepositTransferCommitmentProofAndAWithdrawalPaid) {
+TEST_P(TestChainEndToEnd, SetupDepositTransferCommitmentProofAndAWithdrawalPaid) {
   // The setup: the series, the vault and the bond, each in a final block.
   ASSERT_EQ(setUpOnChain(), host::SetupEnd::Done) << ::testing::PrintToString(said);
   run();
@@ -373,7 +407,7 @@ TEST_F(TestChainEndToEnd, SetupDepositTransferCommitmentProofAndAWithdrawalPaid)
                     [&] { return balanceOnChain(destination().id) == before + static_cast<int64_t>(WITHDRAWN); }));
 }
 
-TEST_F(TestChainEndToEnd, ReturnsThenTheCloseRefundingWhatTheFinalCommitmentDidntCount) {
+TEST_P(TestChainEndToEnd, ReturnsThenTheCloseRefundingWhatTheFinalCommitmentDidntCount) {
   ASSERT_EQ(setUpOnChain(), host::SetupEnd::Done) << ::testing::PrintToString(said);
   run();
   Customer alice = open('\x21');
@@ -415,5 +449,9 @@ TEST_F(TestChainEndToEnd, ReturnsThenTheCloseRefundingWhatTheFinalCommitmentDidn
   ASSERT_TRUE(until("the late deposit refunded",
                     [&] { return balanceOnChain(payer().id) == payerBeforeLate - static_cast<int64_t>(CALL_FEE); }));
 }
+
+INSTANTIATE_TEST_SUITE_P(Steps, TestChainEndToEnd, ::testing::Bool(), [](const ::testing::TestParamInfo<bool>& info) {
+  return info.param ? "RestartedBeforeEachStep" : "Running";
+});
 
 } // namespace
