@@ -94,7 +94,7 @@ public:
   virtual Roe<std::vector<ledger::Ledger::ChainNode>> blocks(uint64_t from, size_t limit) = 0;
   /**
    * The config at the epoch of the tip the last status() checked: from pinned block 0 and the admin-signed config
-   * updates since, which the authority proof carries.
+   * updates since, which the authority proof carries. With no tip checked yet it checks one first, as account() does.
    */
   virtual Roe<ChainConfig> config() = 0;
   /** Account `id`, by its account proof and its attachment's hash. */

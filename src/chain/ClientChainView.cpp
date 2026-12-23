@@ -209,6 +209,16 @@ Roe<ProvenAccount> ClientChainView::account(uint64_t id) {
 
 Roe<ChainConfig> ClientChainView::config() {
   if (!config_) {
+    // As account(): the first read checks a tip, whose authority proof brings the config.
+    auto st = status();
+    if (!st) {
+      return st.error();
+    }
+    if (!st.value().stop.empty()) {
+      return failed("stopped", st.value().stop);
+    }
+  }
+  if (!config_) {
     return RoeErrorBase("the chain's config: no tip checked yet");
   }
   return *config_;
