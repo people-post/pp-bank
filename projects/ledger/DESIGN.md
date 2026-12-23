@@ -377,4 +377,6 @@ One branch and one PR, a commit per step, draft until the end-to-end passes:
   millions of legs a period would rebuild a period's from the journal when a challenge asks, rather than keep them.
 - **Open (defaults):** CALLS names no refusal for a `proof` of a period not committed or no longer kept, nor for a call
   a closing bank refuses; the bank answers `busy`, `invalid_request` (§ 2, "An account's proof, and the anchors") and
-  `frozen` (§ 2, "Closing, step by step"), to be written into CALLS with the statement leaves' vector cases.
+  `frozen` (§ 2, "Closing, step by step"), to be written into CALLS with the statement leaves' vector cases. A refusal
+  carries its code alone, so a wallet can't tell a period too old from a request it got wrong: that CALLS change
+  proposes a code of its own for it.

@@ -230,6 +230,19 @@ TEST_F(AnchorTest, AnchorsListTheCommitmentsInAFinalBlock) {
   EXPECT_EQ(a.getIf<bool>("final"), false);
 }
 
+TEST_F(AnchorTest, AProofOfAPeriodNoLongerKeptIsRefused) {
+  using pp::bank::contract::ProofFields;
+  // Periods 0 to 16 closed: past the series' 16 kept, period 0 is too old, whatever the request.
+  for (int64_t p = 0; p <= 16; ++p) {
+    ASSERT_TRUE(
+        bank->closePeriod(bank->book().depositsFrom(), static_cast<uint64_t>(120 + 100 * p), IN_1 + p * 100'000));
+  }
+  const auto old = send(alice, ProofFields{0});
+  EXPECT_EQ(old.status, 400) << old.json;
+  EXPECT_NE(old.json.find("invalid_request"), std::string::npos) << old.json;
+  EXPECT_EQ(send(alice, ProofFields{1}).status, 503) << "kept, not committed yet";
+}
+
 TEST_F(AnchorTest, AnAccountsProofOfACommittedPeriodRebuildsToItsRoot) {
   using pp::bank::contract::fromBase64Url;
   using pp::bank::contract::ProofFields;

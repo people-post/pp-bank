@@ -20,6 +20,7 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <filesystem>
 
 using namespace pp;
@@ -209,6 +210,63 @@ protected:
     const auto& at = bank->book().followed();
     return at ? std::optional<Position>(Position{at->first, at->second}) : std::nullopt;
   }
+  /**
+   * Alice's leaf after `call` in period 1, then periods 1 to 3 closed with nothing more: period 0's statement of 700
+   * challenged with period 3 as the target, two periods after her old leaf's last change; the answer sent.
+   */
+  void heldTwoPeriodsOn(pp::bank::contract::CallFields fields) {
+    const OwnedLeaf atZero = leafOf(alice);
+    SignedCall c{AUDIENCE, alice.id, std::move(fields), IN_1};
+    ASSERT_TRUE(c.sign(alice.secretKey));
+    const auto done = bank->handle(pp::bank::contract::nameOf(c.call()), c.toJson(), IN_1);
+    ASSERT_EQ(done.status, 200) << done.json;
+    constexpr int64_t PERIOD = 100'000; // ms
+    for (uint64_t p = 1; p <= 3; ++p) {
+      ASSERT_TRUE(
+          bank->closePeriod(bank->book().depositsFrom(), 120 + 100 * p, IN_1 + static_cast<int64_t>(p) * PERIOD));
+    }
+    const ClosedPeriod& three = *bank->book().closedPeriod(3);
+    auto tree = periodTree(three);
+    ASSERT_TRUE(tree) << tree.error().message;
+    const series::Kept kept{3, tree->root().hash, tree->root().sum, tree->depth(), three.lastSequence, 1, 440, 440};
+
+    challenge::Opening o;
+    o.kind = challenge::Kind::Holds;
+    o.statement = included().statement;
+    o.key = atZero.key();
+    o.amount = 700;
+    o.debited = 0;
+    o.lastAuth = ledger::program::owned::zeros();
+    o.other = filled('\x01');
+    o.statement.contentHash = ledger::program::Leaf::leafStatementHash(o.key, o.amount, o.debited, o.lastAuth, o.other);
+    // Held along the leaf's chain from the state the statement found it in.
+    o.target = challenge::Opening::Target{3, atZero.state(), atZero.ids()};
+    ASSERT_NO_FATAL_FAILURE(challenged(o, challenge::Status::Open, kept));
+
+    const auto keys = ledger::program::owned::chainKeys(atZero.ids(), atZero.state(), 4);
+    ASSERT_EQ(keys.size(), 4u);
+    EXPECT_NE(keys.back(), atZero.key()) << "the chain moved on";
+    const auto it = std::find_if(three.leaves.begin(), three.leaves.end(),
+                                 [&](const OwnedLeaf& leaf) { return leaf.key() == keys.back(); });
+    ASSERT_NE(it, three.leaves.end()) << "the old leaf is in period 3's tree under that period's chain key";
+    EXPECT_EQ(it->amount(), 0u);
+
+    auto s = step();
+    EXPECT_EQ(cannot(s), "");
+    ASSERT_EQ(s.sent.size(), 1u);
+    auto answer = programs::answerIn(s.sent.front());
+    ASSERT_TRUE(answer);
+    EXPECT_EQ(answer->form, challenge::Answer::Form::Owned);
+    EXPECT_EQ(answer->amount, 0u);
+    EXPECT_EQ(answer->debited, 700u);
+    EXPECT_TRUE(answer->owner) << "lowered since the statement: the owner's say";
+  }
+  /** Alice's leaf as period 1 holds it: the chain's next key. */
+  OwnedLeaf aliceInOne() {
+    OwnedLeaf live = bank->book().account(alice.id)->leaf;
+    live.bringTo(1);
+    return live;
+  }
   static std::string cannot(const Step& s) {
     if (!s.built.cannot.empty()) {
       return s.built.cannot.front().why;
@@ -286,6 +344,23 @@ TEST_F(AnswersTest, AHoldsOfALeafLoweredSinceCarriesItsOwnersSay) {
   EXPECT_EQ(answer->debited, 102u);
   ASSERT_TRUE(answer->owner);
   EXPECT_EQ(answer->owner->publicKey, alice.publicKey);
+}
+
+TEST_F(AnswersTest, AHoldsOfALeafEmptiedSinceIsAnsweredUnderTheTargetsChainKey) {
+  // All she has left to Bob: her leaf at 0, kept in the trees at its chain's key.
+  const OwnedLeaf live = aliceInOne();
+  ASSERT_NO_FATAL_FAILURE(heldTwoPeriodsOn(TransferFields{
+      "t2", bob.id, 596, filled('\x63'),
+      authorize(alice, live, 598, ledger::program::owned::creditPurposeToClaim(bob.id.bytes(), 596, filled('\x63')))}));
+}
+
+TEST_F(AnswersTest, AHoldsOfALeafMovedAwayFromIsAnsweredUnderTheTargetsChainKey) {
+  // Her whole leaf to a fresh state: the old one retired at 0, kept in the trees at its chain's key.
+  const OwnedLeaf live = aliceInOne();
+  ASSERT_NO_FATAL_FAILURE(heldTwoPeriodsOn(pp::bank::contract::MoveFields{
+      "mv", filled('\x3a'), live.amount() - 1, filled('\x73'),
+      authorize(alice, live, live.amount(),
+                ledger::program::owned::creditPurposeToClaim(alice.id.bytes(), live.amount() - 1, filled('\x73')))}));
 }
 
 TEST_F(AnswersTest, WhatTheBankCantAnswerIsRaisedNotSent) {
