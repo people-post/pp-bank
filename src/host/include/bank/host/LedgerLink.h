@@ -173,7 +173,8 @@ private:
   void stepClosing(Records& out, uint64_t finalized);
   /**
    * Before a piece's records go: those built again after the chain refused them by name are alarms, and a second in a
-   * row stops `piece`, sending nothing (true). The answers and the rent pass no piece: they never stop.
+   * row stops `piece`, sending nothing (true). The first such is the stop's reason; every other is logged, also those
+   * past it. The answers and the rent pass no piece: they never stop.
    */
   static bool disputed(chain::RefusalWatch& watch, const std::vector<engine::RecordEffect>& toSend, const char* piece,
                        Records& out);

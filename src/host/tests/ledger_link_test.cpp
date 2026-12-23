@@ -9,6 +9,7 @@
 #include "bank/host/StatusPage.h"
 
 #include "amp/L1/Types.h"
+#include "common/Logger.h"
 #include "common/ValueJson.h"
 #include "crypto/MlDsa.h"
 #include "ledger/ledger/AccountIds.h"
@@ -19,6 +20,8 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <memory>
+#include <set>
 #include <stdexcept>
 
 #include <filesystem>
@@ -768,6 +771,83 @@ TEST_F(RefusedByNameTest, TwoWindowsInARowRefusedByNameStopThePayouts) {
   const std::string record = why.substr(0, why.find(" refused"));
   EXPECT_TRUE(std::any_of(first.begin(), first.end(), [&](const std::string& d) { return d.rfind(record, 0) == 0; }))
       << "the payout alarmed the window before: " << record;
+}
+
+/** The link's error lines while it lives: added to the shared logger, inert once the test ends. */
+struct ErrorLines : logging::Handler {
+  bool on{true};
+  std::vector<std::string> lines;
+  void emit(logging::Level level, const std::string&, const std::string& message) override {
+    if (on && level == logging::kLevelError) {
+      lines.push_back(message);
+    }
+  }
+};
+
+// Two payouts refused by name to their windows' ends in the same steps: the first stops the payouts, and the other is
+// still logged, not lost behind the stop.
+TEST_F(RefusedByNameTest, EveryDisagreementIsLoggedAlsoPastTheStop) {
+  auto errors = std::make_shared<ErrorLines>();
+  logging::getLogger("bank.ledger").addHandler(errors);
+  key.genesisHash = testChain.at(0).hash;
+  LedgerLink link(*teller, flaky, RELAY, key);
+  view.accounts[1234] = keyedBy("destination");
+  view.accounts[SERIES] = seriesWith(seriesTerms(VAULT), 0, {}, 50);
+  view.accounts[LEDGER_ACCOUNT] = keyedBy(key.publicKey);
+  view.accounts[BOND] = bondWith(50'000);
+  view.accounts[VAULT] = vaultWith({to(400, 10)}, 50, 16, 400);
+  link.step();
+  ASSERT_EQ(aliceHas(), 400u);
+  // Alice withdraws 300 and then 50 to account 1234 in period 0, the fee 3 each.
+  for (const uint64_t amount : {300u, 50u}) {
+    OwnedLeaf leaf = teller->withBank([&](Bank& bank, int64_t) { return bank.book().account(alice.id)->leaf; });
+    leaf.bringTo(0);
+    const auto withdrew = send(WithdrawFields{
+        "w" + std::to_string(amount), amount, 1234,
+        authorize(alice, leaf, amount + 3, pp::ledger::program::owned::payoutPurpose(VAULT, amount, 1234))});
+    ASSERT_EQ(withdrew.status, 200) << withdrew.json;
+  }
+  nowMs = 150'000;
+  seriesAt(120);
+  ASSERT_TRUE(link.step().stop.empty());
+  const auto ours = chain::programs::commitmentIn(lastSent());
+  ASSERT_TRUE(ours);
+  const auto kept = [&](uint64_t slot) {
+    view.accounts[VAULT] = vaultWith({to(400, 10)}, slot, 16, 400);
+    view.accounts[SERIES] =
+        seriesWith(seriesTerms(VAULT), 1,
+                   {pp::ledger::program::series::Kept{0, ours.value().root, ours.value().total, ours.value().depth,
+                                                      ours.value().lastSequence, ours.value().deposits, 130, 130}},
+                   slot);
+  };
+  testChain.grow(140);
+  view.state.tip = view.state.finalized = 140;
+  kept(140);
+  view.answer = refused;
+  link.step();
+  const auto window = [&](uint64_t slot) {
+    nowMs = static_cast<int64_t>(slot) * 1000;
+    testChain.grow(slot);
+    view.state.tip = view.state.finalized = slot;
+    kept(slot);
+    LedgerState out = link.step();
+    for (int i = 0; i < 3 && out.stopped.count("payouts") == 0; ++i) {
+      out = link.step();
+    }
+    return out;
+  };
+  window(4'000);
+  const LedgerState state = window(8'000);
+  errors->on = false;
+  ASSERT_EQ(state.stopped.count("payouts"), 1u);
+  std::set<std::string> twice; // the records named refused twice, in any error line
+  for (const std::string& line : errors->lines) {
+    const size_t at = line.find("record ");
+    if (at != std::string::npos && line.find(" twice ") != std::string::npos) {
+      twice.insert(line.substr(at, line.find(' ', at + 7) - at));
+    }
+  }
+  EXPECT_EQ(twice.size(), 2u) << "both payouts' second disagreement logged";
 }
 
 } // namespace
