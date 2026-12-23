@@ -175,8 +175,7 @@ TEST_F(ClientChainViewTest, ABlockServedWithoutOneOfItsRecordsIsRefused) {
   relay.dropsARecord = true;
   auto stripped = v.blocks(tip, 1);
   ASSERT_FALSE(stripped);
-  EXPECT_NE(stripped.error().message.find("not the ones its header commits"), std::string::npos)
-      << stripped.error().message;
+  EXPECT_NE(stripped.error().message.find("txRoot"), std::string::npos) << stripped.error().message;
 }
 
 TEST_F(ClientChainViewTest, AStartLinksFromTheTipDownToTheFinalBlockOnly) {

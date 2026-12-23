@@ -31,7 +31,7 @@ if(NOT TARGET pp::program_formats OR NOT TARGET pp::program)
 endif()
 foreach(_pp_bank_ledger_target IN ITEMS pp::program_formats pp::program)
   if(NOT TARGET ${_pp_bank_ledger_target})
-    message(FATAL_ERROR "pp-bank requires target ${_pp_bank_ledger_target} from pp-ledger (lib-v7.1.0 or later)")
+    message(FATAL_ERROR "pp-bank requires target ${_pp_bank_ledger_target} from pp-ledger (lib-v7.2.0 or later)")
   endif()
 endforeach()
 

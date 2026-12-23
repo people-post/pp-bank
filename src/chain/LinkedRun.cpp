@@ -7,8 +7,8 @@ namespace pp::bank::chain {
 LinkedRun::LinkedRun(Fetch fetch) : fetch_(std::move(fetch)) {}
 
 Roe<LinkedRun::Walk> LinkedRun::walk(uint64_t top, const std::string& topHash, uint64_t floor) const {
-  // Each block checked as it is read (its hash recomputed, the one the block above names) and only its two hashes
-  // kept: a long walk holds about 200 bytes a block, never the blocks.
+  // Each block checked as it is read (its hash recomputed, the one the block above names, its records the ones its
+  // header commits) and only its two hashes kept: a long walk holds about 200 bytes a block, never the blocks.
   Walk w;
   uint64_t h = top;
   std::string want = topHash;

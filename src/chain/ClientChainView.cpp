@@ -3,13 +3,9 @@
 #include "ledger/chain/AccountBuffer.h"
 #include "ledger/chain/ClientVerify.h"
 #include "ledger/common/BinaryPack.hpp"
-#include "ledger/common/Utilities.h"
-
-#include "common/Serialize.hpp"
 
 #include <algorithm>
 #include <map>
-#include <sstream>
 #include <utility>
 
 namespace pp::bank::chain {
@@ -21,21 +17,6 @@ using Node = ledger::Ledger::ChainNode;
 
 RoeErrorBase failed(const std::string& what, const std::string& why) {
   return RoeErrorBase(what + ": " + why);
-}
-
-/**
- * The root a block's header (so its hash) commits its records by: pp-ledger's released `pp-ledger/txroot/v1`, each
- * record packed, in order. A block's hash covers its header only, so a body is checked by this or not at all. pp-ledger
- * has no public call for it in lib-v7.1.0; its own replaces this copy when it has one.
- */
-std::string txRootOf(const std::vector<ledger::Ledger::Record>& records) {
-  std::ostringstream oss(std::ios::binary);
-  OutputArchive ar(oss);
-  for (const auto& record : records) {
-    std::string packed = ledger::utl::binaryPack(record);
-    ar & packed;
-  }
-  return ledger::utl::sha256Raw(std::string("pp-ledger/txroot/v1") + oss.str());
 }
 
 } // namespace
@@ -171,14 +152,10 @@ Roe<std::vector<Node>> ClientChainView::blocks(uint64_t from, size_t limit) {
   ledger::Client::SignedTip anchor;
   anchor.height = top;
   anchor.blockHash = *run_.hashAt(top);
+  // Each block's records too, against its header's txRoot: a relay that dropped one (a challenge to the bank's bond)
+  // would have the bank miss it, and a block's hash covers its header only.
   if (auto ok = ledger::verify::checkBlocksUnderTip(anchor, out); !ok) {
     return failed("blocks changed under the checked tip, ask again", ok.error().message);
-  }
-  // The records too: a relay that dropped one (a challenge to the bank's bond) would have the bank miss it.
-  for (const auto& node : out) {
-    if (txRootOf(node.block.records) != node.block.txRoot) {
-      return failed("block " + std::to_string(node.block.index), "its records are not the ones its header commits");
-    }
   }
   std::reverse(out.begin(), out.end());
   return out;

@@ -188,9 +188,11 @@ protected:
    * starts at or after its `finalAt` (ClientChainView), so a chain that made none after would hold nothing final.
    */
   void move() {
-    if (chain->step()) {
+    auto stepped = chain->step();
+    if (stepped) {
       return;
     }
+    ASSERT_EQ(stepped.error().code, ledger::TestChain::E_NOTHING_TO_SEAL) << stepped.error().message;
     if (slowly) {
       ASSERT_TRUE(chain->advance(SLOW_SECONDS));
     } else {

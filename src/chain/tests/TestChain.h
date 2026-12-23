@@ -1,8 +1,9 @@
 #ifndef PP_BANK_CHAIN_TESTS_TESTCHAIN_H
 #define PP_BANK_CHAIN_TESTS_TESTCHAIN_H
 
-// A chain for the chain tests: blocks hashed as pp-ledger's ChainNode says (SHA-256 of the header), and a scripted
-// ChainView over it whose status the test sets.
+// A chain for the chain tests: blocks hashed as pp-ledger's ChainNode says (SHA-256 of the header), their records
+// committed by its released `pp-ledger/txroot/v1` (the fixture builds well-formed blocks; the bank's code never
+// computes either: pp-ledger's checks do), and a scripted ChainView over it whose status the test sets.
 
 #include "bank/chain/ChainView.h"
 
@@ -18,15 +19,29 @@
 #include "ledger/common/BinaryPack.hpp"
 #include "ledger/common/Utilities.h"
 
+#include "common/Serialize.hpp"
+
 #include <limits>
 #include <map>
 #include <optional>
+#include <sstream>
 #include <string>
 #include <vector>
 
 namespace pp::bank::chain::test_chain {
 
 using Node = ledger::Ledger::ChainNode;
+
+/** pp-ledger's `pp-ledger/txroot/v1`: each record packed, in order. */
+inline std::string txRootOf(const std::vector<ledger::Ledger::Record>& records) {
+  std::ostringstream oss(std::ios::binary);
+  OutputArchive ar(oss);
+  for (const auto& record : records) {
+    std::string packed = ledger::utl::binaryPack(record);
+    ar & packed;
+  }
+  return ledger::utl::sha256Raw(std::string("pp-ledger/txroot/v1") + oss.str());
+}
 
 class TestChain {
 public:
@@ -42,6 +57,7 @@ public:
       node.block.previousHash = h == 0 ? std::string(32, '\0') : blocks_.at(h - 1).hash;
       node.block.records = std::move(records);
       records.clear();
+      node.block.txRoot = txRootOf(node.block.records);
       node.hash = ledger::utl::sha256Raw(node.block.headerToString());
       blocks_[h] = node;
     }

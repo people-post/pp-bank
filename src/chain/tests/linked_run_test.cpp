@@ -1,6 +1,6 @@
 // The checked hashes under a signed tip (projects/ledger DESIGN § 2, "Proven reads for money"): a new tip joins the run
 // by reading only what is new, a rewind replaces what is above the meeting point, and a block that is not what its
-// hash says is never taken.
+// hash says is never taken, nor one whose records are not the ones its header commits.
 
 #include "TestChain.h"
 
@@ -101,6 +101,21 @@ TEST(LinkedRunTest, ABlockThatIsNotItsHashIsNeverTaken) {
   EXPECT_FALSE(fresh.cover(9, relay.tip(), std::string(32, 'x')));
   EXPECT_FALSE(fresh.span());
   EXPECT_FALSE(fresh.cover(11, relay.tip(), relay.hash(relay.tip()))) << "above the tip";
+}
+
+TEST(LinkedRunTest, ABlockServedWithoutOneOfItsRecordsIsNeverTaken) {
+  Relay relay(4);
+  ledger::Ledger::Record record;
+  record.type = 1;
+  record.data = "a challenge to the bond";
+  relay.grow(10, {record});
+  LinkedRun run(relay.fetch());
+  ASSERT_TRUE(run.cover(5, relay.tip(), relay.hash(relay.tip())));
+  // The header (so the hash and the link) as it was; its record gone.
+  LinkedRun fresh(relay.fetch());
+  relay.at(5).block.records.clear();
+  EXPECT_FALSE(fresh.cover(5, relay.tip(), relay.hash(relay.tip())));
+  EXPECT_FALSE(fresh.span()) << "nothing kept from a bad read";
 }
 
 } // namespace
