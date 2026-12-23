@@ -43,10 +43,11 @@ above, which run only on the primary.
   checked block (`verify::checkAccountProof`), its attachment hashing to the proven `attachmentHash`. The chain's
   config (its slots, finality, fees, window and program parameters), with an update pending, comes from the same
   authority proof: block 0's, as the pinned genesis hash checks it, then each admin-signed config update the proof
-  carries, in force from the epoch after its block's. No account holds it (the genesis account's attachment is its
-  own). The relay's config read and its account read (`ACCOUNT_GET`) alone are for display. So a relay that is wrong,
-  or not the operator's, can stop the bank but not move its money. A config update can be left out of a proof but not
-  forged, as for the authority: the bank asks the operator's own relay.
+  carries, in force from the epoch after its block's, as pp-ledger's authority trail keeps it (`config()`,
+  `pending()`). No account holds it (the genesis account's attachment is its own). The relay's config read and its
+  account read (`ACCOUNT_GET`) alone are for display. So a relay that is wrong, or not the operator's, can stop the
+  bank but not move its money. A config update can be left out of a proof but not forged, as for the authority: the
+  bank asks the operator's own relay.
 - **Final before credit** (BA018). A deposit not yet final (the proven block's slot no more than `finalitySlots` past
   its own, the distance `dueBefore` counts by) is shown as pending in `balance` and moves nothing. It is credited by an
   effect only once final, so a rewind above finality has nothing to undo: a later read shows it again, or not.
