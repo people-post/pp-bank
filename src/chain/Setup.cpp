@@ -423,7 +423,13 @@ Roe<SetupRead> Setup::read(const SetupPlan& plan, int64_t nowS) {
   if (found3[terms_.bond] == Found::Ours) {
     const ledger::ProgramAccount& b = *programs.at(terms_.bond);
     const auto state = bond::State::read(b);
-    if (state && state.value().status == bond::Status::Open && b.held != terms_.stake) {
+    if (!state) {
+      // Made with the configured terms, but its state unreadable: what it holds can't be judged, so no guess.
+      out.stop = "bond " + std::to_string(terms_.bond) + ": its state does not read (" + state.error().message +
+                 "): configure another id, or check the pinned pp-ledger";
+      return out;
+    }
+    if (state.value().status == bond::Status::Open && b.held != terms_.stake) {
       out.stop = "bond " + std::to_string(terms_.bond) + " holds " + std::to_string(b.held) + ", not setup.stake (" +
                  std::to_string(terms_.stake) + "): set setup.stake to what it holds, or configure another id";
       return out;

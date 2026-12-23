@@ -195,10 +195,26 @@ TEST_F(RentTest, ATopUpInItsWindowIsNotSettledByTheBalanceAlone) {
   EXPECT_EQ(view.sent.back(), view.sent.front());
 }
 
+// From review: the window's end is judged at the block the account's balance is proven at. The series read past the
+// window says nothing of a bond proven at an earlier block, where the top-up may yet land after it.
+TEST_F(RentTest, ATopUpIsSettledByItsOwnAccountsProofNotTheSeries) {
+  balanceOf(BOND, 50'000); // its stake alone: nothing above `held` pays rent
+  ASSERT_EQ(step().built.size(), 1u);
+  balanceOf(BOND, 1'000'000'000);
+  view.accounts[SERIES].slot = 1'000'000; // the series past the window, the bond's proof still in it
+  RentRead read = step();
+  EXPECT_TRUE(read.settle.empty()) << "the bond's balance is from a block in the window";
+  EXPECT_EQ(Rent::plan(bank->book()).pending.size(), 1u);
+  view.accounts[BOND].slot = 1'000'000;
+  read = step();
+  ASSERT_EQ(read.settle.size(), 1u);
+  EXPECT_EQ(read.settle.front().outcome, SettledEffect::Outcome::Included);
+}
+
 TEST_F(RentTest, ATopUpDeadPastItsWindowIsBuiltAgain) {
   balanceOf(BOND, 50'000); // its stake alone: nothing above `held` pays rent
   ASSERT_EQ(step().built.size(), 1u);
-  view.accounts[SERIES].slot = 1'000'000; // read at a block past the window, the bond still short
+  view.accounts[BOND].slot = 1'000'000; // read at a block past the window, the bond still short
   const RentRead read = step();
   ASSERT_EQ(read.settle.size(), 1u);
   EXPECT_EQ(read.settle.front().outcome, SettledEffect::Outcome::Dead);

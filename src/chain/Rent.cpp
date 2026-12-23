@@ -196,7 +196,6 @@ Roe<RentRead> Rent::read(const RentPlan& plan, int64_t nowS) {
   }
   const uint64_t slot = s.value().first.slot;
   const auto& front = rules.value().configs.front();
-  const int64_t blockStartS = front.genesisTime + static_cast<int64_t>(slot * front.slotDuration);
 
   // What the ledger account must hold for the weeks ahead of all three: below it, an alarm well before any runs out.
   uint64_t weeksOfAll = 0;
@@ -244,8 +243,10 @@ Roe<RentRead> Rent::read(const RentPlan& plan, int64_t nowS) {
     const auto pending = plan.pending.find(h.id);
     if (pending != plan.pending.end()) {
       // Settled only once its window ended, when it can no longer land: the balance says whether it did, or something
-      // else paid enough; before, it could still land beside a top-up built after it.
-      if (blockStartS > pending->second.untilSec) {
+      // else paid enough; before, it could still land beside a top-up built after it. Ended as of the block the
+      // balance is proven at, not another read's: a balance from before the window's end could miss it landing.
+      const int64_t provenStartS = front.genesisTime + static_cast<int64_t>(h.proven.slot * front.slotDuration);
+      if (provenStartS > pending->second.untilSec) {
         if (balance >= needsTrigger) {
           out.settle.push_back(Settle{pending->second.id, SettledEffect::Outcome::Included, out.at.height});
         } else {
