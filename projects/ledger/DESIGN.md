@@ -87,12 +87,12 @@ above, which run only on the primary.
   another writer under it makes each piece's next record a guess. `/status` says why (`stop`), and the operator restarts
   it. A piece's own doubt stops that piece alone: the deposits, the returns, the anchor, the payouts or the close, at a
   state that is not the book's (a deposit gone before the bank read it, the series' terms not the book's), a record the
-  chain would refuse, or one it refused to its window's end that the bank's own check passes, a slashed bond. `/status`
-  lists each (`stopped`), it holds until a restart, and what waits on it waits by the book, not by the link: a
-  commitment for the returns it counts, a payout for its commitment, the close for both. The answers, the rent and the
-  other pieces go on, since an unanswered challenge costs the bond and a payout owed is the customer's. A read that
-  fails is its piece's too, tried again next step, the others stepping on. Nothing is credited or committed across a
-  stop. The calls go on only as far as the next rule lets them.
+  chain would refuse, or one it refused by name to the end of two windows that the bank's own check passes, a slashed
+  bond. `/status` lists each (`stopped`), it holds until a restart, and what waits on it waits by the book, not by the
+  link: a commitment for the returns it counts, a payout for its commitment, the close for both. The answers, the rent
+  and the other pieces go on, since an unanswered challenge costs the bond and a payout owed is the customer's. A read
+  that fails is its piece's too, tried again next step, the others stepping on. Nothing is credited or committed across
+  a stop. The calls go on only as far as the next rule lets them.
 - **A period closes only once its deposits are read.** The chain fixes a deposit's due period (PG047: p's commitment
   counts every deposit final before p starts), and an account's entries chain, so nothing can be credited behind them
   later. So the book moves into period p + 1 only once the deposits were read from a vault proven at a block at or after
@@ -137,17 +137,24 @@ above, which run only on the primary.
 - **A refusal is a node's word; the stop is the bank's.** An answer to a send is one node's, not a proof. A refusal
   (any answer but taken or a duplicate) is counted and warned of, and the same bytes go again to the window's end. A
   refusal that names the record itself, pp-ledger's `E_TX_INVALID` (22: that node never admits these bytes, at any
-  state, so also when its library is older than the bank's) or `E_TX_REFUSED` (23: the chain's rules refuse it at that
-  node's state), is kept as the record's last answer, in memory; any other answer replaces it. Once a final read shows
-  the record dead, its piece builds the next one as always, and the build's own check, against the newer proven state,
-  judges: if it refuses, the piece goes by that check as before (a stop, a wait or an alarm, with the bank's reason: the
-  fee, the rent, a program's check). If it passes while the last answer named the record, the bank and the chain
-  disagree, and the piece stops with the node's reason instead of sending it; the record stays journaled and goes once a
-  restart lifts the stop. The answers and the rent never stop (an unanswered challenge costs the bond): for them the
-  disagreement is an alarm, and the next one is sent. A window not open yet, an unnamed refusal (a node before pp-ledger
-  lib-v7.6.0 answers `E_SERVER_ERROR`) or no answer leave the record to be built again. So one reply never stops a
-  piece: a relay could only hold a record back to its window's end, as it can already by not forwarding it. The setup's
-  records go the same way.
+  state, so also when its library is older than the bank's or its clock says the window ended) or `E_TX_REFUSED` (23:
+  the chain's rules refuse it at that node's state), is kept as the record's last answer, in memory; any other answer,
+  or a send with no answer, clears it. Once a final read shows the record dead, its piece builds the next one as always,
+  and the build's own check, against the newer proven state, judges: if it refuses, the piece goes by that check as
+  before (a stop, a wait or an alarm, with the bank's reason: the fee, the rent, a program's check). If it passes while
+  the last answer named the record, the bank and the chain disagree. The first time, that is an alarm on `/status` with
+  the node's reason, and the new record is sent; if it too ends dead, refused by name, and the check passes it again,
+  its piece stops with the node's reason, the record journaled and sent once a restart lifts the stop. So a disagreement
+  that lasts costs one more window, in which nothing is paid, and one that passes never stops a piece: a node whose
+  clock runs a few seconds ahead of the bank's, so that a record's last send gets 22 for a window that has just ended,
+  or a state that changed between the node's answer and the bank's read (the fee paid in, a rewind above finality). A
+  host whose clock is far off stops it, with a reason that names the window. The answers and the rent never stop (an
+  unanswered challenge costs the bond): each disagreement is an alarm from the first, in the challenge alarms or the
+  rent alarms on `/status`, with the node's reason, and the next one is sent. A window not open yet, an unnamed refusal
+  (a node before pp-ledger lib-v7.6.0 answers `E_SERVER_ERROR`) or no answer leave the record to be built again. A node
+  that names a record refused through two windows does stop its piece until a restart, which holding a record back never
+  could: the bank's node is the operator's choice, and the stop carries that node's reason. The setup's records go the
+  same way.
 - **Settled on final reads.** A read is proven at the newest block, which a rewind above finality may still undo, and
   a settled record is settled for good (the book refuses to build its id again). So what a read shows of a record or
   a withdrawal (in a block, dead, held by the vault) is journaled only once the read's block is final and still the
