@@ -12,6 +12,7 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <chrono>
 #include <cstdint>
 #include <map>
@@ -38,8 +39,15 @@ struct Relay {
   bool keeps{false};
   std::map<uint32_t, std::string> kept;
   std::set<uint32_t> replays;
-  /** The certificate `STATUS` shows in place of the chain's. */
+  /** The certificate `STATUS` shows in place of the chain's; or none at all. */
   std::optional<ledger::Ledger::Record> showsCertificate;
+  bool hidesCertificate{false};
+  /** The generation tip `STATUS` shows in place of the chain's. */
+  std::optional<Client::SignedTip> showsGenerationTip;
+  /** The signed tip `STATUS` shows in place of the chain's. */
+  std::optional<Client::SignedTip> showsTip;
+  /** Serves authority proofs without their beacon certificates: as if no block committed one. */
+  bool leavesOutCertificates{false};
 };
 
 /** The chain's transport with a relay's say put in between. */
@@ -62,6 +70,9 @@ public:
     if (relay_.keeps) {
       relay_.kept[request.value().type] = reply.value();
     }
+    if (request.value().type == Client::T_REQ_AUTHORITY_PROOF && relay_.leavesOutCertificates) {
+      return withoutCertificates(reply.value());
+    }
     if (request.value().type == Client::T_REQ_BLOCK_GET) {
       ++relay_.blockReads;
       if (relay_.dropsARecord) {
@@ -69,7 +80,8 @@ public:
       }
     }
     if (request.value().type != Client::T_REQ_STATUS ||
-        (!relay_.callsTheTipFinal && !relay_.callsNothingFinal && !relay_.showsCertificate)) {
+        (!relay_.callsTheTipFinal && !relay_.callsNothingFinal && !relay_.showsCertificate &&
+         !relay_.hidesCertificate && !relay_.showsGenerationTip && !relay_.showsTip)) {
       return reply;
     }
     auto response = ledger::utl::binaryUnpack<Client::Response>(reply.value());
@@ -82,14 +94,35 @@ public:
     if (relay_.callsTheTipFinal || relay_.callsNothingFinal) {
       state.finalizedHeight = relay_.callsTheTipFinal ? state.signedTip->height : 0;
     }
-    if (relay_.showsCertificate) {
+    if (relay_.showsCertificate || relay_.hidesCertificate) {
       state.certificate = relay_.showsCertificate;
+    }
+    if (relay_.showsGenerationTip) {
+      state.generationTip = relay_.showsGenerationTip;
+    }
+    if (relay_.showsTip) {
+      state.signedTip = relay_.showsTip;
     }
     response.value().payload = ledger::utl::binaryPack(state.ltsToMeta());
     return ledger::utl::binaryPack(response.value());
   }
 
 private:
+  static std::string withoutCertificates(const std::string& reply) {
+    auto response = ledger::utl::binaryUnpack<Client::Response>(reply);
+    EXPECT_TRUE(response);
+    auto proof = ledger::utl::binaryUnpack<Client::AuthorityProof>(response.value().payload);
+    EXPECT_TRUE(proof);
+    auto& steps = proof.value().steps;
+    steps.erase(std::remove_if(steps.begin(), steps.end(),
+                               [](const Client::AuthorityStep& step) {
+                                 return step.record.type == ledger::Ledger::T_BEACON_CERT;
+                               }),
+                steps.end());
+    response.value().payload = ledger::utl::binaryPack(proof.value());
+    return ledger::utl::binaryPack(response.value());
+  }
+
   static std::string withoutARecord(const std::string& reply) {
     auto response = ledger::utl::binaryUnpack<Client::Response>(reply);
     EXPECT_TRUE(response);
@@ -147,6 +180,25 @@ protected:
       ASSERT_TRUE(client.submitTransaction(record.value(), std::chrono::seconds(5)));
       ASSERT_TRUE(chain->step());
     }
+  }
+
+  /**
+   * From now on the relay shows the newest block's tip signed by generation 1's key, under a proof that leaves every
+   * certificate out: generation 1 going on as if no block committed a later one.
+   */
+  void leaveTheRotationOut() {
+    auto state = client.fetchBeaconState();
+    ASSERT_TRUE(state && state.value().signedTip);
+    auto old = chain->signTip(chain->beaconKeys().front(), state.value().signedTip->height);
+    ASSERT_TRUE(old) << old.error().message;
+    relay.showsTip = old.value();
+    relay.leavesOutCertificates = true;
+    relay.hidesCertificate = true;
+  }
+
+  /** The read waits for generation 2: failed, never a stop. */
+  static bool waitsForGeneration2(const chain::Roe<chain::ChainStatus>& status) {
+    return !status && status.error().message.rfind("waiting: beacon generation 2", 0) == 0;
   }
 
   ledger::Ledger::ChainNode block(uint64_t height) {
@@ -225,6 +277,29 @@ TEST_F(ClientChainViewTest, ACertificateAboveTheGenerationInForceThatDoesNotChec
   EXPECT_TRUE(status.value().stop.empty()) << status.value().stop;
 }
 
+TEST_F(ClientChainViewTest, TheGenerationOfACheckedTipNeverFalls) {
+  open(3'600);
+  blocks(3);
+  auto v = view();
+  ASSERT_TRUE(v.status());
+  auto rotated = chain->rotateBeacon(); // seen on chain only
+  ASSERT_TRUE(rotated) << rotated.error().message;
+  blocks(1);
+  auto status = v.status();
+  ASSERT_TRUE(status) << status.error().message;
+  const uint64_t checked = status.value().tip;
+  blocks(1);
+  leaveTheRotationOut();
+  status = v.status();
+  EXPECT_TRUE(waitsForGeneration2(status))
+      << (status ? "taken: tip " + std::to_string(status.value().tip) : status.error().message);
+
+  relay = Relay{}; // the relay caught up
+  status = v.status();
+  ASSERT_TRUE(status) << status.error().message;
+  EXPECT_GT(status.value().tip, checked);
+}
+
 TEST_F(ClientChainViewTest, ATakeoverWithACutoverIsAStop) {
   open(3'600);
   blocks(3);
@@ -235,6 +310,129 @@ TEST_F(ClientChainViewTest, ATakeoverWithACutoverIsAStop) {
   auto status = v.status();
   ASSERT_TRUE(status) << status.error().message;
   EXPECT_NE(status.value().stop.find("a takeover under way"), std::string::npos) << status.value().stop;
+}
+
+// B038 (DESIGN § 2, "A rotation the bank has seen bounds the old generation"): a rotation's certificate shown out of
+// band, and a tip the next generation signed, hold back the old generation's tips at and above that tip: a wait, held
+// in the view whatever the relay shows next, until a block commits that generation.
+class HeldRotationTest : public ClientChainViewTest {
+protected:
+  ledger::TestChain::NextBeacon next;
+  uint64_t bound{0};
+
+  /** Generation 2 certified out of band, and its tip at the tip now: shown once. */
+  void showTheRotation(chain::ClientChainView& v) {
+    auto status = v.status();
+    ASSERT_TRUE(status) << status.error().message;
+    bound = status.value().tip;
+    auto certified = chain->certifyNextBeacon();
+    ASSERT_TRUE(certified) << certified.error().message;
+    next = certified.value();
+    auto tip = chain->signTip(next.key, bound);
+    ASSERT_TRUE(tip) << tip.error().message;
+    relay.showsCertificate = next.certificate;
+    relay.showsGenerationTip = tip.value();
+  }
+
+  static bool waits(const chain::Roe<chain::ChainStatus>& status) {
+    return !status && status.error().message.rfind("waiting: beacon generation 2", 0) == 0;
+  }
+};
+
+TEST_F(HeldRotationTest, TheOldGenerationWaitsAtTheNextOnesTipEvenOnceTheRelayLeavesBothOut) {
+  open(3'600);
+  blocks(3);
+  auto v = view();
+  showTheRotation(v);
+  blocks(1); // generation 1 signs on, above the tip generation 2 signed
+  auto status = v.status();
+  EXPECT_TRUE(waits(status)) << (status ? status.value().stop : status.error().message);
+  EXPECT_TRUE(!status || status.value().stop.empty()) << "a wait, never a stop";
+
+  relay.showsCertificate.reset();
+  relay.hidesCertificate = true;
+  relay.showsGenerationTip.reset();
+  blocks(1);
+  status = v.status();
+  EXPECT_TRUE(waits(status)) << (status ? "no wait: tip " + std::to_string(status.value().tip)
+                                        : status.error().message);
+}
+
+TEST_F(HeldRotationTest, ABlockCommittingTheGenerationEndsTheWait) {
+  open(3'600);
+  blocks(3);
+  auto v = view();
+  showTheRotation(v);
+  blocks(1);
+  EXPECT_TRUE(waits(v.status()));
+  relay.showsCertificate.reset();
+  relay.showsGenerationTip.reset();
+  auto rotated = chain->rotateBeacon(); // generation 2 committed (another key than the one shown: the chain's word)
+  ASSERT_TRUE(rotated) << rotated.error().message;
+  blocks(1);
+  auto status = v.status();
+  ASSERT_TRUE(status) << status.error().message;
+  EXPECT_TRUE(status.value().stop.empty()) << status.value().stop;
+  EXPECT_GT(status.value().tip, rotated.value().block.index);
+}
+
+TEST_F(HeldRotationTest, OnceTheCommitEndsTheWaitTheGenerationNeverFalls) {
+  open(3'600);
+  blocks(3);
+  auto v = view();
+  showTheRotation(v);
+  blocks(1);
+  EXPECT_TRUE(waits(v.status()));
+  relay.showsCertificate.reset();
+  relay.showsGenerationTip.reset();
+  auto rotated = chain->rotateBeacon();
+  ASSERT_TRUE(rotated) << rotated.error().message;
+  blocks(1);
+  ASSERT_TRUE(v.status()); // the held pair drops here
+  blocks(1);
+  leaveTheRotationOut(); // above the bank's final block: nothing final yet
+  auto status = v.status();
+  EXPECT_TRUE(waits(status)) << (status ? "taken: tip " + std::to_string(status.value().tip) : status.error().message);
+}
+
+TEST_F(HeldRotationTest, ATipOfAnotherGenerationIsSkippedOneOfTheHeldThatDoesNotCheckFails) {
+  open(3'600);
+  blocks(3);
+  auto v = view();
+  showTheRotation(v);
+  auto ownTip = chain->signTip(chain->beaconKeys().front(), bound); // generation 1's: the relay holds no certificate
+  ASSERT_TRUE(ownTip) << ownTip.error().message;
+  relay.showsGenerationTip = ownTip.value();
+  blocks(1);
+  auto status = v.status();
+  ASSERT_TRUE(status) << status.error().message; // no tip of generation 2 taken: nothing bounds generation 1
+  EXPECT_TRUE(status.value().stop.empty()) << status.value().stop;
+
+  ledger::TestChain::BeaconKey wrong = chain->beaconKeys().front(); // generation 2's number, generation 1's key
+  wrong.generation = 2;
+  auto forged = chain->signTip(wrong, bound);
+  ASSERT_TRUE(forged) << forged.error().message;
+  relay.showsGenerationTip = forged.value();
+  status = v.status();
+  ASSERT_FALSE(status);
+  EXPECT_NE(status.error().message.find("generation tip"), std::string::npos) << status.error().message;
+}
+
+TEST_F(HeldRotationTest, ATakeoverAtTheHeldGenerationReplacesTheRotationAndIsAStop) {
+  open(3'600);
+  blocks(3);
+  auto v = view();
+  showTheRotation(v);
+  blocks(1);
+  EXPECT_TRUE(waits(v.status()));
+  auto takeover = chain->certifyNextBeacon(2); // generation 2 again, with a cutover (B039)
+  ASSERT_TRUE(takeover) << takeover.error().message;
+  relay.showsCertificate = takeover.value().certificate;
+  relay.showsGenerationTip.reset();
+  auto status = v.status();
+  ASSERT_TRUE(status) << status.error().message;
+  EXPECT_NE(status.value().stop.find("a takeover under way: beacon generation 2"), std::string::npos)
+      << status.value().stop;
 }
 
 TEST_F(ClientChainViewTest, ARelayThatCallsNothingFinalHoldsNothingBack) {
