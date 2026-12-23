@@ -329,14 +329,22 @@ Roe<SetupRead> Setup::read(const SetupPlan& plan, int64_t nowS) {
   if (!rules) {
     return RoeErrorBase("the chain's config: " + rules.error().message);
   }
-  // Programs are off on a network until its config switches them on: a record would only be refused.
-  for (const auto& c : rules.value().configs) {
+  // Programs are off on a network until its config switches them on: a record would only be refused. Off in a config
+  // pending, or in force with none pending: a stop; off in force, on in a config pending: it waits for that one.
+  const auto& configs = rules.value().configs;
+  for (size_t i = configs.size(); i-- > 0;) {
     for (const uint64_t program : {BuiltIn::SERIES, BuiltIn::VAULT, BuiltIn::BOND}) {
-      if (!c.programs.isEnabled(program) || c.programs.isClosed(program)) {
-        out.stop =
-            "programs are not on this network, or take no new accounts (program " + std::to_string(program) + ")";
-        return out;
+      if (configs[i].programs.isEnabled(program) && !configs[i].programs.isClosed(program)) {
+        continue;
       }
+      const std::string off =
+          "programs are not on this network, or take no new accounts (program " + std::to_string(program) + ")";
+      if (i == 0 && configs.size() > 1) {
+        out.waits = "the setup waits for the config pending: " + off + " in the one in force";
+      } else {
+        out.stop = off;
+      }
+      return out;
     }
   }
 
@@ -494,10 +502,10 @@ Roe<SetupRead> Setup::read(const SetupPlan& plan, int64_t nowS) {
     make.spec.amount = make.spec.held + rent.value();
     const ledger::program::Now now{out.at.height, status.value().slot,
                                    config.genesisTime + static_cast<int64_t>(status.value().slot * slotDuration), 0};
-    for (const auto& c : rules.value().configs) {
-      if (const std::string fault = newAccountFault(c, make.spec); !fault.empty()) {
-        out.stop = what + ": the chain would refuse it: " + fault;
-        return out;
+    // What each config, in force and pending, says of it: empty when it takes it.
+    const auto faultUnder = [&](const ledger::BlockChainConfig& c) -> std::string {
+      if (std::string fault = newAccountFault(c, make.spec); !fault.empty()) {
+        return fault;
       }
       const ledger::program::Network net = networkOf(c);
       const auto readAccount = [&](uint64_t id) -> ledger::program::Roe<ledger::program::AccountView> {
@@ -535,10 +543,21 @@ Roe<SetupRead> Setup::read(const SetupPlan& plan, int64_t nowS) {
       } else {
         allowed = bond::Program{}.checkCreate(creation);
       }
-      if (!allowed) {
-        out.stop = what + ": the chain would refuse it: " + allowed.error().message;
-        return out;
+      return allowed ? std::string() : allowed.error().message;
+    };
+    // A config pending refusing it, or the one in force with none pending: from the config alone, a stop. The one in
+    // force refusing what a config pending takes (the programs switched on, say): it waits for that one.
+    for (size_t i = configs.size(); i-- > 0;) {
+      const std::string fault = faultUnder(configs[i]);
+      if (fault.empty()) {
+        continue;
       }
+      if (i == 0 && configs.size() > 1) {
+        out.waits = what + " waits for the config pending: the one in force refuses it (" + fault + ")";
+      } else {
+        out.stop = what + ": the chain would refuse it: " + fault;
+      }
+      return out;
     }
     auto built = buildCreate(rules.value(), genesisHash_, signer_, make.spec, nowS);
     if (!built) {

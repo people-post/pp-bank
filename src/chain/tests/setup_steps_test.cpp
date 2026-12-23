@@ -351,6 +351,27 @@ TEST_F(SetupStepsTest, ProgramsOffOnTheNetworkAreAStopNotARecordRefusedForEver) 
   EXPECT_TRUE(view.sent.empty());
 }
 
+// Switched on by an update not in force yet (its epoch has come by the clock, no block in it yet): a wait, not a stop.
+// Switched off by one pending: a stop, as the update will refuse it.
+TEST_F(SetupStepsTest, ProgramsOnInAPendingConfigAreAWaitOffInOneAStop) {
+  ledger::BlockChainConfig on = view.chainConfig.inForce;
+  view.chainConfig.inForce.programs.enabled.clear();
+  view.chainConfig.pending = ledger::PendingChainConfig{9, on};
+  ChainSetup setup(view, terms, signer, chain.at(0).hash);
+  SetupRead read = step(setup);
+  EXPECT_TRUE(read.stop.empty()) << read.stop;
+  EXPECT_EQ(read.waits,
+            "the setup waits for the config pending: programs are not on this network, or take no new "
+            "accounts (program 65537) in the one in force");
+  EXPECT_TRUE(view.sent.empty());
+
+  view.chainConfig.pending->config.programs.enabled.clear();
+  view.chainConfig.inForce = on;
+  read = step(setup);
+  EXPECT_NE(read.stop.find("programs are not on this network"), std::string::npos) << read.stop;
+  EXPECT_TRUE(view.sent.empty());
+}
+
 TEST_F(SetupStepsTest, TheSeriesMadeStaysTheBanksWhenTheNetworksBoundsChange) {
   // Made with the late fee the network's least then (100); the network's least rises to 200 before the next run.
   view.state.tip = SLOT + 10;
