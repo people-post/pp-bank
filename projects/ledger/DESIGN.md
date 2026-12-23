@@ -325,6 +325,12 @@ What first use must not find open:
 15. **Closing**: the final commitment, the release delay and the check window with no challenge open, then drain,
     `pay` and `refund` of what is still owed, then the bond's release, all from the command line, each step refused
     until the chain allows it.
+16. **A `holds` challenge of an account since emptied, or moved off its key**: answered from the leaf itself, never a
+    later statement. The bond opens one only for a statement and a target the series both still keeps, so the target is
+    less than `kept` periods past the statement's; the leaf was last changed at or after the statement, and the book
+    keeps an emptied or retired leaf in the trees through its last change plus `kept`, at 0 with its `debited`. So the
+    leaf is in the target's tree, and the `Later` form (a later statement naming an earlier key at 0) is never needed;
+    the closed periods are kept to the series' most (1024).
 
 ## 4. Tests
 
