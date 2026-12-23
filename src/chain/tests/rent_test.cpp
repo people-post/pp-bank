@@ -143,6 +143,33 @@ TEST_F(RentTest, AnAccountShortIsToppedUpToTheWholeWeeksOnceThenSettled) {
   EXPECT_TRUE(Rent::plan(bank->book()).pending.empty());
 }
 
+// From review: a rent rise after a top-up landed, its target slot the same, is a new top-up; with the account and the
+// target alone it was the included one's id, refused by the book every step.
+TEST_F(RentTest, ARentRiseWithTheSameTargetIsANewTopUp) {
+  balanceOf(SERIES, 0);
+  RentRead read = step();
+  ASSERT_EQ(read.built.size(), 1u);
+  const uint64_t target = read.built.front().through;
+  const auto first = transferIn(view.sent.front());
+  balanceOf(SERIES, static_cast<int64_t>(first.amount));
+  view.accounts[SERIES].slot = SLOT + 1;
+  read = step();
+  ASSERT_EQ(read.settle.size(), 1u);
+  EXPECT_EQ(read.settle.front().outcome, SettledEffect::Outcome::Included);
+
+  // The rent doubles; what the series needs, and so the target, stays.
+  view.chainConfig.inForce.minFeeCoefficients = {2, 2, 2};
+  view.accounts[SERIES].slot = SLOT + 2;
+  const size_t sent = view.sent.size();
+  read = step();
+  ASSERT_EQ(read.built.size(), 1u) << "topped up again";
+  EXPECT_EQ(read.built.front().through, target);
+  ASSERT_EQ(view.sent.size(), sent + 1);
+  const auto second = transferIn(view.sent.back());
+  EXPECT_NE(second.idempotentId, first.idempotentId) << "not the landed one's id, which the chain holds";
+  EXPECT_EQ(Rent::plan(bank->book()).pending.size(), 1u);
+}
+
 TEST_F(RentTest, ATopUpDeadPastItsWindowIsBuiltAgain) {
   balanceOf(BOND, 50'000); // its stake alone: nothing above `held` pays rent
   ASSERT_EQ(step().built.size(), 1u);
@@ -172,7 +199,9 @@ TEST_F(RentTest, ALedgerAccountShortIsAnAlarmNotARecord) {
 }
 
 TEST_F(RentTest, ARentObjectNamesItsAccount) {
-  EXPECT_EQ(rentAccountOf(rentObject(SERIES, 1234)), SERIES);
+  EXPECT_EQ(rentAccountOf(rentObject(SERIES, 1234, 500)), SERIES);
+  EXPECT_NE(rentObject(SERIES, 1234, 500), rentObject(SERIES, 1234, 501)) << "the read's slot named";
+  EXPECT_EQ(rentAccountOf(objectOf(SERIES) + objectOf(1234)), SERIES) << "one journaled before, account and slot";
   EXPECT_FALSE(rentAccountOf(objectOf(SERIES)));
 }
 

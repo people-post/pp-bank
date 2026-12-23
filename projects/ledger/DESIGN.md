@@ -144,9 +144,13 @@ above, which run only on the primary.
 - **A record's id, window and fee, exactly.** The id is the engine's `recordId`: the first 8 bytes, big-endian, of
   SHA-256 over `pp-bank/record-id/v1`, the kind's byte (1 commit, 2 return, 3 payout, 4 answer, 5 rent, 6 setup, 7
   pay, 8 close, 9 release, 10 refund) and the object as the engine's `Records.h` gives it for the kind (the period;
-  the deposit's number; the debit; the challenge's account; the account and the period; the account made; the vault's
-  payout number; the vault; the bond; the deposit's number), never 0. The window opens a minute before the bank's
-  clock and lasts an hour, or the network's `maxValidationTimespanSeconds` when that is shorter: one not in a block by
+  the deposit's number; the debit; the challenge's account; for rent the account, the slot it pays through and the
+  slot of the read that built it; the account made; the vault's payout number; the vault; the bond; the deposit's
+  number), never 0. A rent top-up names its read's slot because no two of an account's share one: one is built only
+  with none pending, at a read after the one before it landed or died. So a rent rise that keeps the same target is a
+  new record, not an included id; the amount could repeat and is not named. A rent object journaled before, the
+  account and the slot alone, is still read. The window opens a minute before the bank's clock and lasts an hour, or
+  the network's `maxValidationTimespanSeconds` when that is shorter: one not in a block by
   then is dead and built again, and the series' period and deadline must hold finality twice and a window (the setup
   checks it), so the network's day would ask days of them; the fee is what a node asks of a program call (pp-ledger's
   ProgramTxHandler): the size fee (`calculateSizeFee`) on its arguments, the effects the node fills in when it runs it
@@ -491,9 +495,6 @@ One branch and one PR, a commit per step, draft until the end-to-end passes:
   - A record the chain refuses (`Sent::Refused`) is counted and warned of, sent again to its window's end, dead, and
     built again, without end: "refused is a stop" holds when a record is built, not when it is sent. Follow-up: a
     refusal that names the record itself (not a transport or a busy relay) stops its piece with the chain's reason.
-  - A rent top-up's id is its account and target slot, so a rent rise with the same target is refused by the book as an
-    included id every step, and the rent alarms go stale. Follow-up: the top-up's object names its amount too (a new
-    object for that kind; the ids already journaled keep theirs).
   - Bounds are checked at setup only: `ledger.rent_weeks` in the running link, the period, slot and deadline numbers,
     and a found bond's `held` against `setup.stake`. Follow-up: the link checks the same bounds when it starts, a stop
     naming the setting.

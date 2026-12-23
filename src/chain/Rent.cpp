@@ -110,12 +110,12 @@ struct Held {
 
 } // namespace
 
-std::string rentObject(uint64_t account, uint64_t through) {
-  return engine::objectOf(account) + engine::objectOf(through);
+std::string rentObject(uint64_t account, uint64_t through, uint64_t readSlot) {
+  return engine::objectOf(account) + engine::objectOf(through) + engine::objectOf(readSlot);
 }
 
 std::optional<uint64_t> rentAccountOf(std::string_view object) {
-  if (object.size() != 16) {
+  if (object.size() != 16 && object.size() != 24) {
     return std::nullopt;
   }
   return engine::numberOf(object.substr(0, 8));
@@ -254,7 +254,8 @@ Roe<RentRead> Rent::read(const RentPlan& plan, int64_t nowS) {
       continue;
     }
     const uint64_t amount = needsTarget - balance;
-    auto built = buildTransfer(rules.value(), genesisHash_, signer_, rentObject(h.id, target), h.id, amount, nowS);
+    auto built =
+        buildTransfer(rules.value(), genesisHash_, signer_, rentObject(h.id, target, slot), h.id, amount, nowS);
     if (!built) {
       return RoeErrorBase(what + "'s rent: " + built.error().message);
     }
@@ -265,7 +266,7 @@ Roe<RentRead> Rent::read(const RentPlan& plan, int64_t nowS) {
       continue;
     }
     spent += amount;
-    out.built.push_back(BuiltRent{h.id, target, std::move(built.value())});
+    out.built.push_back(BuiltRent{h.id, target, slot, std::move(built.value())});
   }
   if (out.ledgerBalance < weeksOfAll) {
     out.alarms.push_back("ledger account " + std::to_string(signer_.account) + " holds " +
@@ -285,8 +286,8 @@ Roe<std::vector<engine::RecordEffect>> Rent::apply(engine::Bank& bank, const Ren
     }
   }
   for (const BuiltRent& b : read.built) {
-    auto journaled =
-        bank.recordBuilt(RecordKind::Rent, rentObject(b.account, b.through), b.record.bytes, b.record.untilSec);
+    auto journaled = bank.recordBuilt(RecordKind::Rent, rentObject(b.account, b.through, b.readSlot), b.record.bytes,
+                                      b.record.untilSec);
     if (!journaled) {
       return RoeErrorBase("account " + std::to_string(b.account) + "'s rent: " + journaled.error().message);
     }
