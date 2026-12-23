@@ -69,9 +69,11 @@ above, which run only on the primary.
   on once that block is in. Both drop once a tip of the held generation checks (a block commits it); from there the
   generation of a checked tip never falls, the chain's own bound for a node (a committing block can't be rewound, bp2a)
   kept in memory: a tip of a lower generation (a relay still syncing, or one that leaves the committing block out of its
-  proof) is the same `waiting:` read. That covers a rotation the bank only ever saw on chain as well. A certificate with
-  a cutover stays a stop (a takeover under way), as today. Memory only: a restart forgets both, and the highest
-  generation checked, until the relay shows them again.
+  proof) is the same `waiting:` read. That covers a rotation the bank only ever saw on chain as well. It is judged on
+  the tip `STATUS` shows before anything is read under it, after an equivocation's stop: a certificate shown beside it
+  is not weighed, so a committed takeover's, from a relay restored from before the commit, is no stop (a stop holds
+  until a restart). A certificate with a cutover stays a stop (a takeover under way), as today. Memory only: a restart
+  forgets both, and the highest generation checked, until the relay shows them again.
 - **Final by the chain's rule, under the checked tip** (pp-ledger PROGRAMS § 9.3, FN007, FN009). A block is final to the
   bank when its `finalAt` (in its header, so under the signed tip's hash) is at or before the start of the checked
   signed tip's slot (`genesisTime + slot × slotDuration` by the trail's config; slot timing is fixed at genesis). Never
