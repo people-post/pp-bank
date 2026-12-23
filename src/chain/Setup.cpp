@@ -364,7 +364,8 @@ Roe<SetupRead> Setup::read(const SetupPlan& plan, int64_t nowS) {
     return out;
   }
 
-  // The three as the chain has them, each read once; the read's block is the newest of their proofs.
+  // The three as the chain has them, each read once; the read's block is the newest of their proofs, each at the checked
+  // tip (a proof below it is refused), so its slot is the tip's.
   const std::array<std::pair<uint64_t, uint64_t>, 3> ids{std::pair{terms_.series, uint64_t{BuiltIn::SERIES}},
                                                          std::pair{terms_.vault, uint64_t{BuiltIn::VAULT}},
                                                          std::pair{terms_.bond, uint64_t{BuiltIn::BOND}}};

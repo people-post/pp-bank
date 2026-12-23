@@ -1,5 +1,5 @@
 // `ClientChainView` on pp-ledger's test chain (projects/ledger DESIGN § 2, "Proven reads for money"): what is final is
-// the chain's own rule under the checked tip, the relay's word only a hint that can lower it; and what linking the
+// the chain's own rule under the checked tip, the relay's word only where to look first; and what linking the
 // blocks under the tip costs, at a start and a step on.
 
 #include "bank/chain/ClientChainView.h"
@@ -14,7 +14,9 @@
 
 #include <chrono>
 #include <cstdint>
+#include <map>
 #include <memory>
+#include <set>
 #include <string>
 
 using namespace pp;
@@ -23,12 +25,18 @@ using ledger::Client;
 
 namespace {
 
-/** What the relay between the view and the chain does: counts the blocks read; may call its tip final. */
+/** What the relay between the view and the chain does: counts the blocks read; may call its tip final, or replay. */
 struct Relay {
   uint64_t blockReads{0};
   bool callsTheTipFinal{false};
+  /** Says no block is final. */
+  bool callsNothingFinal{false};
   /** Serves every block with its records but the first. */
   bool dropsARecord{false};
+  /** The last reply of each request type while `keeps`, and the types answered with it instead of the chain's now. */
+  bool keeps{false};
+  std::map<uint32_t, std::string> kept;
+  std::set<uint32_t> replays;
 };
 
 /** The chain's transport with a relay's say put in between. */
@@ -41,9 +49,15 @@ public:
 
   Roe<std::string> roundTrip(const std::string& requestBody, std::chrono::milliseconds timeout) override {
     auto request = ledger::utl::binaryUnpack<Client::Request>(requestBody);
+    if (request && relay_.replays.count(request.value().type) > 0) {
+      return relay_.kept.at(request.value().type);
+    }
     auto reply = chain_->roundTrip(requestBody, timeout);
     if (!request || !reply) {
       return reply;
+    }
+    if (relay_.keeps) {
+      relay_.kept[request.value().type] = reply.value();
     }
     if (request.value().type == Client::T_REQ_BLOCK_GET) {
       ++relay_.blockReads;
@@ -51,7 +65,7 @@ public:
         return withoutARecord(reply.value());
       }
     }
-    if (request.value().type != Client::T_REQ_STATUS || !relay_.callsTheTipFinal) {
+    if (request.value().type != Client::T_REQ_STATUS || (!relay_.callsTheTipFinal && !relay_.callsNothingFinal)) {
       return reply;
     }
     auto response = ledger::utl::binaryUnpack<Client::Response>(reply.value());
@@ -61,7 +75,7 @@ public:
     Client::BeaconState state;
     EXPECT_TRUE(state.ltsFromMeta(meta.value()));
     EXPECT_TRUE(state.signedTip);
-    state.finalizedHeight = state.signedTip->height;
+    state.finalizedHeight = relay_.callsTheTipFinal ? state.signedTip->height : 0;
     response.value().payload = ledger::utl::binaryPack(state.ltsToMeta());
     return ledger::utl::binaryPack(response.value());
   }
@@ -157,6 +171,143 @@ TEST_F(ClientChainViewTest, ARelayThatCallsItsTipFinalMakesNothingFinalEarly) {
   ASSERT_TRUE(status) << status.error().message;
   EXPECT_EQ(status.value().finalized, tip);
   EXPECT_EQ(status.value().finalizedSlot, block(tip).block.slot);
+}
+
+TEST_F(ClientChainViewTest, ARelayThatCallsNothingFinalHoldsNothingBack) {
+  open(3'600);
+  blocks(3);
+  ASSERT_TRUE(chain->finalize());
+  blocks(2);
+  auto honest = view();
+  auto truth = honest.status();
+  ASSERT_TRUE(truth) << truth.error().message;
+  ASSERT_GE(truth.value().finalized, 3u);
+
+  relay.callsNothingFinal = true;
+  relay.blockReads = 0;
+  auto lied = view();
+  auto status = lied.status();
+  ASSERT_TRUE(status) << status.error().message;
+  EXPECT_EQ(status.value().finalized, truth.value().finalized) << "up from 0 in doubling steps";
+  EXPECT_EQ(status.value().finalizedSlot, truth.value().finalizedSlot);
+  EXPECT_EQ(status.value().relayFinalized, 0u) << "the relay's word, shown beside";
+
+  // Its tips move on and it still says nothing: each tip, the bank finds the chain's own and shows the relay's low.
+  for (int round = 0; round < 3; ++round) {
+    blocks(3);
+    ASSERT_TRUE(chain->finalize());
+    blocks(2);
+    relay.callsNothingFinal = false;
+    auto fresh = view().status();
+    ASSERT_TRUE(fresh) << fresh.error().message;
+    relay.callsNothingFinal = true;
+    status = lied.status();
+    ASSERT_TRUE(status) << status.error().message;
+    EXPECT_GT(status.value().finalized, truth.value().finalized);
+    EXPECT_EQ(status.value().finalized, fresh.value().finalized);
+    EXPECT_LT(status.value().relayFinalized, status.value().finalized);
+    truth = fresh;
+  }
+}
+
+TEST_F(ClientChainViewTest, TheFinalBlockNeverFallsUnderAnOlderTip) {
+  open(3'600);
+  blocks(2);
+  relay.keeps = true;
+  auto v = view();
+  auto below = v.status(); // a tip the final block will pass
+  ASSERT_TRUE(below) << below.error().message;
+  const std::string belowReply = relay.kept.at(Client::T_REQ_STATUS);
+  blocks(1);
+  auto at = v.status(); // a tip that will be the final block
+  ASSERT_TRUE(at) << at.error().message;
+  const std::string atReply = relay.kept.at(Client::T_REQ_STATUS);
+  relay.keeps = false;
+  ASSERT_TRUE(chain->finalize());
+  blocks(2);
+  auto now = v.status();
+  ASSERT_TRUE(now) << now.error().message;
+  ASSERT_EQ(now.value().finalized, at.value().tip);
+  ASSERT_LT(at.value().finalized, now.value().finalized) << "under its own tip, that block was not final";
+
+  // The older tip it is the top of: signed and true, and its slot before the block's finalAt. The final block stays.
+  relay.kept[Client::T_REQ_STATUS] = atReply;
+  relay.replays.insert(Client::T_REQ_STATUS);
+  auto older = v.status();
+  ASSERT_TRUE(older) << older.error().message;
+  EXPECT_EQ(older.value().tip, at.value().tip);
+  EXPECT_EQ(older.value().finalized, now.value().finalized);
+  EXPECT_EQ(older.value().finalizedSlot, now.value().finalizedSlot);
+
+  // A tip below it: stale, ask again; the tip the bank holds stays the last one checked.
+  relay.kept[Client::T_REQ_STATUS] = belowReply;
+  auto stale = v.status();
+  ASSERT_FALSE(stale);
+  EXPECT_NE(stale.error().message.find("a stale tip, ask again"), std::string::npos) << stale.error().message;
+  relay.replays.clear();
+  auto back = v.status();
+  ASSERT_TRUE(back) << back.error().message;
+  EXPECT_EQ(back.value().finalized, now.value().finalized);
+}
+
+TEST_F(ClientChainViewTest, TheFinalBlockIsFoundOncePerTip) {
+  open(3'600);
+  blocks(3);
+  ASSERT_TRUE(chain->finalize());
+  blocks(2);
+  auto v = view();
+  auto first = v.status();
+  ASSERT_TRUE(first) << first.error().message;
+  relay.blockReads = 0;
+  for (int i = 0; i < 3; ++i) {
+    auto again = v.status();
+    ASSERT_TRUE(again) << again.error().message;
+    EXPECT_EQ(again.value().finalized, first.value().finalized);
+  }
+  EXPECT_EQ(relay.blockReads, 0u) << "the same tip: nothing read again";
+}
+
+TEST_F(ClientChainViewTest, AnOldButTrueProofIsRefused) {
+  open(3'600);
+  blocks(2);
+  const uint64_t id = chain->accounts().at(0).id;
+  relay.keeps = true;
+  auto v = view();
+  ASSERT_TRUE(v.status());
+  auto read = v.account(id);
+  ASSERT_TRUE(read) << read.error().message;
+  relay.keeps = false;
+
+  // The account changes, the tip moves on; the relay serves the proof it gave before, under the block it named.
+  blocks(2);
+  ASSERT_TRUE(v.status());
+  relay.replays.insert(Client::T_REQ_ACCOUNT_PROOF);
+  auto old = v.account(id);
+  ASSERT_FALSE(old) << "a proof at block " << read.value().block << " under a tip two above";
+  EXPECT_NE(old.error().message.find("old state, ask again"), std::string::npos) << old.error().message;
+}
+
+TEST_F(ClientChainViewTest, AnAccountIsReadAtTheCheckedTipSoItsSlotIsNow) {
+  open(3'600);
+  blocks(2);
+  const uint64_t id = chain->accounts().at(0).id;
+  relay.keeps = true;
+  auto v = view();
+  ASSERT_TRUE(v.account(id));
+  relay.keeps = false;
+  blocks(3);
+  auto status = v.status();
+  ASSERT_TRUE(status) << status.error().message;
+  const uint64_t tipSlot = block(status.value().tip).block.slot;
+
+  // A read is never older than the tip: what a setup takes for now (the newest read's slot) is the tip's slot.
+  relay.replays.insert(Client::T_REQ_ACCOUNT_PROOF);
+  EXPECT_FALSE(v.account(id));
+  relay.replays.clear();
+  auto read = v.account(id);
+  ASSERT_TRUE(read) << read.error().message;
+  EXPECT_EQ(read.value().block, status.value().tip);
+  EXPECT_EQ(read.value().slot, tipSlot);
 }
 
 TEST_F(ClientChainViewTest, ABlockServedWithoutOneOfItsRecordsIsRefused) {

@@ -139,6 +139,8 @@ LedgerState LedgerLink::stepOnce() {
   }
   state_.closed = records->closed;
   state_.recordsPending = records->pending;
+  state_.finalized = records->finalized;
+  state_.relayFinalized = records->relayFinalized;
   state_.followed = records->followed;
   state_.challengesOpen = records->challengesOpen;
   if (records->challengeAlarms != state_.challengeAlarms) {
@@ -217,6 +219,8 @@ LedgerLink::Records LedgerLink::stepRecords() {
     return out;
   }
   const uint64_t finalized = status.value().finalized;
+  out.finalized = finalized;
+  out.relayFinalized = status.value().relayFinalized;
   const auto onceFinal = [&](chain::UntilFinal& held, const chain::ReadAt& at, chain::Concluded concluded) {
     held.offer(at, std::move(concluded));
     return held.take(chain_, finalized);

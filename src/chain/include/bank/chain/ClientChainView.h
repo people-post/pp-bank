@@ -25,6 +25,9 @@ public:
   /** `genesisHash` is the network's, raw (32 bytes), as the operator pinned it. */
   ClientChainView(ledger::Client& client, std::string genesisHash);
 
+  /** How far below the checked tip an account proof may be: none (DESIGN § 2, "Proven reads for money"). */
+  static constexpr uint64_t PROOF_LAG_BLOCKS = 0;
+
   Roe<ChainStatus> status() override;
   Roe<std::vector<ledger::Ledger::ChainNode>> blocks(uint64_t from, size_t limit) override;
   Roe<ChainConfig> config() override;
@@ -33,8 +36,11 @@ public:
 
 private:
   Roe<void> checkGenesis();
-  /** The highest final block at most `said`, and its slot: its `finalAt` at or before the checked tip's slot start. */
-  Roe<std::pair<uint64_t, uint64_t>> finalBy(uint64_t said);
+  /**
+   * The highest final block under the checked tip, and its slot: its `finalAt` at or before the tip's slot start, never
+   * below the last one found. The search starts from `hint` (the relay's height), which moves it neither way.
+   */
+  Roe<std::pair<uint64_t, uint64_t>> finalBy(uint64_t hint);
   /** Block `height` (at most the checked tip), its hash the run's. */
   Roe<ledger::Ledger::Block> checkedBlock(uint64_t height);
 
@@ -47,8 +53,11 @@ private:
   std::optional<ChainConfig> config_;
   /** When the checked tip's slot starts (Unix seconds, by the config at its epoch): what `finalAt` is measured by. */
   int64_t tipStartS_{0};
+  /** The highest block found final, its slot and hash, and the tip it was found under: it never falls. */
   uint64_t finalized_{0};
   uint64_t finalizedSlot_{0};
+  std::string finalizedHash_;
+  std::optional<ledger::Client::SignedTip> finalFor_;
   LinkedRun run_;
 };
 

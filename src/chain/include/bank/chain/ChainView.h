@@ -34,6 +34,8 @@ struct ChainStatus {
    */
   uint64_t finalized{0};
   uint64_t finalizedSlot{0};
+  /** The relay's `finalizedHeight`, shown beside it: below `finalized`, the relay is behind or wrong. */
+  uint64_t relayFinalized{0};
   /** Why the bank stops for its operator: an equivocation, a takeover under way; empty when none. */
   std::string stop;
 };
@@ -84,7 +86,7 @@ public:
 
   /**
    * The status, its tip signed and checked under the authority the bank checked from block 0, and the highest final
-   * block by the chain's own rule under it (the relay's word only lowers it).
+   * block by the chain's own rule under it (the relay's word only where to look first).
    */
   virtual Roe<ChainStatus> status() = 0;
   /**

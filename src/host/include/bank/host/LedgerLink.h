@@ -47,6 +47,12 @@ struct LedgerState {
   /** Sends the chain refused, and the last one's reason: an alarm (a fee the ledger account can't pay). */
   uint64_t refused{0};
   std::string lastRefusal;
+  /**
+   * The highest block final by the chain's rule under the checked tip, and the relay's word for it beside it: below,
+   * the relay is behind or wrong (it moves nothing either way).
+   */
+  uint64_t finalized{0};
+  uint64_t relayFinalized{0};
   /** The last final block the follower read, and the challenges of the bank's bond open. */
   uint64_t followed{0};
   size_t challengesOpen{0};
@@ -108,6 +114,8 @@ private:
     size_t pending{0};
     uint64_t followed{0};
     size_t challengesOpen{0};
+    uint64_t finalized{0};
+    uint64_t relayFinalized{0};
     std::vector<std::string> challengeAlarms;
     /** Set once the rent was read. */
     std::optional<chain::RentRead> rent;

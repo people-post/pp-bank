@@ -50,6 +50,8 @@ struct StatusPage::Server {
     out.set("records_pending", static_cast<uint64_t>(state.recordsPending));
     out.set("refused", state.refused);
     out.set("last_refusal", state.lastRefusal);
+    out.set("finalized", state.finalized);
+    out.set("relay_finalized", state.relayFinalized);
     out.set("followed", state.followed);
     out.set("challenges_open", static_cast<uint64_t>(state.challengesOpen));
     std::vector<common::Value> alarms;

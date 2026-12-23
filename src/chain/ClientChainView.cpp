@@ -112,18 +112,47 @@ Roe<ChainStatus> ClientChainView::status() {
     trail_.reset();
     return failed("signed tip", ok.error().message);
   }
+  const bool newTip = !finalFor_ || !(*finalFor_ == tip);
+  if (newTip && !finalizedHash_.empty()) {
+    // The block found final never falls: a tip below it is stale (ask again), and one it is not under rewound a final
+    // block (Stop, don't guess). Either way the last checked tip stays.
+    if (tip.height < finalized_) {
+      return failed("signed tip", "at " + std::to_string(tip.height) + ", below block " + std::to_string(finalized_) +
+                                      " found final: a stale tip, ask again");
+    }
+    if (auto ok = run_.cover(finalized_, tip.height, tip.blockHash); !ok) {
+      return failed("block " + std::to_string(finalized_), ok.error().message);
+    }
+    if (run_.hashAt(finalized_) != finalizedHash_) {
+      out.stop = "block " + std::to_string(finalized_) +
+                 ", final under an earlier tip, is not under the signed tip at " + std::to_string(tip.height) +
+                 ": a final block rewound";
+      out.tip = tip_ ? tip_->height : 0;
+      out.finalized = finalized_;
+      out.finalizedSlot = finalizedSlot_;
+      return out;
+    }
+  }
   tip_ = tip;
   if (config) {
     config_ = std::move(config);
     tipStartS_ = *tipStartS;
   }
-  auto final = finalBy(std::min(s.finalizedHeight.value_or(0), tip.height));
-  if (!final) {
-    return final.error();
-  }
-  finalized_ = final.value().first;
-  finalizedSlot_ = final.value().second;
   out.tip = tip.height;
+  out.relayFinalized = s.finalizedHeight.value_or(0);
+  // Once per checked tip: the steps ask for the status several times between tips.
+  if (newTip) {
+    auto final = finalBy(out.relayFinalized);
+    if (!final) {
+      return final.error();
+    }
+    finalized_ = final.value().first;
+    finalizedSlot_ = final.value().second;
+    if (finalized_ > 0) { // block 0 is the pinned genesis: nothing to keep
+      finalizedHash_ = run_.hashAt(finalized_).value_or(std::string());
+    }
+    finalFor_ = tip;
+  }
   out.finalized = finalized_;
   out.finalizedSlot = finalizedSlot_;
   return out;
@@ -161,12 +190,13 @@ Roe<std::vector<Node>> ClientChainView::blocks(uint64_t from, size_t limit) {
   return out;
 }
 
-Roe<std::pair<uint64_t, uint64_t>> ClientChainView::finalBy(uint64_t said) {
-  // Final by the chain's own rule (pp-ledger PROGRAMS § 9.3, FN007), the relay's word only lowering it: the highest
-  // block at most `said` whose `finalAt` (hashed into it) is at or before the start of the checked tip's slot. A stale
-  // tip only holds the bank back. `finalAt` never falls with the height, so on a miss the search steps down from `said`
-  // in doubling steps (never below the last height found final, while it still is) and then halves: what it links
-  // under the tip stays near the top, a few times the distance the relay was wrong by, however long the chain.
+Roe<std::pair<uint64_t, uint64_t>> ClientChainView::finalBy(uint64_t hint) {
+  // Final by the chain's own rule (pp-ledger PROGRAMS § 9.3, FN007, FN009): the highest block whose `finalAt` (hashed
+  // into it) is at or before the start of the checked tip's slot, never below the last block found final. A stale tip
+  // only holds the bank back. The relay's height is a hint, moving it neither way: the search tries it first, and as
+  // `finalAt` never falls with the height, steps from there in doubling steps (up toward the tip while final, down
+  // toward the last block found final while not) and then halves. A right hint costs two probes; a wrong one, a few
+  // times the distance it was wrong by, all near the top of what the run links anyway.
   std::map<uint64_t, uint64_t> slots;
   const auto isFinal = [&](uint64_t height) -> Roe<bool> {
     auto block = checkedBlock(height);
@@ -176,53 +206,60 @@ Roe<std::pair<uint64_t, uint64_t>> ClientChainView::finalBy(uint64_t said) {
     slots[height] = block.value().slot;
     return block.value().finalAt <= tipStartS_;
   };
-  auto top = isFinal(said);
-  if (!top) {
-    return top.error();
-  }
-  if (top.value()) {
-    return std::make_pair(said, slots.at(said));
-  }
-  uint64_t floor = 0;
-  bool floorFinal = false;
-  if (finalized_ > 0 && finalized_ < said) {
-    auto known = isFinal(finalized_);
-    if (!known) {
-      return known.error();
-    }
-    if (known.value()) {
-      floor = finalized_;
-      floorFinal = true;
-    }
-  }
-  uint64_t hi = said; // not final
-  uint64_t lo = 0;
-  for (uint64_t step = 1;; step *= 2) {
-    const uint64_t probe = hi - std::min(step, hi - floor);
-    if (probe == floor && floorFinal) {
-      lo = floor;
-      break;
-    }
-    auto at = isFinal(probe);
+  const uint64_t tip = tip_->height;
+  uint64_t lo = finalized_; // final (status() checked it is still under the tip)
+  slots[lo] = finalizedSlot_;
+  std::optional<uint64_t> hi;
+  const uint64_t start = std::min(std::max(hint, lo), tip);
+  if (start > lo) {
+    auto at = isFinal(start);
     if (!at) {
       return at.error();
     }
-    if (at.value()) {
-      lo = probe;
-      break;
-    }
-    if (probe == 0) {
-      return RoeErrorBase("status: no block is final under the signed tip");
-    }
-    hi = probe;
+    (at.value() ? lo : hi.emplace()) = start;
   }
-  while (hi - lo > 1) {
-    const uint64_t mid = lo + (hi - lo) / 2;
+  if (!hi) {
+    // Up toward the tip: a relay that says too little can't hold the bank below the final block.
+    for (uint64_t step = 1; lo < tip; step *= 2) {
+      const uint64_t probe = lo + std::min(step, tip - lo);
+      auto at = isFinal(probe);
+      if (!at) {
+        return at.error();
+      }
+      if (!at.value()) {
+        hi = probe;
+        break;
+      }
+      lo = probe;
+    }
+    if (!hi) {
+      return std::make_pair(lo, slots.at(lo));
+    }
+  } else {
+    // Down toward the last block found final: a relay that says too much credits nothing early.
+    for (uint64_t step = 1;; step *= 2) {
+      const uint64_t probe = *hi - std::min(step, *hi - lo);
+      if (probe == lo) {
+        break;
+      }
+      auto at = isFinal(probe);
+      if (!at) {
+        return at.error();
+      }
+      if (at.value()) {
+        lo = probe;
+        break;
+      }
+      hi = probe;
+    }
+  }
+  while (*hi - lo > 1) {
+    const uint64_t mid = lo + (*hi - lo) / 2;
     auto at = isFinal(mid);
     if (!at) {
       return at.error();
     }
-    (at.value() ? lo : hi) = mid;
+    (at.value() ? lo : *hi) = mid;
   }
   return std::make_pair(lo, slots.at(lo));
 }
@@ -261,6 +298,12 @@ Roe<ProvenAccount> ClientChainView::account(uint64_t id) {
     if (proof.value().blockId > tip_->height) {
       return failed(what, "the proof is above the signed tip, ask again");
     }
+  }
+  // Never old state shown as current: a relay proves at its own tip, at or above the one it signs, so a proof below the
+  // checked tip is one it chose to serve old (DESIGN § 2, "Proven reads for money").
+  if (proof.value().blockId + PROOF_LAG_BLOCKS < tip_->height) {
+    return failed(what, "the proof is at block " + std::to_string(proof.value().blockId) +
+                            ", below the signed tip at " + std::to_string(tip_->height) + ": old state, ask again");
   }
   auto block = checkedBlock(proof.value().blockId);
   if (!block) {
