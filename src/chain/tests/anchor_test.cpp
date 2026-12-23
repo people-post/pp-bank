@@ -307,8 +307,9 @@ TEST_F(AnchorTest, TheClosingPeriodsCommitmentIsTheFinalOne) {
 }
 
 // Once the series ended, the close releases the bond: the anchor has nothing more to do, and a bond no longer open is
-// no read error (the close's step comes after the anchor's in each of the link's steps). Before that it is one.
-TEST_F(AnchorTest, ABondNoLongerOpenIsTheCloseOnceTheSeriesEndedAnErrorBefore) {
+// no read error (the close's step comes after the anchor's in each of the link's steps). Before that it is the
+// anchor's own stop.
+TEST_F(AnchorTest, ABondNoLongerOpenIsTheCloseOnceTheSeriesEndedTheAnchorsStopBefore) {
   ledger::ProgramAccount account;
   ProvenAccount bond = view.accounts[BOND];
   ASSERT_TRUE(account.ltsFromString(bond.attachment));
@@ -318,14 +319,19 @@ TEST_F(AnchorTest, ABondNoLongerOpenIsTheCloseOnceTheSeriesEndedAnErrorBefore) {
   bond.attachment = account.ltsToString();
   view.accounts[BOND] = bond;
 
+  // Before the final commitment (slashed, or released early): the anchor's own stop, the same every read, not a failed
+  // read tried again without end; its plan stops with it.
   auto read = anchor.read();
-  ASSERT_FALSE(read);
-  EXPECT_NE(read.error().message.find("is not open"), std::string::npos) << read.error().message;
+  ASSERT_TRUE(read) << read.error().message;
+  EXPECT_NE(read.value().stop.find("is not open before the series' final commitment"), std::string::npos)
+      << read.value().stop;
+  EXPECT_EQ(Anchor::plan(bank->book(), read.value()).stop, read.value().stop);
 
   view.accounts[SERIES] =
       seriesWith(terms, 1, {series::Kept{0, std::string(32, 'r'), 0, 0, 0, 0, 140, 140}}, 140, true);
   read = anchor.read();
   ASSERT_TRUE(read) << read.error().message;
+  EXPECT_TRUE(read.value().stop.empty()) << read.value().stop;
   const AnchorPlan plan = Anchor::plan(bank->book(), read.value());
   EXPECT_TRUE(plan.stop.empty()) << plan.stop;
   auto built = anchor.build(read.value(), plan, NOW_S);

@@ -177,7 +177,9 @@ Roe<AnchorRead> Anchor::read() {
         // After the final commitment the anchor has nothing more to do: the close releases the bond.
         return out;
       }
-      return RoeErrorBase("bond " + std::to_string(out.terms.bond) + " is not open: the series commits no more");
+      out.stop = "bond " + std::to_string(out.terms.bond) +
+                 " is not open before the series' final commitment: the series commits no more";
+      return out;
     }
     out.bondHeld = b.value().second.held;
     auto bondTerms = bond::Terms::decode(b.value().second.terms);
@@ -194,6 +196,10 @@ Roe<AnchorRead> Anchor::read() {
 
 AnchorPlan Anchor::plan(const engine::Book& book, const AnchorRead& read) {
   AnchorPlan out;
+  if (!read.stop.empty()) {
+    out.stop = read.stop;
+    return out;
+  }
   const series::Terms& bookTerms = book.periods().terms();
   if (bookTerms.startSlot != read.terms.startSlot || bookTerms.periodSlots != read.terms.periodSlots ||
       (bookTerms.kept != 0 && bookTerms.kept != read.terms.kept) ||

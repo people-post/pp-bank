@@ -17,10 +17,12 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace pp::bank::host {
@@ -31,8 +33,16 @@ class BankNode;
 struct LedgerState {
   /** The relay it reads from. */
   std::string relay;
-  /** Why it stopped, for the operator; empty while it runs. A stop holds until a restart. */
+  /**
+   * Why the whole link stopped, for the operator: a doubt about the chain (projects/ledger DESIGN § 2, "Stop, don't
+   * guess"); empty while it runs. A stop holds until a restart.
+   */
   std::string stop;
+  /**
+   * The pieces stopped on a doubt of their own, and why (`deposits`, `returns`, `anchor`, `payouts`, `close`): each
+   * holds until a restart, the other pieces stepping on.
+   */
+  std::map<std::string, std::string> stopped;
   /** Deposits in the vault not final yet, at the last read. */
   size_t pending{0};
   /** Reads that failed (the relay unreached, a reply refused), each tried again at the next step. */
@@ -107,9 +117,15 @@ private:
   LedgerState stepOnce();
   /** The records' part of a step: what it found, folded into the state. */
   struct Records {
+    /** A doubt about the chain (the follower's, a series another key owns): the whole link stops. */
     std::string stop;
+    /** Pieces stopped on a doubt of their own, and why. */
+    std::vector<std::pair<std::string, std::string>> stops;
+    /** Set once the records were read this step: the state's records part is replaced only then. */
+    bool read{false};
     std::string waits;
-    std::string failed;
+    /** Each piece's failed read this step, tried again next step. */
+    std::vector<std::string> failed;
     std::vector<chain::SendResult> sent;
     size_t pending{0};
     uint64_t followed{0};
@@ -121,7 +137,22 @@ private:
     std::optional<chain::RentRead> rent;
     bool closed{false};
   };
-  Records stepRecords();
+  /** The pieces' names, as `LedgerState::stopped` keys them. */
+  static constexpr const char* PIECE_DEPOSITS = "deposits";
+  static constexpr const char* PIECE_RETURNS = "returns";
+  static constexpr const char* PIECE_ANCHOR = "anchor";
+  static constexpr const char* PIECE_PAYOUTS = "payouts";
+  static constexpr const char* PIECE_CLOSE = "close";
+
+  /** The records' pieces, but those in `stopped`. */
+  Records stepRecords(const std::map<std::string, std::string>& stopped);
+  size_t pendingRecords();
+  /** The returns' part: before the commitment, which counts them. */
+  void stepReturns(Records& out, uint64_t finalized);
+  /** The anchor's part: a closed period's commitment. */
+  void stepAnchor(Records& out, uint64_t finalized);
+  /** The payouts' part: each withdrawal once a commitment covers it. */
+  void stepPayouts(Records& out, uint64_t finalized);
   /** The answers' part: first, as they have deadlines; what fails is tried again next step, the rest goes on. */
   void stepAnswers(Records& out, uint64_t finalized);
   /** The rent ahead's part: before the commitment, which the series takes only with its accounts' rent paid. */

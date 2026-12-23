@@ -41,6 +41,11 @@ struct StatusPage::Server {
     common::Object out;
     out.set("relay", state.relay);
     out.set("stop", state.stop);
+    common::Object stopped;
+    for (const auto& [piece, why] : state.stopped) {
+      stopped.set(piece, why);
+    }
+    out.set("stopped", std::move(stopped));
     out.set("pending", static_cast<uint64_t>(state.pending));
     out.set("read_errors", state.readErrors);
     out.set("last_error", state.lastError);
@@ -120,6 +125,11 @@ Roe<std::string> StatusPage::start(const StatusOptions& options) {
     const LedgerState state = server->ledger->state();
     metrics.Gauge("pp_bank_ledger_stopped", "1 while the ledger link is stopped for the operator, else 0.")
         .Set(state.stop.empty() ? 0.0 : 1.0);
+    metrics
+        .Gauge("pp_bank_ledger_pieces_stopped",
+               "The ledger link's pieces stopped on a doubt of their own (the deposits, returns, anchor, payouts, "
+               "close), the others stepping on.")
+        .Set(static_cast<double>(state.stopped.size()));
     metrics.Gauge("pp_bank_deposits_pending", "Deposits in the vault not final yet, at the last read.")
         .Set(static_cast<double>(state.pending));
     metrics.Counter("pp_bank_ledger_read_errors", "Reads of the chain that failed, each tried again.")

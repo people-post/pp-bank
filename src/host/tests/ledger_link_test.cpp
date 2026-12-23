@@ -6,6 +6,7 @@
 
 #include "bank/contract/Encoding.h"
 #include "bank/host/LedgerLink.h"
+#include "bank/host/StatusPage.h"
 
 #include "amp/L1/Types.h"
 #include "common/ValueJson.h"
@@ -14,6 +15,7 @@
 #include "ledger/program/BuiltIn.h"
 #include "ledger/program/Challenge.h"
 
+#include <client.h>
 #include <gtest/gtest.h>
 
 #include <stdexcept>
@@ -174,19 +176,50 @@ TEST_F(LedgerLinkTest, AnExceptionInAStepIsAStopTheStatusShows) {
   EXPECT_EQ(aliceHas(), 0u);
 }
 
-TEST_F(LedgerLinkTest, AStopHoldsUntilARestart) {
+TEST_F(LedgerLinkTest, ADepositsDoubtStopsTheDepositsUntilARestart) {
   LedgerLink link(*teller, flaky);
   vaultAt(50, {to(400, 10)});
   link.step();
   vault::Deposit other = to(400, 10);
   other.sender = 901;
   vaultAt(60, {other, to(300, 20)});
-  EXPECT_FALSE(link.step().stop.empty());
+  LedgerState state = link.step();
+  EXPECT_TRUE(state.stop.empty()) << "the deposits' own doubt, not the chain's: " << state.stop;
+  ASSERT_EQ(state.stopped.count("deposits"), 1u);
 
   vaultAt(70, {to(400, 10), to(300, 20)});
-  const LedgerState state = link.step();
-  EXPECT_FALSE(state.stop.empty()) << "the operator restarts it";
+  state = link.step();
+  EXPECT_EQ(state.stopped.count("deposits"), 1u) << "the operator restarts it";
   EXPECT_EQ(aliceHas(), 400u) << "nothing moves after a stop";
+
+  // The operator reads it on /status.
+  StatusPage page(*teller, &link);
+  const auto endpoint = page.start(StatusOptions{"127.0.0.1", 0, "secret"});
+  ASSERT_TRUE(endpoint) << endpoint.error().message;
+  httplib::Client client("127.0.0.1", std::stoi(endpoint.value().substr(endpoint.value().rfind(':') + 1)));
+  auto status = client.Get("/status", httplib::Headers{{"Authorization", "Bearer secret"}});
+  ASSERT_TRUE(status);
+  const auto body = common::ParseObject(status->body);
+  ASSERT_TRUE(body) << status->body;
+  const common::Object* ledger = body.value().getObject("ledger");
+  ASSERT_NE(ledger, nullptr) << status->body;
+  EXPECT_EQ(ledger->getString("stop"), "");
+  const common::Object* stopped = ledger->getObject("stopped");
+  ASSERT_NE(stopped, nullptr) << status->body;
+  EXPECT_EQ(stopped->getString("deposits"), state.stopped.at("deposits"));
+  page.stop();
+}
+
+TEST_F(LedgerLinkTest, ADoubtAboutTheChainStopsTheWholeLink) {
+  LedgerLink link(*teller, flaky);
+  vaultAt(50, {to(400, 10)});
+  view.state.stop = "the relay holds an equivocation";
+  LedgerState state = link.step();
+  EXPECT_EQ(state.stop, "the relay holds an equivocation");
+  EXPECT_EQ(aliceHas(), 0u) << "nothing read across it";
+  view.state.stop.clear();
+  EXPECT_FALSE(link.step().stop.empty()) << "the operator restarts it";
+  EXPECT_EQ(aliceHas(), 0u);
 }
 
 TEST_F(LedgerLinkTest, WithItsKeyItWaitsForTheSeries) {
@@ -339,6 +372,78 @@ TEST_F(LedgerLinkTest, OnceClosingTheLinkSaysWhatTheCloseWaitsFor) {
   EXPECT_EQ(state.readErrors, 0u) << state.lastError;
   EXPECT_EQ(state.waits, "period 0's commitment, the final one, is not in a block yet");
   EXPECT_FALSE(state.closed);
+}
+
+// From review (projects/ledger DESIGN § 2, "Stop, don't guess"): a piece's own doubt stops that piece alone; the
+// follower, the answers and the rent step on, as an unanswered challenge costs the bond.
+TEST_F(LedgerLinkTest, AnAnchorsStopLeavesTheFollowerAndTheOtherPiecesStepping) {
+  LedgerKey key = ledgerKey(0x5d);
+  key.genesisHash = testChain.at(0).hash;
+  LedgerLink link(*teller, flaky, RELAY, key);
+  // The series' periods are not the book's: the anchor's own stop.
+  auto terms = seriesTerms(VAULT);
+  terms.periodSlots = 50;
+  view.accounts[SERIES] = seriesWith(terms, 0, {}, 50);
+  view.accounts[LEDGER_ACCOUNT] = keyedBy(key.publicKey);
+  view.accounts[BOND] = bondWith(50'000);
+  view.accounts[VAULT] = vaultWith({to(400, 10)}, 50, 16, 400);
+  LedgerState state = link.step();
+  EXPECT_TRUE(state.stop.empty()) << state.stop;
+  ASSERT_EQ(state.stopped.size(), 1u);
+  EXPECT_EQ(state.stopped.at("anchor"), "the series' periods, kept commitments or vault are not the book's");
+
+  testChain.grow(8);
+  view.state.tip = view.state.finalized = 8;
+  state = link.step();
+  EXPECT_TRUE(state.stop.empty()) << state.stop;
+  EXPECT_EQ(state.followed, 8u) << "the follower steps on";
+  EXPECT_EQ(state.rent.size(), 3u) << "the rent is read";
+  EXPECT_EQ(state.stopped.size(), 1u);
+}
+
+// From review: a bond no longer open before the final commitment (slashed) is the anchor's stop, once, not a read
+// failed and tried again every step ahead of the payouts and the close.
+TEST_F(LedgerLinkTest, ASlashedBondStopsTheAnchorAloneNotAFailureEveryStep) {
+  LedgerKey key = ledgerKey(0x5d);
+  key.genesisHash = testChain.at(0).hash;
+  LedgerLink link(*teller, flaky, RELAY, key);
+  view.accounts[SERIES] = seriesWith(seriesTerms(VAULT), 0, {}, 50);
+  view.accounts[LEDGER_ACCOUNT] = keyedBy(key.publicKey);
+  chain::ProvenAccount bond = bondWith(50'000);
+  pp::ledger::ProgramAccount account;
+  ASSERT_TRUE(account.ltsFromString(bond.attachment));
+  pp::ledger::program::bond::State slashed;
+  slashed.status = pp::ledger::program::bond::Status::Slashed;
+  account.storage["state"] = slashed.encode();
+  bond.attachment = account.ltsToString();
+  view.accounts[BOND] = bond;
+  view.accounts[VAULT] = vaultWith({to(400, 10)}, 50, 16, 400);
+
+  LedgerState state = link.step();
+  state = link.step();
+  EXPECT_TRUE(state.stop.empty()) << state.stop;
+  ASSERT_EQ(state.stopped.count("anchor"), 1u) << state.lastError;
+  EXPECT_NE(state.stopped.at("anchor").find("is not open before the series' final commitment"), std::string::npos)
+      << state.stopped.at("anchor");
+  EXPECT_EQ(state.readErrors, 0u) << state.lastError;
+}
+
+// From review: a failed read is that piece's alone; the deposits' read failing leaves the answers stepping, as an
+// unanswered challenge costs the bond.
+TEST_F(LedgerLinkTest, AFailedDepositsReadLeavesTheFollowerStepping) {
+  LedgerKey key = ledgerKey(0x5d);
+  key.genesisHash = testChain.at(0).hash;
+  LedgerLink link(*teller, flaky, RELAY, key);
+  view.accounts[SERIES] = seriesWith(seriesTerms(VAULT), 0, {}, 50);
+  view.accounts[LEDGER_ACCOUNT] = keyedBy(key.publicKey);
+  view.accounts[BOND] = bondWith(50'000);
+  testChain.grow(8);
+  view.state.tip = view.state.finalized = 8;
+  const LedgerState state = link.step();
+  EXPECT_TRUE(state.stop.empty()) << state.stop;
+  EXPECT_TRUE(state.stopped.empty());
+  EXPECT_EQ(state.readErrors, 1u) << "the vault is not there to read";
+  EXPECT_EQ(state.followed, 8u) << "the follower steps on";
 }
 
 } // namespace
