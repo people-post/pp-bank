@@ -241,7 +241,12 @@ above, which run only on the primary.
   (`ledger.account`) comes first, made by the operator with pp-ledger's tools: keyed by the bank's ledger key alone (the
   setup prints it) and holding what the next account costs, rent and fee (the setup says how much). Each record it makes
   is journaled (kind `setup`, its object the account's id) before its first send, sent again as the same bytes until it
-  is in a final block, and built again once dead. In order (PG047):
+  is in a final block, and built again once dead. Before a record is built, it is checked as the chain checks a new
+  program account (the programs on and open to new accounts, a user id, where its balances go) and by its program's own
+  `checkCreate`, under every config in force: what the chain would refuse is a stop, never a record refused and built
+  again for ever. An account made is the bank's when it is what the configuration names; what the configuration leaves
+  to the network (0) is read back from the chain, and the later steps are made for the series as it is, never as today's
+  config would make it again. In order (PG047):
   1. the series, at the configured id (`book.series`), its terms from the configuration (the periods, deadline,
      grace and `kept`, the domain `pp-bank:balance`, the late fee, the vault's and the bond's ids), refused where
      finality leaves no room (above) or where the ledger account isn't its owner;

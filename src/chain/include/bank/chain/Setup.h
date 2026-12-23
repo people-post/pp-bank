@@ -22,9 +22,11 @@
 
 /**
  * The setup (projects/ledger DESIGN § 2, "Setup, step by step"): the series, the vault and the bond made from the
- * bank's ledger account, in that order, each once the one before it is in a final block. Each is checked first by
- * pp-ledger's own `checkCreate` under every config in force, so a record the chain would refuse is never sent, and
- * funded with its rent through what its series needs and `rentWeeks` beyond.
+ * bank's ledger account, in that order, each once the one before it is in a final block. Each is checked first as the
+ * chain checks a new program account (the program on, the id, where its balances go) and by pp-ledger's own
+ * `checkCreate` under every config in force, so a record the chain would refuse is never sent, and funded with its
+ * rent through what its series needs and `rentWeeks` beyond. One made is the bank's when it is what the configuration
+ * names; what the configuration leaves to the network is the chain's, read back, never made again from today's config.
  */
 namespace pp::bank::chain {
 
@@ -68,10 +70,13 @@ struct SetupMade {
 
 /**
  * `terms` under `rules`' configs: each 0 the larger least any config asks (the smaller most, for the prover's share),
- * the bond's timely periods as many as any needs. Refused where finality leaves the series' terms no room (DESIGN § 2,
- * "The terms leave room for finality") or where a config sets no parameters for a program.
+ * the bond's timely periods as many as any needs. With `madeSeries`, the series as the chain has it: the vault and
+ * the bond are made for it, whatever today's configs would make it with. Refused where finality leaves a series still
+ * to make no room (DESIGN § 2, "The terms leave room for finality") or where a config sets no parameters for a
+ * program.
  */
-Roe<SetupMade> setupMade(const SetupTerms& terms, const RecordRules& rules);
+Roe<SetupMade> setupMade(const SetupTerms& terms, const RecordRules& rules,
+                         const ledger::program::series::Terms* madeSeries = nullptr);
 
 /** What the book says of the setup's records, taken from it. */
 struct SetupPlan {

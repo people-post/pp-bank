@@ -41,6 +41,7 @@ LedgerSigner signerOf(char seed) {
 ProvenAccount genesisWithPrograms() {
   ledger::GenesisAccountMeta meta;
   EXPECT_TRUE(meta.ltsFromString(genesisWith(1, 12).attachment));
+  meta.config.programs.enabled = {BuiltIn::SERIES, BuiltIn::BOND, BuiltIn::VAULT}; // ascending
   meta.config.programs.params.push_back({BuiltIn::SERIES, ledger::program::series::Params{}.encode()});
   meta.config.programs.params.push_back({BuiltIn::VAULT, ledger::program::vault::Params{}.encode()});
   meta.config.programs.params.push_back({BuiltIn::BOND, ledger::program::bond::Params{}.encode()});

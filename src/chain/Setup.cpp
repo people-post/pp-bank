@@ -8,9 +8,11 @@
 #include "ledger/common/BinaryPack.hpp"
 #include "ledger/ledger/AccountIds.h"
 #include "ledger/program/BuiltIn.h"
+#include "ledger/program/Bytes.h"
 
 #include <algorithm>
 #include <array>
+#include <functional>
 #include <limits>
 #include <memory>
 
@@ -143,13 +145,60 @@ uint64_t nativeOf(const ProvenAccount& account) {
   return it == account.wallet->mBalances.end() || it->second < 0 ? 0 : static_cast<uint64_t>(it->second);
 }
 
+/** A series the configuration makes: what it names; a 0 it leaves to the network matches whatever the network gave. */
+bool seriesOurs(const series::Terms& on, const SetupTerms& t) {
+  return on.owner == t.ledgerAccount && on.startSlot == t.startSlot && on.periodSlots == t.periodSlots &&
+         on.deadlineSlots == t.deadlineSlots && on.graceSlots == t.graceSlots && on.kept == t.kept &&
+         on.domain == SERIES_DOMAIN && on.bond == t.bond && on.vault == t.vault &&
+         (t.lateFee == 0 || on.lateFee == t.lateFee);
+}
+
+/** A bond the configuration makes for the series made: as for the series, a 0 matches what the network gave. */
+bool bondOurs(const bond::Terms& on, const bond::Terms& made, const SetupTerms& t) {
+  return on.owner == made.owner && on.series == made.series && on.keys == made.keys && on.faults == made.faults &&
+         on.payTo == made.payTo && on.vault == made.vault && on.seriesTerms == made.seriesTerms &&
+         (t.checkWindowSlots == 0 || on.checkWindowSlots == t.checkWindowSlots) &&
+         (t.releaseDelaySlots == 0 || on.releaseDelaySlots == t.releaseDelaySlots) &&
+         (t.rentPeriods == 0 || on.rentPeriods == t.rentPeriods) &&
+         (!t.proverShare || on.proverShare == *t.proverShare);
+}
+
+/**
+ * What the chain asks of every new program account before its program's own check (pp-ledger's `checkNewAccount`,
+ * ProgramEngine): a user id, the program on and open to new accounts, where its balances go, no more held than funded,
+ * its size within the network's limit. Empty when it holds under `config`.
+ */
+std::string newAccountFault(const ledger::BlockChainConfig& config, const ledger::operation::ProgramAccountSpec& spec) {
+  namespace ids = ledger;
+  if (spec.id < ids::AccountIds::ID_FIRST_USER || spec.id >= ids::AccountIds::ID_LIMIT) {
+    return "a program account takes a user id: configure another";
+  }
+  if (!config.programs.isEnabled(spec.program)) {
+    return "programs are not on this network (program " + std::to_string(spec.program) + ")";
+  }
+  if (config.programs.isClosed(spec.program)) {
+    return "program " + std::to_string(spec.program) + " is closed to new accounts on this network";
+  }
+  if (spec.onEnd >= ids::AccountIds::ID_LIMIT || spec.onEnd == spec.id ||
+      (spec.onEnd != ids::AccountIds::ID_RECYCLE && spec.onEnd < ids::AccountIds::ID_FIRST_USER)) {
+    return "its balances at its end go to no account the chain takes";
+  }
+  if (spec.amount > ledger::program::kMaxAmount || spec.held > spec.amount) {
+    return "it would hold more than it is funded with";
+  }
+  if (auto rent = ledger::chain_tx::programRentFee(config, accountOf(spec)); !rent) {
+    return rent.error().message;
+  }
+  return {};
+}
+
 std::string hexOf(const std::string& bytes) {
   return crypto::BytesToHex(crypto::ByteVector(bytes.begin(), bytes.end()));
 }
 
 } // namespace
 
-Roe<SetupMade> setupMade(const SetupTerms& terms, const RecordRules& rules) {
+Roe<SetupMade> setupMade(const SetupTerms& terms, const RecordRules& rules, const series::Terms* madeSeries) {
   SetupMade out;
   uint32_t lateFee = terms.lateFee;
   uint64_t checkWindow = terms.checkWindowSlots;
@@ -178,6 +227,9 @@ Roe<SetupMade> setupMade(const SetupTerms& terms, const RecordRules& rules) {
     if (!terms.proverShare) {
       proverShare = std::min(proverShare, bp.value().proverShareMax);
     }
+    if (madeSeries != nullptr) {
+      continue; // the series is made: its terms are the chain's now, whatever room today's config leaves
+    }
     // A deposit final, its return landing and final, all before the commitment that counts it is due.
     const uint64_t room = (terms.periodSlots + terms.deadlineSlots) * std::max<uint64_t>(config.slotDuration, 1);
     const uint64_t needs =
@@ -190,16 +242,20 @@ Roe<SetupMade> setupMade(const SetupTerms& terms, const RecordRules& rules) {
   }
 
   series::Terms& s = out.series;
-  s.owner = terms.ledgerAccount;
-  s.startSlot = terms.startSlot;
-  s.periodSlots = terms.periodSlots;
-  s.deadlineSlots = terms.deadlineSlots;
-  s.graceSlots = terms.graceSlots;
-  s.kept = terms.kept;
-  s.domain = std::string(SERIES_DOMAIN);
-  s.bond = terms.bond;
-  s.lateFee = lateFee;
-  s.vault = terms.vault;
+  if (madeSeries != nullptr) {
+    s = *madeSeries;
+  } else {
+    s.owner = terms.ledgerAccount;
+    s.startSlot = terms.startSlot;
+    s.periodSlots = terms.periodSlots;
+    s.deadlineSlots = terms.deadlineSlots;
+    s.graceSlots = terms.graceSlots;
+    s.kept = terms.kept;
+    s.domain = std::string(SERIES_DOMAIN);
+    s.bond = terms.bond;
+    s.lateFee = lateFee;
+    s.vault = terms.vault;
+  }
   const std::string seriesHash = series::termsHash(s.encode());
 
   vault::Terms& v = out.vault;
@@ -273,10 +329,15 @@ Roe<SetupRead> Setup::read(const SetupPlan& plan, int64_t nowS) {
   if (!rules) {
     return RoeErrorBase("the chain's config: " + rules.error().message);
   }
-  auto made = setupMade(terms_, rules.value());
-  if (!made) {
-    out.stop = made.error().message;
-    return out;
+  // Programs are off on a network until its config switches them on: a record would only be refused.
+  for (const auto& c : rules.value().configs) {
+    for (const uint64_t program : {BuiltIn::SERIES, BuiltIn::VAULT, BuiltIn::BOND}) {
+      if (!c.programs.isEnabled(program) || c.programs.isClosed(program)) {
+        out.stop =
+            "programs are not on this network, or take no new accounts (program " + std::to_string(program) + ")";
+        return out;
+      }
+    }
   }
 
   // The bank's ledger account first: the operator makes it, keyed by the ledger key alone, and funds it.
@@ -294,6 +355,59 @@ Roe<SetupRead> Setup::read(const SetupPlan& plan, int64_t nowS) {
     out.stop = account + " is not keyed by the bank's ledger key alone (" + hexOf(signer_.publicKey) + ")";
     return out;
   }
+
+  // The three as the chain has them, each read once; the read's block is the newest of their proofs.
+  const std::array<std::pair<uint64_t, uint64_t>, 3> ids{std::pair{terms_.series, uint64_t{BuiltIn::SERIES}},
+                                                         std::pair{terms_.vault, uint64_t{BuiltIn::VAULT}},
+                                                         std::pair{terms_.bond, uint64_t{BuiltIn::BOND}}};
+  std::map<uint64_t, ProvenAccount> proven;
+  std::map<uint64_t, std::optional<ledger::ProgramAccount>> programs;
+  uint64_t atSlot = 0;
+  for (const auto& [id, program] : ids) {
+    auto read = chain_.account(id);
+    if (!read) {
+      return read.error();
+    }
+    if (read.value().block >= out.at.height) {
+      out.at = ReadAt{read.value().block, read.value().blockHash};
+    }
+    atSlot = std::max(atSlot, read.value().slot);
+    auto p = programOf(read.value());
+    programs.emplace(id, p ? p.value() : std::nullopt);
+    proven.emplace(id, std::move(read.value()));
+  }
+  const auto found = [&](uint64_t id, uint64_t program, const std::function<bool(const std::string&)>& ours) {
+    if (!proven.at(id).wallet) {
+      return Found::Absent;
+    }
+    const auto& p = programs.at(id);
+    return p && p->program == program && ours(p->terms) ? Found::Ours : Found::Other;
+  };
+
+  // Once made, the series is the chain's: the vault and the bond are made for it as it is, not as today's config would
+  // make it again.
+  std::optional<series::Terms> madeSeries;
+  const Found seriesFound = found(terms_.series, BuiltIn::SERIES, [&](const std::string& bytes) {
+    auto decoded = series::Terms::decode(bytes);
+    if (decoded && seriesOurs(decoded.value(), terms_)) {
+      madeSeries = decoded.value();
+      return true;
+    }
+    return false;
+  });
+  auto made = setupMade(terms_, rules.value(), madeSeries ? &*madeSeries : nullptr);
+  if (!made) {
+    out.stop = made.error().message;
+    return out;
+  }
+  std::map<uint64_t, Found> found3;
+  found3[terms_.series] = seriesFound;
+  found3[terms_.vault] = found(terms_.vault, BuiltIn::VAULT,
+                               [&](const std::string& bytes) { return bytes == made.value().vault.encode(); });
+  found3[terms_.bond] = found(terms_.bond, BuiltIn::BOND, [&](const std::string& bytes) {
+    auto decoded = bond::Terms::decode(bytes);
+    return decoded && bondOurs(decoded.value(), made.value().bond, terms_);
+  });
 
   const auto& config = rules.value().configs.front();
   const uint64_t slotDuration = std::max<uint64_t>(config.slotDuration, 1);
@@ -320,31 +434,6 @@ Roe<SetupRead> Setup::read(const SetupPlan& plan, int64_t nowS) {
           terms_.bond, "the bond",
           op::ProgramAccountSpec{terms_.bond, BuiltIn::BOND, made.value().bond.encode(), ledger::AccountIds::ID_RECYCLE,
                                  bond::capacityNeeded(made.value().bond), terms_.stake, terms_.stake}}};
-
-  // The three as the chain has them, each read once; the read's block is the newest of their proofs.
-  std::map<uint64_t, ProvenAccount> proven;
-  std::map<uint64_t, Found> found;
-  uint64_t atSlot = 0;
-  for (const Step& step : steps) {
-    auto read = chain_.account(step.id);
-    if (!read) {
-      return read.error();
-    }
-    if (read.value().block >= out.at.height) {
-      out.at = ReadAt{read.value().block, read.value().blockHash};
-    }
-    atSlot = std::max(atSlot, read.value().slot);
-    auto program = programOf(read.value());
-    Found f = Found::Other;
-    if (!read.value().wallet) {
-      f = Found::Absent;
-    } else if (program && program.value() && program.value()->program == step.spec.program &&
-               program.value()->terms == step.spec.terms) {
-      f = Found::Ours;
-    }
-    proven.emplace(step.id, std::move(read.value()));
-    found.emplace(step.id, f);
-  }
   const bool final = out.at.height <= status.value().finalized;
   // When the newest proof's slot starts: a record whose window ended before it can no longer be in a block.
   const int64_t blockStartS = config.genesisTime + static_cast<int64_t>(atSlot * config.slotDuration);
@@ -354,7 +443,7 @@ Roe<SetupRead> Setup::read(const SetupPlan& plan, int64_t nowS) {
   for (const Step& step : steps) {
     const std::string what = step.what + " (" + std::to_string(step.id) + ")";
     const auto pending = plan.pending.find(step.id);
-    const Found f = found.at(step.id);
+    const Found f = found3.at(step.id);
     if (f == Found::Other) {
       out.stop = "account " + std::to_string(step.id) + " is not " + step.what +
                  " the configuration makes: configure another id";
@@ -402,6 +491,10 @@ Roe<SetupRead> Setup::read(const SetupPlan& plan, int64_t nowS) {
     const ledger::program::Now now{out.at.height, status.value().slot,
                                    config.genesisTime + static_cast<int64_t>(status.value().slot * slotDuration), 0};
     for (const auto& c : rules.value().configs) {
+      if (const std::string fault = newAccountFault(c, make.spec); !fault.empty()) {
+        out.stop = what + ": the chain would refuse it: " + fault;
+        return out;
+      }
       const ledger::program::Network net = networkOf(c);
       const auto readAccount = [&](uint64_t id) -> ledger::program::Roe<ledger::program::AccountView> {
         const auto it = proven.find(id);

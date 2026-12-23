@@ -46,11 +46,17 @@ LedgerSigner signerOf(char seed) {
                       std::string(pair->secret_key.begin(), pair->secret_key.end())};
 }
 
-/** A genesis of one-second slots, finality 12 s, the series', vault's and bond's parameters a new network's. */
-ProvenAccount genesisWithPrograms(uint64_t finalitySeconds = 12) {
+/**
+ * A genesis of one-second slots, finality 12 s, the series, the vault and the bond switched on with a new network's
+ * parameters (the series' least late fee `lateFeeMin`).
+ */
+ProvenAccount genesisWithPrograms(uint64_t finalitySeconds = 12, uint32_t lateFeeMin = 100) {
   ledger::GenesisAccountMeta meta;
   EXPECT_TRUE(meta.ltsFromString(genesisWith(1, finalitySeconds).attachment));
-  meta.config.programs.params.push_back({BuiltIn::SERIES, series::Params{}.encode()});
+  meta.config.programs.enabled = {BuiltIn::SERIES, BuiltIn::BOND, BuiltIn::VAULT}; // ascending
+  series::Params seriesParams;
+  seriesParams.lateFeeMin = lateFeeMin;
+  meta.config.programs.params.push_back({BuiltIn::SERIES, seriesParams.encode()});
   meta.config.programs.params.push_back({BuiltIn::VAULT, vault::Params{}.encode()});
   meta.config.programs.params.push_back({BuiltIn::BOND, bond::Params{}.encode()});
   ProvenAccount account;
@@ -321,6 +327,46 @@ TEST_F(SetupStepsTest, ARecordDeadIsBuiltAgain) {
   ASSERT_TRUE(read.built) << read.stop << read.waits;
   EXPECT_EQ(read.built->record.id, id);
   EXPECT_EQ(pendingSetups(), 1u);
+}
+
+TEST_F(SetupStepsTest, ProgramsOffOnTheNetworkAreAStopNotARecordRefusedForEver) {
+  ledger::GenesisAccountMeta meta;
+  ASSERT_TRUE(meta.ltsFromString(view.accounts[ledger::AccountIds::ID_GENESIS].attachment));
+  meta.config.programs.enabled.clear();
+  view.accounts[ledger::AccountIds::ID_GENESIS].attachment = meta.ltsToString();
+  ChainSetup setup(view, terms, signer, chain.at(0).hash);
+  SetupRead read = step(setup);
+  EXPECT_NE(read.stop.find("programs are not on this network"), std::string::npos) << read.stop;
+
+  meta.config.programs.enabled = {BuiltIn::SERIES, BuiltIn::BOND, BuiltIn::VAULT};
+  meta.config.programs.closed = {BuiltIn::VAULT};
+  view.accounts[ledger::AccountIds::ID_GENESIS].attachment = meta.ltsToString();
+  read = step(setup);
+  EXPECT_NE(read.stop.find("take no new accounts"), std::string::npos) << read.stop;
+  EXPECT_TRUE(view.sent.empty());
+}
+
+TEST_F(SetupStepsTest, TheSeriesMadeStaysTheBanksWhenTheNetworksBoundsChange) {
+  // Made with the late fee the network's least then (100); the network's least rises to 200 before the next run.
+  view.state.tip = SLOT + 10;
+  view.state.finalized = SLOT + 5;
+  const series::Terms then = made().series;
+  ASSERT_EQ(then.lateFee, 100u);
+  view.accounts[ID_SERIES] = madeAs(BuiltIn::SERIES, then.encode());
+  view.accounts[ledger::AccountIds::ID_GENESIS] = genesisWithPrograms(12, 200);
+  ASSERT_EQ(made().series.lateFee, 200u) << "made again today, it would differ";
+  ChainSetup setup(view, terms, signer, chain.at(0).hash);
+  SetupRead read = step(setup);
+  ASSERT_TRUE(read.built) << read.stop << read.waits;
+  EXPECT_EQ(read.built->account, ID_VAULT);
+  auto vaultTerms = vault::Terms::decode(createIn(view.sent.back()).meta);
+  ASSERT_TRUE(vaultTerms);
+  EXPECT_EQ(vaultTerms->seriesTerms, series::termsHash(then.encode())) << "made for the series as it is";
+
+  // A series the configuration names otherwise is still another's.
+  terms.lateFee = 150;
+  ChainSetup other(view, terms, signer, chain.at(0).hash);
+  EXPECT_NE(step(other).stop.find("configure another id"), std::string::npos);
 }
 
 TEST_F(SetupStepsTest, AnIdTakenIsAStop) {
