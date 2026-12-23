@@ -78,10 +78,20 @@ above, which run only on the primary.
   kept, about 200 bytes a height, never the block. A start walks from the tip down to the final block, one read a block:
   at the default bound (a day, 7-second slots) about 12,300 reads and 2.5 MB; after a stop, down to the follower's
   height too. A step on reads only the new blocks. The run is memory only: a restart walks again.
-- **Stop, don't guess.** A rewind of a block at or below the finalized height last read, an equivocation, or a
-  takeover with a cutover stops the follower, the anchor and the payouts. `/status` says why, and the operator
-  restarts them. Nothing is credited or committed across a stop. The calls go on only as far as the next rule lets
-  them.
+- **Stop, don't guess, and only what is in doubt.** A doubt about the chain stops the whole link: the checked status's
+  stop (an equivocation, a takeover with a cutover, a final block rewound), a final deposit read back changed (a final
+  block rewound, the one check a restart keeps, since the held deposit is journaled), a rewind below the follower's
+  block, or a series owned by another key. So does a doubt about the bank's ledger key: a return or a commitment of it
+  the bank did not make (a return on a deposit it never returned, one with no record of the bank's, a commitment with
+  another root, a final one for another period or tree than the close's). Every piece signs with that one key, so
+  another writer under it makes each piece's next record a guess. `/status` says why (`stop`), and the operator restarts
+  it. A piece's own doubt stops that piece alone: the deposits, the returns, the anchor, the payouts or the close, at a
+  state that is not the book's (a deposit gone before the bank read it, the series' terms not the book's), a record the
+  chain would refuse, a slashed bond. `/status` lists each (`stopped`), it holds until a restart, and what waits on it
+  waits by the book, not by the link: a commitment for the returns it counts, a payout for its commitment, the close for
+  both. The answers, the rent and the other pieces go on, since an unanswered challenge costs the bond and a payout owed
+  is the customer's. A read that fails is its piece's too, tried again next step, the others stepping on. Nothing is
+  credited or committed across a stop. The calls go on only as far as the next rule lets them.
 - **A period closes only once its deposits are read.** The chain fixes a deposit's due period (PG047: p's commitment
   counts every deposit final before p starts), and an account's entries chain, so nothing can be credited behind them
   later. So the book moves into period p + 1 only once the deposits were read from a vault proven at a block at or after
@@ -478,16 +488,9 @@ One branch and one PR, a commit per step, draft until the end-to-end passes:
   millions of legs a period would rebuild a period's from the journal when a challenge asks, rather than keep them.
 - **Open (from review, 2026-12-23), each with its follow-up.** Found in the code read before the merge; each changes
   what the link does on a fault, so each is its own change after this one.
-  - A piece's own stop (a cover short, a return's stop) stops the whole link, answers and payouts too, while closing
-    step 2 says the link goes on answering and paying. Follow-up: a chain-level doubt (a rewind below final, an
-    equivocation, a takeover, the genesis) stops every piece; a piece's own stop stops that piece and what waits on it,
-    and the answers and the payouts go on, since an unanswered challenge costs the bond.
   - A record the chain refuses (`Sent::Refused`) is counted and warned of, sent again to its window's end, dead, and
     built again, without end: "refused is a stop" holds when a record is built, not when it is sent. Follow-up: a
     refusal that names the record itself (not a transport or a busy relay) stops its piece with the chain's reason.
-  - A bond slashed before the series ended makes the anchor fail every step, and the link returns before the payouts and
-    the close, so nothing owed is paid. Follow-up: a slashed bond stops the anchor alone; the payouts and the vault's
-    `pay` go on.
   - A rent top-up's id is its account and target slot, so a rent rise with the same target is refused by the book as an
     included id every step, and the rent alarms go stale. Follow-up: the top-up's object names its amount too (a new
     object for that kind; the ids already journaled keep theirs).

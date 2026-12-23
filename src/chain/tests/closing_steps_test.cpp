@@ -292,7 +292,19 @@ TEST_F(ClosingStepsTest, TheVaultClosesOnlyOnceItHoldsEveryPayoutTheBookOwes) {
 TEST_F(ClosingStepsTest, AnotherFinalCommitmentThanTheBanksIsAStop) {
   readAt(FINAL + RELEASE_DELAY);
   seriesEnded(FINAL + RELEASE_DELAY, std::string(32, '\x7e'));
-  EXPECT_EQ(step().stop, "period 0's tree is not the final commitment the series keeps");
+  ClosingRead read = step();
+  EXPECT_EQ(read.stop, "period 0's tree is not the final commitment the series keeps");
+  EXPECT_TRUE(read.everyPiece) << "a commitment of the bank's ledger key the bank did not make";
+  EXPECT_TRUE(view.sent.empty());
+
+  // Ended with another period than the bank closes with: the same.
+  const auto tree = finalTree();
+  view.accounts[SERIES] =
+      seriesWith(terms, 2, {series::Kept{1, tree.root().hash, tree.root().sum, tree.depth(), 0, 1, FINAL, FINAL}},
+                 FINAL + RELEASE_DELAY, true);
+  read = step();
+  EXPECT_EQ(read.stop, "the series ended with period 1, but the bank closes with period 0");
+  EXPECT_TRUE(read.everyPiece);
   EXPECT_TRUE(view.sent.empty());
 }
 

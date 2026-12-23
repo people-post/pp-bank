@@ -144,6 +144,7 @@ TEST_F(ReturnsTest, AReturnWithNoRecordOfTheBanksStops) {
   vaultAt(50, 700);
   auto [read, sent] = step();
   EXPECT_NE(read.stop.find("no record of the bank's"), std::string::npos) << read.stop;
+  EXPECT_TRUE(read.everyPiece) << "a doubt about the bank's ledger key";
   EXPECT_TRUE(sent.empty());
   EXPECT_TRUE(view.sent.empty());
 }

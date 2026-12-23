@@ -6,6 +6,7 @@
 #include "common/ThreadExecutor.h"
 
 #include <exception>
+#include <map>
 #include <optional>
 
 namespace pp::bank::host {
@@ -92,112 +93,135 @@ LedgerState LedgerLink::stepOnce() {
   if (!state().stop.empty()) {
     return state();
   }
-  const auto ask =
-      teller_.withBank([](engine::Bank& bank, int64_t nowMs) { return chain::Binding::plan(bank.book(), nowMs); });
-  auto read = binding_->read(ask);
-  std::optional<chain::BindingTick> tick;
-  std::string failed;
-  if (!read) {
-    failed = read.error().message;
-  } else {
-    auto applied = teller_.withBank(
-        [&](engine::Bank& bank, int64_t nowMs) { return chain::Binding::apply(bank, ask, read.value(), nowMs); });
-    if (applied) {
-      tick = std::move(applied.value());
-    } else {
-      failed = applied.error().message;
-    }
-  }
-  // The records once the deposits are read: a return or a commitment is built from what the book holds after them.
-  std::optional<Records> records;
-  if (tick && tick->stop.empty()) {
-    records = stepRecords();
-  }
-  std::lock_guard lock(mutex_);
-  if (!tick) {
-    ++state_.readErrors;
-    state_.lastError = failed;
-    ledgerLog().warning << "the ledger: " << failed;
+  // A doubt about the chain stops every piece (DESIGN § 2, "Stop, don't guess"): the checked status's stop.
+  if (auto status = chain_.status(); status && !status.value().stop.empty()) {
+    std::lock_guard lock(mutex_);
+    state_.stop = status.value().stop;
+    ledgerLog().error << "the ledger link stops until a restart: " << state_.stop;
     return state_;
   }
-  state_.pending = tick->pending.size();
-  if (!tick->stop.empty()) {
+  const auto stopped = state().stopped;
+  const auto isStopped = [&](const char* piece) { return stopped.count(piece) > 0; };
+
+  // The deposits, a piece of their own: what they wait for waits by the book (a period closes once they are read).
+  std::optional<chain::BindingTick> tick;
+  std::string failed;
+  // Stopped, the deposits are not read, nor their newest read back: within a run the checked view sees a final block
+  // rewound (the status's stop), and after a restart the read-back runs again first.
+  if (!isStopped(PIECE_DEPOSITS)) {
+    const auto ask =
+        teller_.withBank([](engine::Bank& bank, int64_t nowMs) { return chain::Binding::plan(bank.book(), nowMs); });
+    auto read = binding_->read(ask);
+    if (!read) {
+      failed = read.error().message;
+    } else {
+      auto applied = teller_.withBank(
+          [&](engine::Bank& bank, int64_t nowMs) { return chain::Binding::apply(bank, ask, read.value(), nowMs); });
+      if (applied) {
+        tick = std::move(applied.value());
+      } else {
+        failed = applied.error().message;
+      }
+    }
+  }
+  // A deposits' stop that doubts the chain or the bank's ledger key (a final deposit read back changed) stops every
+  // piece, before any writes from this book.
+  if (tick && tick->everyPiece) {
+    std::lock_guard lock(mutex_);
     state_.stop = tick->stop;
     ledgerLog().error << "the ledger link stops until a restart: " << state_.stop;
     return state_;
   }
-  if (tick->deposits > 0 || tick->closed) {
-    ledgerLog().info << "the ledger: " << tick->deposits << " deposits accounted for"
-                     << (tick->closed ? ", period " + std::to_string(*tick->closed) + " closed" : "");
+  // The records, the deposits read or stopped: a return or a commitment is built from what the book holds after them,
+  // and what waits for the deposits waits by the book.
+  Records records = stepRecords(stopped);
+  std::lock_guard lock(mutex_);
+  if (!failed.empty()) {
+    records.failed.insert(records.failed.begin(), failed);
   }
-  if (!records) {
-    return state_;
-  }
-  state_.waits = records->waits;
-  if (records->closed && !state_.closed) {
-    ledgerLog().info << "the ledger: the bank is closed, its vault closed and its bond released";
-  }
-  state_.closed = records->closed;
-  state_.recordsPending = records->pending;
-  state_.finalized = records->finalized;
-  state_.relayFinalized = records->relayFinalized;
-  state_.followed = records->followed;
-  state_.challengesOpen = records->challengesOpen;
-  if (records->challengeAlarms != state_.challengeAlarms) {
-    for (const std::string& alarm : records->challengeAlarms) {
-      ledgerLog().error << "the ledger: " << alarm;
+  if (tick) {
+    state_.pending = tick->pending.size();
+    if (!tick->stop.empty()) {
+      records.stops.emplace_back(PIECE_DEPOSITS, tick->stop);
+    } else if (tick->deposits > 0 || tick->closed) {
+      ledgerLog().info << "the ledger: " << tick->deposits << " deposits accounted for"
+                       << (tick->closed ? ", period " + std::to_string(*tick->closed) + " closed" : "");
     }
   }
-  state_.challengeAlarms = std::move(records->challengeAlarms);
-  if (records->rent) {
-    if (records->rent->alarms != state_.rentAlarms) {
-      for (const std::string& alarm : records->rent->alarms) {
-        ledgerLog().error << "the ledger: " << alarm;
-      }
+  for (const auto& [piece, why] : records.stops) {
+    if (state_.stopped.emplace(piece, why).second) {
+      ledgerLog().error << "the ledger link's " << piece << " stop until a restart: " << why;
     }
-    state_.rent = records->rent->standing;
-    state_.ledgerBalance = records->rent->ledgerBalance;
-    state_.rentAlarms = records->rent->alarms;
   }
-  for (const chain::SendResult& sent : records->sent) {
+  if (!records.failed.empty()) {
+    ++state_.readErrors;
+    state_.lastError = records.failed.front();
+    for (const std::string& f : records.failed) {
+      ledgerLog().warning << "the ledger: " << f;
+    }
+  }
+  for (const chain::SendResult& sent : records.sent) {
     if (sent.sent == chain::Sent::Refused) {
       ++state_.refused;
       state_.lastRefusal = sent.message;
       ledgerLog().warning << "the ledger refused a record of the bank's: " << sent.message;
     }
   }
-  if (!records->failed.empty()) {
-    ++state_.readErrors;
-    state_.lastError = records->failed;
-    ledgerLog().warning << "the ledger: " << records->failed;
-  }
-  if (!records->stop.empty()) {
-    state_.stop = records->stop;
+  if (!records.stop.empty()) {
+    state_.stop = records.stop;
     ledgerLog().error << "the ledger link stops until a restart: " << state_.stop;
+    return state_;
+  }
+  if (!records.read) {
+    return state_;
+  }
+  state_.waits = records.waits;
+  if (records.closed && !state_.closed) {
+    ledgerLog().info << "the ledger: the bank is closed, its vault closed and its bond released";
+  }
+  state_.closed = records.closed;
+  state_.recordsPending = records.pending;
+  state_.finalized = records.finalized;
+  state_.relayFinalized = records.relayFinalized;
+  state_.followed = records.followed;
+  state_.challengesOpen = records.challengesOpen;
+  if (records.challengeAlarms != state_.challengeAlarms) {
+    for (const std::string& alarm : records.challengeAlarms) {
+      ledgerLog().error << "the ledger: " << alarm;
+    }
+  }
+  state_.challengeAlarms = std::move(records.challengeAlarms);
+  if (records.rent) {
+    if (records.rent->alarms != state_.rentAlarms) {
+      for (const std::string& alarm : records.rent->alarms) {
+        ledgerLog().error << "the ledger: " << alarm;
+      }
+    }
+    state_.rent = records.rent->standing;
+    state_.ledgerBalance = records.rent->ledgerBalance;
+    state_.rentAlarms = records.rent->alarms;
   }
   return state_;
 }
 
-LedgerLink::Records LedgerLink::stepRecords() {
+LedgerLink::Records LedgerLink::stepRecords(const std::map<std::string, std::string>& stopped) {
   Records out;
   if (!key_) {
     return out;
   }
-  const auto countPending = [&] {
-    out.pending = teller_.withBank([](engine::Bank& bank, int64_t) { return bank.book().pendingRecords().size(); });
-  };
   if (!anchor_) {
     const auto [series, vault] = teller_.withBank([](engine::Bank& bank, int64_t) {
       return std::make_pair(bank.book().config().series, bank.book().config().vault);
     });
     auto read = chain::readSigner(chain_, series, key_->publicKey, key_->secretKey);
     if (!read) {
-      out.failed = read.error().message;
+      out.failed.push_back(read.error().message);
       return out;
     }
     if (!read.value().stop.empty() || !read.value().signer) {
       out.stop = read.value().stop;
       out.waits = read.value().waits;
+      out.read = out.stop.empty();
       return out;
     }
     const chain::LedgerSigner& signer = *read.value().signer;
@@ -214,160 +238,191 @@ LedgerLink::Records LedgerLink::stepRecords() {
   // What a read concludes is journaled once its block is final (`chain::UntilFinal`).
   auto status = chain_.status();
   if (!status) {
-    out.failed = status.error().message;
-    countPending();
+    out.failed.push_back(status.error().message);
+    out.pending = pendingRecords();
     return out;
   }
+  out.read = true;
   const uint64_t finalized = status.value().finalized;
   out.finalized = finalized;
   out.relayFinalized = status.value().relayFinalized;
-  const auto onceFinal = [&](chain::UntilFinal& held, const chain::ReadAt& at, chain::Concluded concluded) {
-    held.offer(at, std::move(concluded));
-    return held.take(chain_, finalized);
-  };
 
+  // Each piece on its own (DESIGN § 2, "Stop, don't guess"): what one waits for, it waits for by the book; one's own
+  // stop or failure leaves the others stepping, the answers above all. A stop for every piece ends the step.
   stepAnswers(out, finalized);
   if (!out.stop.empty()) {
     return out;
   }
   stepRent(out, finalized);
-
   // The returns first: a period's commitment waits for the returns of the deposits it counts.
-  const auto [returnsPlan, returnsNowMs] = teller_.withBank(
-      [](engine::Bank& bank, int64_t nowMs) { return std::make_pair(chain::Returns::plan(bank.book()), nowMs); });
-  auto returnsRead = returns_->read(returnsPlan, returnsNowMs / 1000);
-  if (!returnsRead) {
-    out.failed = returnsRead.error().message;
-    countPending();
+  if (stopped.count(PIECE_RETURNS) == 0) {
+    stepReturns(out, finalized);
+  }
+  // A stop for every piece (the bank's ledger key used without the bank) ends the step: nothing more is written.
+  if (!out.stop.empty()) {
     return out;
   }
-  if (!returnsRead.value().stop.empty()) {
-    out.stop = returnsRead.value().stop;
+  if (stopped.count(PIECE_ANCHOR) == 0) {
+    stepAnchor(out, finalized);
+  }
+  if (!out.stop.empty()) {
     return out;
   }
-  auto returnsFinal = onceFinal(returnsFinal_, returnsRead.value().at, {returnsRead.value().settle, {}});
-  if (!returnsFinal) {
-    out.failed = returnsFinal.error().message;
-    countPending();
-    return out;
+  // The payouts after: a withdrawal waits for the commitment that covers it.
+  if (stopped.count(PIECE_PAYOUTS) == 0) {
+    stepPayouts(out, finalized);
+  }
+  if (stopped.count(PIECE_CLOSE) == 0) {
+    stepClosing(out, finalized);
+  }
+  out.pending = pendingRecords();
+  return out;
+}
+
+size_t LedgerLink::pendingRecords() {
+  return teller_.withBank([](engine::Bank& bank, int64_t) { return bank.book().pendingRecords().size(); });
+}
+
+void LedgerLink::stepReturns(Records& out, uint64_t finalized) {
+  const auto [plan, nowMs] = teller_.withBank(
+      [](engine::Bank& bank, int64_t now) { return std::make_pair(chain::Returns::plan(bank.book()), now); });
+  auto read = returns_->read(plan, nowMs / 1000);
+  if (!read) {
+    out.failed.push_back("the returns: " + read.error().message);
+    return;
+  }
+  if (!read.value().stop.empty()) {
+    if (read.value().everyPiece) {
+      out.stop = read.value().stop;
+    } else {
+      out.stops.emplace_back(PIECE_RETURNS, read.value().stop);
+    }
+    return;
+  }
+  returnsFinal_.offer(read.value().at, chain::Concluded{read.value().settle, {}, {}});
+  auto final = returnsFinal_.take(chain_, finalized);
+  if (!final) {
+    out.failed.push_back("the returns: " + final.error().message);
+    return;
   }
   // What the newest read shows settled is not sent again while its block waits to be final.
-  const std::vector<chain::Settle> returnsShown = returnsRead.value().settle;
-  returnsRead.value().settle = std::move(returnsFinal.value().settle);
-  auto returnsToSend = teller_.withBank([&](engine::Bank& bank, int64_t nowMs) {
-    auto records = chain::Returns::apply(bank, returnsRead.value());
+  const std::vector<chain::Settle> shown = read.value().settle;
+  read.value().settle = std::move(final.value().settle);
+  auto toSend = teller_.withBank([&](engine::Bank& bank, int64_t now) {
+    auto records = chain::Returns::apply(bank, read.value());
     if (records) {
-      records.value() = chain::stillOpen(std::move(records.value()), returnsShown, nowMs / 1000);
+      records.value() = chain::stillOpen(std::move(records.value()), shown, now / 1000);
     }
     return records;
   });
-  if (!returnsToSend) {
-    out.failed = returnsToSend.error().message;
-    countPending();
-    return out;
+  if (!toSend) {
+    out.failed.push_back("the returns: " + toSend.error().message);
+    return;
   }
-  for (const chain::ReturnSent& sent : returns_->send(returnsToSend.value())) {
+  for (const chain::ReturnSent& sent : returns_->send(toSend.value())) {
     out.sent.push_back(sent.result);
   }
+}
 
-  auto anchorRead = anchor_->read();
-  if (!anchorRead) {
-    out.failed = anchorRead.error().message;
-    countPending();
-    return out;
+void LedgerLink::stepAnchor(Records& out, uint64_t finalized) {
+  auto read = anchor_->read();
+  if (!read) {
+    out.failed.push_back("the anchor: " + read.error().message);
+    return;
   }
-  auto [plan, anchorNowMs] = teller_.withBank([&](engine::Bank& bank, int64_t nowMs) {
-    return std::make_pair(chain::Anchor::plan(bank.book(), anchorRead.value()), nowMs);
+  if (!read.value().stop.empty()) {
+    out.stops.emplace_back(PIECE_ANCHOR, read.value().stop);
+    return;
+  }
+  auto [plan, nowMs] = teller_.withBank([&](engine::Bank& bank, int64_t now) {
+    return std::make_pair(chain::Anchor::plan(bank.book(), read.value()), now);
   });
   out.waits = plan.waits;
   if (!plan.stop.empty()) {
-    out.stop = plan.stop;
-    return out;
+    if (plan.everyPiece) {
+      out.stop = plan.stop;
+    } else {
+      out.stops.emplace_back(PIECE_ANCHOR, plan.stop);
+    }
+    return;
   }
-  auto built = anchor_->build(anchorRead.value(), plan, anchorNowMs / 1000);
+  auto built = anchor_->build(read.value(), plan, nowMs / 1000);
   if (!built) {
-    out.failed = built.error().message;
-    countPending();
-    return out;
+    out.failed.push_back("the anchor: " + built.error().message);
+    return;
   }
   if (!built.value().stop.empty()) {
-    out.stop = built.value().stop;
-    return out;
+    out.stops.emplace_back(PIECE_ANCHOR, built.value().stop);
+    return;
   }
-  auto anchorFinal = onceFinal(anchorFinal_, anchorRead.value().at, {plan.settle, {}});
-  if (!anchorFinal) {
-    out.failed = anchorFinal.error().message;
-    countPending();
-    return out;
+  anchorFinal_.offer(read.value().at, chain::Concluded{plan.settle, {}, {}});
+  auto final = anchorFinal_.take(chain_, finalized);
+  if (!final) {
+    out.failed.push_back("the anchor: " + final.error().message);
+    return;
   }
   // What the newest read shows settled is not sent again while its block waits to be final.
-  const std::vector<chain::Settle> anchorShown = plan.settle;
-  plan.settle = std::move(anchorFinal.value().settle);
-  auto commitsToSend = teller_.withBank([&](engine::Bank& bank, int64_t nowMs) {
+  const std::vector<chain::Settle> shown = plan.settle;
+  plan.settle = std::move(final.value().settle);
+  auto toSend = teller_.withBank([&](engine::Bank& bank, int64_t now) {
     auto records = chain::Anchor::apply(bank, plan, built.value());
     if (records) {
-      records.value() = chain::stillOpen(std::move(records.value()), anchorShown, nowMs / 1000);
+      records.value() = chain::stillOpen(std::move(records.value()), shown, now / 1000);
     }
     return records;
   });
-  if (!commitsToSend) {
-    out.failed = commitsToSend.error().message;
-    countPending();
-    return out;
+  if (!toSend) {
+    out.failed.push_back("the anchor: " + toSend.error().message);
+    return;
   }
-  for (const chain::SendResult& sent : anchor_->send(commitsToSend.value())) {
+  for (const chain::SendResult& sent : anchor_->send(toSend.value())) {
     out.sent.push_back(sent);
   }
   if (built.value().commitment) {
     ledgerLog().info << "the ledger: period " << built.value().commitment->period << "'s commitment built, total "
                      << built.value().commitment->total;
   }
+}
 
-  // The payouts last: a withdrawal waits for the commitment that covers it.
-  const auto [payoutsPlan, payoutsNowMs] = teller_.withBank(
-      [](engine::Bank& bank, int64_t nowMs) { return std::make_pair(chain::Payouts::plan(bank.book()), nowMs); });
-  auto payoutsRead = payouts_->read(payoutsPlan, payoutsNowMs / 1000);
-  if (!payoutsRead) {
-    out.failed = payoutsRead.error().message;
-    countPending();
-    return out;
+void LedgerLink::stepPayouts(Records& out, uint64_t finalized) {
+  const auto [plan, nowMs] = teller_.withBank(
+      [](engine::Bank& bank, int64_t now) { return std::make_pair(chain::Payouts::plan(bank.book()), now); });
+  auto read = payouts_->read(plan, nowMs / 1000);
+  if (!read) {
+    out.failed.push_back("the payouts: " + read.error().message);
+    return;
   }
-  if (!payoutsRead.value().stop.empty()) {
-    out.stop = payoutsRead.value().stop;
-    return out;
+  if (!read.value().stop.empty()) {
+    out.stops.emplace_back(PIECE_PAYOUTS, read.value().stop);
+    return;
   }
   if (out.waits.empty()) {
-    out.waits = payoutsRead.value().waits;
+    out.waits = read.value().waits;
   }
-  auto payoutsFinal =
-      onceFinal(payoutsFinal_, payoutsRead.value().at, {payoutsRead.value().settle, payoutsRead.value().withdrawn});
-  if (!payoutsFinal) {
-    out.failed = payoutsFinal.error().message;
-    countPending();
-    return out;
+  payoutsFinal_.offer(read.value().at, chain::Concluded{read.value().settle, read.value().withdrawn, {}});
+  auto final = payoutsFinal_.take(chain_, finalized);
+  if (!final) {
+    out.failed.push_back("the payouts: " + final.error().message);
+    return;
   }
   // What the newest read shows settled is not sent again while its block waits to be final.
-  const std::vector<chain::Settle> payoutsShown = payoutsRead.value().settle;
-  payoutsRead.value().settle = std::move(payoutsFinal.value().settle);
-  payoutsRead.value().withdrawn = std::move(payoutsFinal.value().withdrawn);
-  auto payoutsToSend = teller_.withBank([&](engine::Bank& bank, int64_t nowMs) {
-    auto records = chain::Payouts::apply(bank, payoutsRead.value());
+  const std::vector<chain::Settle> shown = read.value().settle;
+  read.value().settle = std::move(final.value().settle);
+  read.value().withdrawn = std::move(final.value().withdrawn);
+  auto toSend = teller_.withBank([&](engine::Bank& bank, int64_t now) {
+    auto records = chain::Payouts::apply(bank, read.value());
     if (records) {
-      records.value() = chain::stillOpen(std::move(records.value()), payoutsShown, nowMs / 1000);
+      records.value() = chain::stillOpen(std::move(records.value()), shown, now / 1000);
     }
     return records;
   });
-  if (!payoutsToSend) {
-    out.failed = payoutsToSend.error().message;
-    countPending();
-    return out;
+  if (!toSend) {
+    out.failed.push_back("the payouts: " + toSend.error().message);
+    return;
   }
-  for (const chain::SendResult& sent : payouts_->send(payoutsToSend.value())) {
+  for (const chain::SendResult& sent : payouts_->send(toSend.value())) {
     out.sent.push_back(sent);
   }
-  stepClosing(out, finalized);
-  countPending();
-  return out;
 }
 
 void LedgerLink::stepClosing(Records& out, uint64_t finalized) {
@@ -378,17 +433,21 @@ void LedgerLink::stepClosing(Records& out, uint64_t finalized) {
   }
   auto read = closing_->read(plan, nowMs / 1000);
   if (!read) {
-    out.failed = "the close: " + read.error().message;
+    out.failed.push_back("the close: " + read.error().message);
     return;
   }
   if (!read.value().stop.empty()) {
-    out.stop = read.value().stop;
+    if (read.value().everyPiece) {
+      out.stop = read.value().stop;
+      return;
+    }
+    out.stops.emplace_back(PIECE_CLOSE, read.value().stop);
     return;
   }
   closingFinal_.offer(read.value().at, chain::Concluded{read.value().settle, {}, {}});
   auto final = closingFinal_.take(chain_, finalized);
   if (!final) {
-    out.failed = "the close: " + final.error().message;
+    out.failed.push_back("the close: " + final.error().message);
     return;
   }
   // What the newest read shows settled is not sent again while its block waits to be final.
@@ -402,7 +461,7 @@ void LedgerLink::stepClosing(Records& out, uint64_t finalized) {
     return records;
   });
   if (!toSend) {
-    out.failed = "the close: " + toSend.error().message;
+    out.failed.push_back("the close: " + toSend.error().message);
     return;
   }
   for (const chain::BuiltClosing& b : read.value().built) {
@@ -422,13 +481,13 @@ void LedgerLink::stepRent(Records& out, uint64_t finalized) {
       [](engine::Bank& bank, int64_t now) { return std::make_pair(chain::Rent::plan(bank.book()), now); });
   auto read = rent_->read(plan, nowMs / 1000);
   if (!read) {
-    out.failed = "the rent: " + read.error().message;
+    out.failed.push_back("the rent: " + read.error().message);
     return;
   }
   rentFinal_.offer(read.value().at, chain::Concluded{read.value().settle, {}, {}});
   auto final = rentFinal_.take(chain_, finalized);
   if (!final) {
-    out.failed = "the rent: " + final.error().message;
+    out.failed.push_back("the rent: " + final.error().message);
     return;
   }
   // What the newest read shows settled is not sent again while its block waits to be final.
@@ -442,7 +501,7 @@ void LedgerLink::stepRent(Records& out, uint64_t finalized) {
     return records;
   });
   if (!toSend) {
-    out.failed = "the rent: " + toSend.error().message;
+    out.failed.push_back("the rent: " + toSend.error().message);
     return;
   }
   for (const chain::SendResult& sent : rent_->send(toSend.value())) {
@@ -461,7 +520,7 @@ void LedgerLink::stepAnswers(Records& out, uint64_t finalized) {
   const std::optional<chain::Position> at = followAt_ && followAt_->height >= journaled ? followAt_ : journaledAt;
   auto step = answers_->follow(at);
   if (!step) {
-    out.failed = step.error().message;
+    out.failed.push_back("the answers: " + step.error().message);
     return;
   }
   if (!step.value().stop.empty()) {
@@ -474,7 +533,7 @@ void LedgerLink::stepAnswers(Records& out, uint64_t finalized) {
     auto written = teller_.withBank(
         [&](engine::Bank& bank, int64_t) { return bank.followed(to.height, to.hash, step.value().challenges); });
     if (!written) {
-      out.failed = written.error().message;
+      out.failed.push_back("the answers: " + written.error().message);
       return;
     }
     for (const uint64_t id : step.value().challenges) {
@@ -491,7 +550,7 @@ void LedgerLink::stepAnswers(Records& out, uint64_t finalized) {
   }
   auto read = answers_->read(open);
   if (!read) {
-    out.failed = read.error().message;
+    out.failed.push_back("the answers: " + read.error().message);
     return;
   }
   auto [plan, nowMs] = teller_.withBank([&](engine::Bank& bank, int64_t now) {
@@ -506,7 +565,7 @@ void LedgerLink::stepAnswers(Records& out, uint64_t finalized) {
   answersFinal_.offer(read.value().at, chain::Concluded{plan.settle, {}, plan.ended});
   auto final = answersFinal_.take(chain_, finalized);
   if (!final) {
-    out.failed = final.error().message;
+    out.failed.push_back("the answers: " + final.error().message);
     return;
   }
   // What the newest read shows settled is not sent again while its block waits to be final.
@@ -521,7 +580,7 @@ void LedgerLink::stepAnswers(Records& out, uint64_t finalized) {
     return records;
   });
   if (!toSend) {
-    out.failed = toSend.error().message;
+    out.failed.push_back("the answers: " + toSend.error().message);
     return;
   }
   for (const chain::AnswerBuilt& answer : built.answers) {

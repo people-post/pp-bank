@@ -47,6 +47,11 @@ struct AnchorRead {
   std::string rentShort;
   /** The same for a final commitment of `state.next`, its bound its slot, the release delay and the check window. */
   std::string rentShortFinal;
+  /**
+   * Why the anchor stops (its own stop, the payouts and the close going on): a bond no longer open before the series'
+   * final commitment, slashed or released, after which the series commits no more. Empty when it doesn't.
+   */
+  std::string stop;
 };
 
 /** What the book says to do with what was read, taken under the bank's lock. */
@@ -55,6 +60,8 @@ struct AnchorPlan {
   std::vector<Settle> settle;
   /** Why the bank stops, for the operator; empty when it doesn't. */
   std::string stop;
+  /** A commitment the bank's ledger key made with another root: the stop holds for every piece of the link. */
+  bool everyPiece{false};
   /** Why nothing is built yet (a period not closed, a return not final): for `/status`; empty when nothing waits. */
   std::string waits;
   /** The closed period to commit, when one is due and none is pending; and the deposits its close counted. */

@@ -78,6 +78,7 @@ Roe<ReturnsRead> Returns::read(const ReturnsPlan& plan, int64_t nowS) {
       if (reached) {
         // Only the bank's ledger key returns, and it journals every record before the first send.
         out.stop = "deposit " + std::to_string(owed.deposit) + " was returned with no record of the bank's";
+        out.everyPiece = true;
         return out;
       }
       auto built = buildRecord(rules.value(), genesisHash_, signer_,

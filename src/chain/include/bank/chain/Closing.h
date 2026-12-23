@@ -57,6 +57,11 @@ struct ClosingRead {
   std::string waits;
   /** What only the operator can mend: the series' final commitment isn't the bank's. */
   std::string stop;
+  /**
+   * A final commitment of the bank's ledger key the bank did not make (another period, another tree): the stop holds
+   * for every piece of the link (projects/ledger DESIGN § 2, "Stop, don't guess").
+   */
+  bool everyPiece{false};
   /** The vault closed or drained and the bond released: nothing is left to do but pay what the vault owes. */
   bool closed{false};
 };

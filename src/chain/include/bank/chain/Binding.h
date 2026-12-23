@@ -20,6 +20,8 @@ struct BindingTick {
   std::vector<VaultDeposit> pending;
   /** Why the bank stops, for the operator; empty when it doesn't. */
   std::string stop;
+  /** As `DepositsRead::everyPiece`: the stop holds for every piece of the link. */
+  bool everyPiece{false};
 };
 
 /**
