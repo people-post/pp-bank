@@ -26,7 +26,7 @@ a clock or opens a connection of its own.
 | `Answers` | Every challenge of the bank's bond, answered from the closed period of the commitment it copied (its tree rebuilt from the book and checked against the commitment) and the journal (the owner's last authorization, kept on the leaf), each answer checked by pp-ledger's own `answer` run over the proven bond and series before it is sent; what it can't answer raised with why. |
 | `Setup` | The operator's command line for the chain (`pp-bank setup`): make the series, the vault and the bond (in that order, PG047), each checked first by the program's own `checkCreate` under every config in force and funded with its rent through what its series needs and `ledger.rent_weeks` beyond; and `setup close`, which journals the bank's closing (the steps after it are the link's `Closing`). The rent kept ahead after the setup is the ledger link's. |
 | `Closing` | The steps after `setup close` (§ 2, "Closing, step by step"): the vault's `close` over the final commitment once it has stood its wait with no challenge open (its shard nodes from the bank's tree, a new id for each distribution), a `refund` of each deposit the final commitment doesn't count, then the bond's `release`; each journaled as a record, settled from what the vault and the bond show. |
-| `Rent` | The rent kept ahead after the setup: for the series, the vault and the bond, how far each is paid and what its series needs, read under every config in force; a top-up from the ledger account when one is short of half `ledger.rent_weeks` ahead, journaled before its first send, settled once not needed, built again once dead; the alarms for an account short and a ledger account running low. |
+| `Rent` | The rent kept ahead after the setup: for the series, the vault and the bond, how far each is paid and what its series needs, read under every config in force; a top-up from the ledger account when one is short of half `ledger.rent_weeks` ahead, journaled before its first send, settled past its window, done or dead and built again; the alarms for an account short and a ledger account running low. |
 
 The engine stays as it is: `Book` decides and applies, the `Journal` keeps effects, the `Standby` follows. Phase 3
 adds effects (a reference issued, a deposit seen and credited, a period closed, a record built and settled, a payout
@@ -144,10 +144,14 @@ above, which run only on the primary.
 - **A record's id, window and fee, exactly.** The id is the engine's `recordId`: the first 8 bytes, big-endian, of
   SHA-256 over `pp-bank/record-id/v1`, the kind's byte (1 commit, 2 return, 3 payout, 4 answer, 5 rent, 6 setup, 7
   pay, 8 close, 9 release, 10 refund) and the object as the engine's `Records.h` gives it for the kind (the period;
-  the deposit's number; the debit; the challenge's account; the account and the period; the account made; the vault's
-  payout number; the vault; the bond; the deposit's number), never 0. The window opens a minute before the bank's
-  clock and lasts an hour, or the network's `maxValidationTimespanSeconds` when that is shorter: one not in a block by
-  then is dead and built again, and the series' period and deadline must hold finality twice and a window (the setup
+  the deposit's number; the debit; the challenge's account; for rent the account, the slot it pays through and the
+  slot of the read that built it; the account made; the vault's payout number; the vault; the bond; the deposit's
+  number), never 0. A rent top-up names its read's slot because no two of an account's share one: one is built only
+  with none pending, and one pending settles only at a read past its window. So a rent rise that keeps the same target
+  is a new record, not an included id; the amount could repeat and is not named. A rent object journaled before, the
+  account and the slot alone, is still read. The window opens a minute before the bank's clock and lasts an hour, or the
+  network's `maxValidationTimespanSeconds` when that is shorter: one not in a block by then is dead and built again, and
+  the series' period and deadline must hold finality twice and a window (the setup
   checks it), so the network's day would ask days of them; the fee is what a node asks of a program call (pp-ledger's
   ProgramTxHandler): the size fee (`calculateSizeFee`) on its arguments, the effects the node fills in when it runs it
   and 8 bytes for each account id it names (PG051), plus the cost (`programs.costOf`) of every frame it runs, nested
@@ -312,13 +316,15 @@ above, which run only on the primary.
 - **Rent and fees ahead.** The ledger link keeps the series', the vault's and the bond's rent paid `ledger.rent_weeks`
   ahead (FORMATS § 7) of the slot the series needs it through for its next commitment (`livesThrough`, PG046), under
   every config in force, the smallest any gives. An account paid less than half the weeks ahead gets one transfer from
-  the ledger account back to the whole weeks, journaled as a record (kind `rent`, its object the account and the slot
-  it pays through) before its first send and sent again as the same bytes; it is settled once the account no longer
-  needs one, and dead once a block past its window shows the account still short, then built again. An account short
-  of what its series needs now, a top-up the ledger account can't pay, and a ledger account holding less than the
-  weeks ahead of all three are alarms: `/status` shows how far each is paid, what its series needs and the ledger
-  account's balance, and `/metrics` the balance and the alarms (the operator tops the ledger account up; nothing else
-  does). The step runs before the commitment, which the series takes only with its accounts' rent paid.
+  the ledger account back to the whole weeks, journaled as a record (kind `rent`, its object the account, the slot it
+  pays through and the slot of the read that built it) before its first send and sent again as the same bytes; it is
+  settled only once a block past its window shows the account, when it can no longer land beside a later one: done if
+  the account no longer needs one, dead and built again if it is still short. An account short of what its series needs
+  now, a top-up the ledger account can't pay, and a ledger account holding less than the weeks ahead of all three are
+  alarms: `/status` shows how far each is paid, what its series needs and the ledger account's balance, and `/metrics`
+  the balance and the alarms (the operator tops the ledger account up; nothing else does). The step runs before the
+  commitment, which the series takes only with its accounts'
+  rent paid.
 - **Closing, step by step.** A bank closes as a late one is frozen (pp-specs BA015): for new money, never for
   withdrawals.
   1. `pp-bank setup close` journals a closing effect naming the period it ends with (the open one, or a later one
@@ -491,9 +497,6 @@ One branch and one PR, a commit per step, draft until the end-to-end passes:
   - A record the chain refuses (`Sent::Refused`) is counted and warned of, sent again to its window's end, dead, and
     built again, without end: "refused is a stop" holds when a record is built, not when it is sent. Follow-up: a
     refusal that names the record itself (not a transport or a busy relay) stops its piece with the chain's reason.
-  - A rent top-up's id is its account and target slot, so a rent rise with the same target is refused by the book as an
-    included id every step, and the rent alarms go stale. Follow-up: the top-up's object names its amount too (a new
-    object for that kind; the ids already journaled keep theirs).
   - Bounds are checked at setup only: `ledger.rent_weeks` in the running link, the period, slot and deadline numbers,
     and a found bond's `held` against `setup.stake`. Follow-up: the link checks the same bounds when it starts, a stop
     naming the setting.

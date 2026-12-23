@@ -1,7 +1,7 @@
 // The rent ahead (projects/ledger DESIGN § 2, "Rent and fees ahead") over a scripted chain and a real bank: nothing while
 // each account is paid half the weeks ahead past what its series needs; below, a transfer back to the whole weeks,
-// journaled before its first send and sent again as the same bytes, settled once the account no longer needs one,
-// built again once dead; an account short of what its series needs, and a ledger account running low, raised.
+// journaled before its first send and sent again as the same bytes, settled past its window (done when the account no
+// longer needs one, else dead and built again); an account short of what its series needs, and a ledger account running low, raised.
 
 #include "TestBank.h"
 #include "TestChain.h"
@@ -28,6 +28,8 @@ namespace {
 constexpr uint64_t SLOT = 500;
 constexpr int64_t NOW_S = 1'000;
 constexpr uint64_t WEEKS = 4;
+/** A slot whose block starts past the window of a record built at `NOW_S`. */
+constexpr uint64_t PAST_WINDOW = 5'000;
 
 LedgerSigner signerOf(char seed) {
   auto pair = crypto::MlDsa::GenerateKeyPairFromSeed(crypto::ByteVector(32, static_cast<uint8_t>(seed)));
@@ -133,14 +135,64 @@ TEST_F(RentTest, AnAccountShortIsToppedUpToTheWholeWeeksOnceThenSettled) {
   ASSERT_EQ(view.sent.size(), 2u);
   EXPECT_EQ(view.sent.back(), view.sent.front());
 
-  // Landed: the series holds what it was sent, no top-up needed.
+  // Landed: the series holds what it was sent, no top-up needed; settled once read past its window, when it can no
+  // longer land beside a later one.
   balanceOf(SERIES, static_cast<int64_t>(transfer.amount));
+  read = step();
+  EXPECT_TRUE(read.settle.empty()) << "in its window";
+  EXPECT_TRUE(read.built.empty());
+  view.accounts[SERIES].slot = PAST_WINDOW;
   read = step();
   ASSERT_EQ(read.settle.size(), 1u);
   EXPECT_EQ(read.settle.front().outcome, SettledEffect::Outcome::Included);
   EXPECT_TRUE(read.built.empty());
   EXPECT_TRUE(read.alarms.empty()) << read.alarms.front();
   EXPECT_TRUE(Rent::plan(bank->book()).pending.empty());
+}
+
+// From review: a rent rise after a top-up landed, its target slot the same, is a new top-up; with the account and the
+// target alone it was the included one's id, refused by the book every step.
+TEST_F(RentTest, ARentRiseWithTheSameTargetIsANewTopUp) {
+  balanceOf(SERIES, 0);
+  RentRead read = step();
+  ASSERT_EQ(read.built.size(), 1u);
+  const uint64_t target = read.built.front().through;
+  const auto first = transferIn(view.sent.front());
+  balanceOf(SERIES, static_cast<int64_t>(first.amount));
+  view.accounts[SERIES].slot = PAST_WINDOW;
+  read = step();
+  ASSERT_EQ(read.settle.size(), 1u);
+  EXPECT_EQ(read.settle.front().outcome, SettledEffect::Outcome::Included);
+
+  // The rent triples; what the series needs, and so the target, stays.
+  view.chainConfig.inForce.minFeeCoefficients = {3, 3, 3};
+  view.accounts[SERIES].slot = PAST_WINDOW + 1;
+  const size_t sent = view.sent.size();
+  read = step();
+  ASSERT_EQ(read.built.size(), 1u) << "topped up again";
+  EXPECT_EQ(read.built.front().through, target);
+  ASSERT_EQ(view.sent.size(), sent + 1);
+  const auto second = transferIn(view.sent.back());
+  EXPECT_NE(second.idempotentId, first.idempotentId) << "not the landed one's id, which the chain holds";
+  EXPECT_EQ(Rent::plan(bank->book()).pending.size(), 1u);
+}
+
+// From review: a top-up is settled only past its window. Read done in it (the balance enough, say after a rent drop),
+// it could still land, and a top-up built after it land beside it: the account paid twice.
+TEST_F(RentTest, ATopUpInItsWindowIsNotSettledByTheBalanceAlone) {
+  balanceOf(SERIES, 0);
+  ASSERT_EQ(step().built.size(), 1u);
+  const size_t sent = view.sent.size();
+  balanceOf(SERIES, 1'000'000'000);
+  view.accounts[SERIES].slot = SLOT + 1;
+  RentRead read = step();
+  EXPECT_TRUE(read.settle.empty()) << "it can still land";
+  EXPECT_EQ(Rent::plan(bank->book()).pending.size(), 1u);
+  balanceOf(SERIES, 0);
+  read = step();
+  EXPECT_TRUE(read.built.empty()) << "none built beside the pending one";
+  EXPECT_EQ(view.sent.size(), sent + 2) << "the same bytes again";
+  EXPECT_EQ(view.sent.back(), view.sent.front());
 }
 
 TEST_F(RentTest, ATopUpDeadPastItsWindowIsBuiltAgain) {
@@ -172,7 +224,9 @@ TEST_F(RentTest, ALedgerAccountShortIsAnAlarmNotARecord) {
 }
 
 TEST_F(RentTest, ARentObjectNamesItsAccount) {
-  EXPECT_EQ(rentAccountOf(rentObject(SERIES, 1234)), SERIES);
+  EXPECT_EQ(rentAccountOf(rentObject(SERIES, 1234, 500)), SERIES);
+  EXPECT_NE(rentObject(SERIES, 1234, 500), rentObject(SERIES, 1234, 501)) << "the read's slot named";
+  EXPECT_EQ(rentAccountOf(objectOf(SERIES) + objectOf(1234)), SERIES) << "one journaled before, account and slot";
   EXPECT_FALSE(rentAccountOf(objectOf(SERIES)));
 }
 

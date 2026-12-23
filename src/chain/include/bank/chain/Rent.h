@@ -42,8 +42,9 @@ struct RentPlan {
 /** A top-up built for an account with none pending: journaled before its first send. */
 struct BuiltRent {
   uint64_t account{0};
-  /** The slot it pays through: the record's object with the account. */
+  /** The slot it pays through, and the slot of the read that built it: the record's object with the account. */
   uint64_t through{0};
+  uint64_t readSlot{0};
   BuiltRecord record;
 };
 
@@ -60,9 +61,15 @@ struct RentRead {
   std::vector<std::string> alarms;
 };
 
-/** A rent record's object: the account it pays and the slot it pays through. */
-std::string rentObject(uint64_t account, uint64_t through);
-/** The account a rent record's object pays; none for one that isn't a rent object. */
+/**
+ * A rent record's object: the account it pays, the slot it pays through and the slot of the read that built it, which
+ * no two of an account's top-ups share (projects/ledger DESIGN § 2, "A record's id, window and fee, exactly").
+ */
+std::string rentObject(uint64_t account, uint64_t through, uint64_t readSlot);
+/**
+ * The account a rent record's object pays, also of one journaled before as the account and the slot alone; none for
+ * one that isn't a rent object.
+ */
 std::optional<uint64_t> rentAccountOf(std::string_view object);
 
 class Rent {
