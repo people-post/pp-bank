@@ -621,14 +621,16 @@ void LedgerLink::stepAnswers(Records& out, uint64_t finalized) {
 
 bool LedgerLink::disputed(chain::RefusalWatch& watch, const std::vector<engine::RecordEffect>& toSend,
                           const char* piece, Records& out) {
+  bool stops = false;
   for (const chain::Disputed& d : watch.rebuilt(toSend)) {
-    if (d.second && piece != nullptr) {
-      out.stops.emplace_back(piece, d.why);
-      return true;
+    if (d.second && piece != nullptr && !stops) {
+      out.stops.emplace_back(piece, d.why); // logged as the piece's stop
+      stops = true;
+      continue;
     }
-    ledgerLog().error << "the ledger: " << d.why;
+    ledgerLog().error << "the ledger: " << d.why; // every other, also past a stop
   }
-  return false;
+  return stops;
 }
 
 void LedgerLink::sentBy(chain::RefusalWatch& watch, const std::vector<engine::RecordEffect>& records,

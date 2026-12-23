@@ -36,7 +36,7 @@ struct Disputed {
  * second in a row is a stop. Not built, the piece's own check judged, and it ends. Memory only: a restart starts afresh.
  *
  * "Built again" is by the record's subject: its id, the same when a piece builds a record for the same thing; a rent
- * top-up names its read's slot, so its subject is its account.
+ * top-up names its account's proven slot, so its subject is its account.
  *
  * Why a step after a death is enough: every piece plans from the book before its read, and a record pending in the
  * plan is never built beside; its death is journaled in the step's apply, after the read. So the next step's plan has
