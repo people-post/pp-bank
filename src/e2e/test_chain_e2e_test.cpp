@@ -88,6 +88,8 @@ protected:
   host::LedgerKey key;
   std::unique_ptr<host::Teller> teller;
   std::unique_ptr<host::LedgerLink> link;
+  /** The link's state after its last step. */
+  host::LedgerState last;
   std::vector<std::string> said;
 
   const ledger::TestChain::Account& ledgerAccount() const { return chain->accounts().at(0); }
@@ -127,7 +129,8 @@ protected:
     config.book.kept = 16;
     host::LedgerSettings ledger;
     ledger.relay = "the test chain";
-    ledger.genesisHash = crypto::BytesToHex(crypto::ByteVector(chain->genesisHash().begin(), chain->genesisHash().end()));
+    ledger.genesisHash =
+        crypto::BytesToHex(crypto::ByteVector(chain->genesisHash().begin(), chain->genesisHash().end()));
     ledger.account = ledgerAccount().id;
     ledger.rentWeeks = 1;
     config.ledger = ledger;
@@ -146,6 +149,8 @@ protected:
   }
 
   void TearDown() override {
+    // Every record the bank sent was one the chain took: a refusal is an alarm (a fee unpaid, a record out of turn).
+    EXPECT_EQ(last.refused, 0u) << last.lastRefusal;
     link.reset();
     teller.reset();
     opened.reset();
@@ -189,7 +194,7 @@ protected:
 
   /** The link stepped and the chain moved until `done`; false, with what the link last said, when it never is. */
   ::testing::AssertionResult until(const std::string& what, const std::function<bool()>& done) {
-    host::LedgerState state;
+    host::LedgerState& state = last;
     for (int round = 0; round < MAX_ROUNDS; ++round) {
       state = link->step();
       if (!state.stop.empty()) {
@@ -301,11 +306,11 @@ protected:
       auto list = owned::creditList(credits);
       auto path = ledger::program::Path::decode(bytes(l, "path"));
       ASSERT_TRUE(list && path);
-      const ledger::program::Leaf leaf{bytes(l, "key"),
-                                       owned::contentHash(number(l, "debited"), bytes(l, "last_auth"),
-                                                          number(l, "credited_before"), list.value().root().hash,
-                                                          bytes(l, "content")),
-                                       number(l, "amount")};
+      const ledger::program::Leaf leaf{
+          bytes(l, "key"),
+          owned::contentHash(number(l, "debited"), bytes(l, "last_auth"), number(l, "credited_before"),
+                             list.value().root().hash, bytes(l, "content")),
+          number(l, "amount")};
       auto top = path.value().rootFrom(leaf);
       ASSERT_TRUE(top) << top.error().message;
       EXPECT_EQ(top.value().hash, root) << "the leaf opens to the root the series keeps";
@@ -348,10 +353,10 @@ TEST_F(TestChainEndToEnd, SetupDepositTransferCommitmentProofAndAWithdrawalPaid)
   bobs.bringTo(paidIn);
   const uint64_t withdrawFee = 3;
   const int64_t before = balanceOnChain(destination().id);
-  ok(bob, contract::WithdrawFields{"e2e-withdraw", WITHDRAWN, destination().id,
-                                   authorize(bob.person, bobs, WITHDRAWN + withdrawFee,
-                                             owned::payoutPurpose(config.book.vault, WITHDRAWN, destination().id),
-                                             config.book.series)});
+  ok(bob, contract::WithdrawFields{
+              "e2e-withdraw", WITHDRAWN, destination().id,
+              authorize(bob.person, bobs, WITHDRAWN + withdrawFee,
+                        owned::payoutPurpose(config.book.vault, WITHDRAWN, destination().id), config.book.series)});
 
   // The period committed: each one's leaf opens to the root the series keeps.
   ASSERT_TRUE(until("period " + std::to_string(paidIn) + "'s commitment in a block", [&] {
@@ -364,10 +369,11 @@ TEST_F(TestChainEndToEnd, SetupDepositTransferCommitmentProofAndAWithdrawalPaid)
   checkProof(alice, paidIn);
   checkProof(bob, paidIn);
 
-  ASSERT_TRUE(until("bob's withdrawal paid", [&] { return balanceOnChain(destination().id) == before + static_cast<int64_t>(WITHDRAWN); }));
+  ASSERT_TRUE(until("bob's withdrawal paid",
+                    [&] { return balanceOnChain(destination().id) == before + static_cast<int64_t>(WITHDRAWN); }));
 }
 
-TEST_F(TestChainEndToEnd, AnUnknownReferenceReturnedThenTheCloseToTheBondsRelease) {
+TEST_F(TestChainEndToEnd, ReturnsThenTheCloseRefundingWhatTheFinalCommitmentDidntCount) {
   ASSERT_EQ(setUpOnChain(), host::SetupEnd::Done) << ::testing::PrintToString(said);
   run();
   Customer alice = open('\x21');
@@ -378,22 +384,36 @@ TEST_F(TestChainEndToEnd, AnUnknownReferenceReturnedThenTheCloseToTheBondsReleas
   // A deposit with no reference of the bank's: returned whole to its sender, who is out only its own call's fee.
   const int64_t payerBefore = balanceOnChain(payer().id);
   deposit(std::string(32, '\x7f'), 5'000, 2);
-  ASSERT_TRUE(until("the unknown deposit returned", [&] {
-    return balanceOnChain(payer().id) == payerBefore - static_cast<int64_t>(CALL_FEE);
+  ASSERT_TRUE(until("the unknown deposit returned",
+                    [&] { return balanceOnChain(payer().id) == payerBefore - static_cast<int64_t>(CALL_FEE); }));
+
+  // A deposit past the cap (BA019): credited up to it, the rest returned.
+  const uint64_t pastTheCap = config.book.cap - DEPOSIT + 700;
+  const int64_t payerBeforeCap = balanceOnChain(payer().id);
+  deposit(bytes(ref, "reference"), pastTheCap, 3);
+  ASSERT_TRUE(until("the deposit past the cap credited up to it, the rest returned", [&] {
+    return available(alice) == config.book.cap &&
+           balanceOnChain(payer().id) == payerBeforeCap - static_cast<int64_t>(pastTheCap - 700 + CALL_FEE);
   }));
 
   // `setup close`: the bank closes with the period open now. The link does the rest: the final commitment, the vault's
   // close once the release delay and the check window have passed with no challenge open, the bond's release.
-  auto closing = teller->withBank(
-      [](engine::Bank& bank, int64_t nowMs) { return bank.closing(bank.book().firstOpen(), nowMs); });
+  auto closing =
+      teller->withBank([](engine::Bank& bank, int64_t nowMs) { return bank.closing(bank.book().firstOpen(), nowMs); });
   ASSERT_TRUE(closing) << closing.error().message;
   const int64_t ledgerBefore = balanceOnChain(ledgerAccount().id);
+  // A deposit landing after the close took its count: the final commitment doesn't count it, so the close refunds it
+  // to its sender.
+  const int64_t payerBeforeLate = balanceOnChain(payer().id);
+  deposit(bytes(ref, "reference"), 4'000, 4);
   bool closed = false;
   ASSERT_TRUE(until("the bank closed", [&] { return closed = link->state().closed; }));
   EXPECT_TRUE(closed);
   const auto s = series();
   EXPECT_TRUE(s.ended) << "the final commitment";
   EXPECT_GT(balanceOnChain(ledgerAccount().id), ledgerBefore) << "the bond's stake back to the ledger account";
+  ASSERT_TRUE(until("the late deposit refunded",
+                    [&] { return balanceOnChain(payer().id) == payerBeforeLate - static_cast<int64_t>(CALL_FEE); }));
 }
 
 } // namespace

@@ -777,8 +777,14 @@ std::shared_ptr<const ClosedPeriod> Book::closedPeriod(uint64_t period) const {
 }
 
 std::vector<OwedReturn> Book::returnsOwed() const {
+  // Once the closing period is closed, a deposit past its count is no commitment's: the vault refuses its return once
+  // the series ended, and the close refunds it (projects/ledger DESIGN § 2, "Closing, step by step").
+  const std::optional<uint64_t> counted = closing_ ? closedDeposits(*closing_) : std::nullopt;
   std::vector<OwedReturn> out;
   for (const uint64_t number : owedReturns_) {
+    if (counted && number >= *counted) {
+      continue;
+    }
     out.push_back(OwedReturn{number, deposits_.at(number).credited});
   }
   return out;

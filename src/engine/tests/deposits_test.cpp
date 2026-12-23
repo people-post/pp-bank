@@ -380,6 +380,28 @@ TEST_F(ClosingTest, NoNewMoneyAndNoEntryPastItsLastPeriod) {
   EXPECT_EQ(after.error().code, pp::bank::contract::Refusal::Frozen);
 }
 
+// The vault refuses a return once the series ended, and the final commitment counts only the deposits its period's
+// close took: one past that count goes back by the close's refund, so no return of it is owed.
+TEST_F(ClosingTest, ADepositPastTheFinalCountIsTheClosesToRefundNoReturnOwed) {
+  book.apply(book.decideClosing(0, 10).value());
+  auto counted = book.decideSeen(SeenDeposit{1, 900, 41, reference, 300}, 10);
+  ASSERT_TRUE(counted);
+  book.apply(counted.value());
+  auto closed = book.decideClose(book.depositsFrom(), 120, 150'000);
+  ASSERT_TRUE(closed) << closed.error().message;
+  book.apply(closed.value());
+  ASSERT_EQ(book.closedDeposits(0), std::optional<uint64_t>(2));
+  ASSERT_EQ(book.returnsOwed().size(), 1u) << "deposit 1's return: the final commitment counts it";
+  EXPECT_EQ(book.returnsOwed()[0].deposit, 1u);
+
+  auto late = book.decideSeen(SeenDeposit{2, 900, 200, reference, 300}, 150'000);
+  ASSERT_TRUE(late);
+  EXPECT_EQ(late.value().credited, 0u);
+  book.apply(late.value());
+  ASSERT_EQ(book.returnsOwed().size(), 1u) << "none of deposit 2, past the final count";
+  EXPECT_EQ(book.returnsOwed()[0].deposit, 1u);
+}
+
 TEST_F(ClosingTest, ItCanEndOnlyWithAPeriodNotYetClosing) {
   book.apply(book.decideClose(book.depositsFrom(), 120, 150'000).value());
   EXPECT_FALSE(book.decideClosing(0, 150'000)) << "period 0 closed";

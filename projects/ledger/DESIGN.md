@@ -170,15 +170,17 @@ above, which run only on the primary.
   return that was only in a dropped block. A final return can't be dropped (only the operators' emergency reaches
   final blocks), so waiting for finality closes the gap with nothing from the chain.
 - **A return, sent and settled.** The returns owed are the deposits the bank accounted for with something to return
-  (`amount − credited`), each down to `keep` = what it credited. Each step builds one for every owed return with no
-  record pending or in a block, journals it, and only then sends it; it sends every pending one again, the same bytes. A
-  return settles by the vault, never by a send's answer: a vault proven at block h whose record of the deposit keeps
-  (`left − returning`) no more than `keep` settles it in a block at h; a vault proven at a block whose slot starts after
-  the record's window ends, without that, settles it dead, and the next step builds another (the same id, its old window
-  past). Both are journaled once the read's block is final, so a return settled is a final one, and the commitment that
-  counts the deposit waits for that. One return per deposit: the id is the deposit's, so a second return of one deposit
-  inside the first's window would be refused as a duplicate. The chain is read and the record built and sent holding
-  nothing; only the plan, the settling and the journaling go through the bank.
+  (`amount − credited`), each down to `keep` = what it credited. Once the closing period is closed, a deposit past its
+  count is owed none: the vault refuses a return once the series ended, and the close refunds it (§ 2, "Closing, step
+  by step"). Each step builds one for every owed return with no record pending or in a block, journals it, and only
+  then sends it; it sends every pending one again, the same bytes. A return settles by the vault, never by a send's
+  answer: a vault proven at block h whose record of the deposit keeps (`left − returning`) no more than `keep` settles
+  it in a block at h; a vault proven at a block whose slot starts after the record's window ends, without that,
+  settles it dead, and the next step builds another (the same id, its old window past). Both are journaled once the
+  read's block is final, so a return settled is a final one, and the commitment that counts the deposit waits for
+  that. One return per deposit: the id is the deposit's, so a second return of one deposit inside the first's window
+  would be refused as a duplicate. The chain is read and the record built and sent holding nothing; only the plan, the
+  settling and the journaling go through the bank.
 - **Payouts, step by step.** A withdrawal is owed from its debit's effect, which keeps what the vault's `withdraw`
   needs: the owner's authorization as signed (every debit leg journals its authorization, so the answers have it too),
   the account's key and the leaf's salt and ids in the debit's period, the debit leg's statement, its entry's hash and
@@ -383,9 +385,10 @@ What first use must not find open:
   reference of the bank's and one past the cap, returned (the latter past it); a transfer; the period committed,
   `proof` checked against the root the series keeps; a withdrawal, paid once due; then `setup close`: the final
   commitment, the vault's close once the release delay and the check window have passed, distributions over the final
-  tree, the uncounted deposit refunded, the bond released. Then, one at a time: a challenge of each kind answered, a
-  restart and a standby takeover at each step's edge, the deposits' read stopped across a period's end with a deposit
-  due, a return sent twice, a takeover between a record's send and its journal reaching the standby.
+  tree, a deposit seen after the final period's close refunded (no return of it sent), the bond released; every record
+  the bank sent taken by the chain. Then, one at a time: a challenge of each kind answered, a restart and a standby
+  takeover at each step's edge, the deposits' read stopped across a period's end with a deposit due, a return sent
+  twice, a takeover between a record's send and its journal reaching the standby.
 - The live part: `scripts/e2e/live.sh` brings up pp-ledger's smoke network from a checkout at the pin (its own
   scripts: beacon, relay, miners; the programs switched on by the admin keys), makes the bank's ledger account keyed
   by its ledger key alone, runs `pp-bank setup` and then the bank, and drives two customers with `pp_bank_e2e` (built
