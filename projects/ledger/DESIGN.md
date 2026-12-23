@@ -83,16 +83,18 @@ above, which run only on the primary.
   signed tip's slot (`genesisTime + slot × slotDuration` by the trail's config; slot timing is fixed at genesis). Never
   the bank's clock, and never a distance in slots: `finalAt` is a running maximum, so a distance would count early once
   a lowered finality bound is in force. The relay's `finalizedHeight` is a hint that moves it neither way: the search
-  starts at the higher of it and the last height found final (at a start with no hint, the tip, so the cost follows
-  the gap whatever the relay says), then steps in doubling steps (up toward the tip while
-  final, down while not) and halves, each probe a block linked under the tip; so a relay that says too much credits
-  nothing early, and one that says too little holds nothing back; `/status` shows its word beside the bank's
-  (`relay_finalized`, `finalized`). A right hint costs two probes, once per checked tip. The block found final never
-  falls: the search never goes below it, an older tip still over it keeps it (that tip's slot only holds the rest
-  back), a tip below it is stale (ask again), and a tip it is not under is a rewound final block (a stop). Records
-  settle, the follower reads and deposits are credited by it. The beacon's signed mark of the final block (pp-ledger
-  FN010, accepted 2026-12-23, not built yet) will be a signed starting point a relay can't move, no more: the bank walks
-  the run under the tip either way.
+  starts at the higher of it and the last height found final (at a start with no hint, the tip, so the cost follows the
+  gap whatever the relay says), then steps in doubling steps (up toward the tip while final, down while not) and halves,
+  each probe a block linked under the tip; so a relay that says too much credits nothing early, and one that says too
+  little holds nothing back; `/status` shows its word beside the bank's (`relay_finalized`, `finalized`). A right hint
+  costs two probes, once per checked tip. The block found final never falls: the search never goes below it, an older
+  tip still over it keeps it (that tip's slot only holds the rest back), a tip below it is stale (ask again), and a tip
+  it is not under is a rewound final block (a stop). Records settle, the follower reads and deposits are credited by it.
+  The beacon's signed statement of the final block (`STATUS.signedFinal`, pp-ledger FN010, from lib-v7.4.0) is neither
+  the search's start nor the source of the final block: it is for a client that holds no run of headers, and to a reader
+  that finds the final block itself under the checked tip it adds nothing: the relay's height and the statement are both
+  only a start, and the search costs the same from either. Checking a served statement against the block found is not
+  built yet (§ 6).
 - **Final before credit** (BA018). A deposit is credited only once final: its slot at or below the final block's. Until
   then it is shown as pending in `balance` and moves nothing, so a rewind above finality has nothing to undo: a later
   read shows it again, or not. A deposit turns final only once a tip lands past its `finalAt`, not when the time comes:
@@ -548,6 +550,13 @@ One branch and one PR, a commit per step, draft until the end-to-end passes:
   restored identity can open an uncredited deposit, stay with the watcher's design (pp-specs CURRENT_STATE).
 - **Settled (pp-specs #123, 2026-12-22):** a period's tree holds a statement leaf per receipt statement, so an
   `included` challenge has a leaf to answer it; the vector cases follow from pp-bank's contract tests.
+- **Settled (2026-12-23):** the beacon's signed statement of the final block (pp-ledger FN010) is not used as the
+  search's start, nor as the final block: § 2, "Final by the chain's rule, under the checked tip", says why.
+- **Open (low priority):** the check of a served statement (pp-ledger FN010, SERVICE_API § Following), as other
+  following readers make it, since the bank holds the headers: against the block the search finds under that same tip, a
+  statement its generation's key signed that names another block is refused, said on `/status` and counted; the bank's
+  own block stands, never a stop. A statement naming a block below the one the bank already found final (an older tip
+  still over it) is not compared: the run under the tip starts there.
 - **Open:** the closed periods keep their statements in memory, a leg's sequence and hash each (40 bytes); a bank with
   millions of legs a period would rebuild a period's from the journal when a challenge asks, rather than keep them.
 - **Open (from review, 2026-12-23), each with its follow-up.** Found in the code read before the merge; each changes
