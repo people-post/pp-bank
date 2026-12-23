@@ -136,6 +136,15 @@ Roe<ChainStatus> ClientChainView::status() {
     }
     return failed("signed tip", ok.error().message);
   }
+  if (tip_ && tip.generation < tip_->generation) {
+    // The generation of a checked tip never falls: once a block commits one, a relay that leaves that block out of its
+    // proof (still syncing, or wrong) shows the older generation going on. A wait as above, never a stop.
+    trail_.reset();
+    return RoeErrorBase("waiting: beacon generation " + std::to_string(tip_->generation) +
+                        " signed the tip checked last, at block " + std::to_string(tip_->height) + ", and generation " +
+                        std::to_string(tip.generation) + "'s tip is at block " + std::to_string(tip.height) +
+                        ": until the relay shows generation " + std::to_string(tip_->generation) + "'s chain");
+  }
   const bool newTip = !finalFor_ || !(*finalFor_ == tip);
   if (newTip && !finalizedHash_.empty()) {
     // The block found final never falls: a tip below it is stale (ask again), and one it is not under rewound a final
@@ -159,6 +168,12 @@ Roe<ChainStatus> ClientChainView::status() {
     }
   }
   tip_ = tip;
+  if (held_ && tip.generation >= held_->generation) {
+    // A block commits the held generation (the trail has it in force): from here the checked tip's generation bounds.
+    heldRecord_.reset();
+    held_.reset();
+    heldTip_.reset();
+  }
   if (config) {
     config_ = std::move(config);
     tipStartS_ = *tipStartS;
@@ -184,11 +199,14 @@ Roe<ChainStatus> ClientChainView::status() {
 }
 
 void ClientChainView::holdInto(ledger::AuthorityTrail& trail) {
-  if (!held_) {
+  // Under a proof that commits the held generation, a tip must be of it or later (verifyTip): nothing to bound. The pair
+  // is kept until such a tip checks.
+  if (!held_ || held_->generation <= trail.beacon().generation) {
     return;
   }
-  const bool committed = held_->generation <= trail.authority().beacon.generation;
-  if (committed || !trail.acceptOutOfBand(*heldRecord_)) {
+  // Checked again under each trail, as a node re-checks what it holds: an admin set that no longer signs it, or a
+  // recovery pending (the admin set frozen), drops it.
+  if (!trail.acceptOutOfBand(*heldRecord_)) {
     heldRecord_.reset();
     held_.reset();
     heldTip_.reset();
@@ -222,8 +240,8 @@ std::string ClientChainView::weighCertificate(const ledger::Client::BeaconState&
 }
 
 Roe<void> ClientChainView::offerGenerationTip(const ledger::Client::SignedTip& tip) {
-  if (!held_ || tip.generation != held_->generation) {
-    return {}; // none held, or another generation's (a relay that knows more): skipped
+  if (!held_ || tip.generation != held_->generation || held_->generation <= trail_->beacon().generation) {
+    return {}; // none held, another generation's (a relay that knows more), or the held one committed: skipped
   }
   auto taken = trail_->acceptGenerationTip(tip);
   if (!taken) {

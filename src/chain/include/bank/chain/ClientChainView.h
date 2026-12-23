@@ -45,8 +45,9 @@ private:
   Roe<ledger::Ledger::Block> checkedBlock(uint64_t height);
   /**
    * The held certificate and its generation's tip handed to the trail just built (projects/ledger DESIGN § 2, "A rotation
-   * the bank has seen bounds the old generation"); dropped once the trail has that generation in force, or once the held
-   * certificate no longer checks under it (an admin set replaced).
+   * the bank has seen bounds the old generation"); dropped once the held certificate no longer checks under it (an admin
+   * set that no longer signs it, a recovery pending: as on a node). Not handed to a trail that has its generation in
+   * force; kept until a tip of it checks.
    */
   void holdInto(ledger::AuthorityTrail& trail);
   /** `STATUS`' certificate, if above the generation in force: checked, and held if the trail keeps it. Why it stops. */
@@ -71,7 +72,9 @@ private:
   LinkedRun run_;
   /**
    * A certificate shown out of band that the trail keeps (its record, to hand to every new trail, and what it says), and
-   * the lowest tip of its generation read: memory only, whatever a later `STATUS` shows.
+   * the lowest tip of its generation read: memory only, whatever a later `STATUS` shows. Dropped once a tip of that
+   * generation checks (a block commits it), or a later certificate replaces it; from then on the generation of the
+   * checked tip (`tip_`) never falls.
    */
   std::optional<ledger::Ledger::Record> heldRecord_;
   std::optional<ledger::BeaconCertificate> held_;
