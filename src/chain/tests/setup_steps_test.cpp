@@ -393,6 +393,39 @@ TEST_F(SetupStepsTest, TheSeriesMadeStaysTheBanksWhenTheNetworksBoundsChange) {
   EXPECT_NE(step(other).stop.find("configure another id"), std::string::npos);
 }
 
+// From review: a bond found made with the configured terms but another stake is a stop naming setup.stake, not the
+// bond taken as the configuration's.
+TEST_F(SetupStepsTest, ABondFoundHoldingAnotherStakeIsAStop) {
+  view.state.tip = SLOT + 10;
+  view.state.finalized = SLOT + 5;
+  view.accounts[ID_SERIES] = madeAs(BuiltIn::SERIES, made().series.encode());
+  view.accounts[ID_VAULT] = madeAs(BuiltIn::VAULT, made().vault.encode());
+  view.accounts[ID_BOND] = madeAs(BuiltIn::BOND, made().bond.encode(), terms.stake / 2);
+  ChainSetup setup(view, terms, signer, chain.at(0).hash);
+  SetupRead read = step(setup);
+  EXPECT_NE(read.stop.find("not setup.stake"), std::string::npos) << read.stop;
+  EXPECT_FALSE(read.done);
+  EXPECT_TRUE(view.sent.empty());
+
+  view.accounts[ID_BOND] = madeAs(BuiltIn::BOND, made().bond.encode(), terms.stake);
+  ChainSetup again(view, terms, signer, chain.at(0).hash);
+  read = step(again);
+  EXPECT_TRUE(read.stop.empty()) << read.stop;
+
+  // Slashed, its held is what the slash left: no longer the setup's to compare.
+  ProvenAccount slashed = madeAs(BuiltIn::BOND, made().bond.encode(), terms.stake / 2);
+  ledger::ProgramAccount account;
+  ASSERT_TRUE(account.ltsFromString(slashed.attachment));
+  bond::State state;
+  state.status = bond::Status::Slashed;
+  account.storage["state"] = state.encode();
+  slashed.attachment = account.ltsToString();
+  view.accounts[ID_BOND] = slashed;
+  ChainSetup later(view, terms, signer, chain.at(0).hash);
+  read = step(later);
+  EXPECT_EQ(read.stop.find("not setup.stake"), std::string::npos) << read.stop;
+}
+
 TEST_F(SetupStepsTest, AnIdTakenIsAStop) {
   view.accounts[ID_SERIES] = madeAs(BuiltIn::VAULT, made().vault.encode());
   ChainSetup setup(view, terms, signer, chain.at(0).hash);

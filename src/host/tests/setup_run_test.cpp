@@ -47,10 +47,11 @@ ChainConfig chainWithPrograms() {
   return out;
 }
 
-ProvenAccount madeAs(uint64_t program, const std::string& terms) {
+ProvenAccount madeAs(uint64_t program, const std::string& terms, uint64_t held = 0) {
   ledger::ProgramAccount account;
   account.program = program;
   account.terms = terms;
+  account.held = held;
   ProvenAccount proven;
   proven.block = SLOT;
   proven.slot = SLOT;
@@ -198,7 +199,7 @@ TEST_F(SetupRunTest, ItIsDoneOnceTheThreeAreInAFinalBlock) {
   ASSERT_TRUE(made) << made.error().message;
   view.accounts[config.book.series] = madeAs(BuiltIn::SERIES, made.value().series.encode());
   view.accounts[config.book.vault] = madeAs(BuiltIn::VAULT, made.value().vault.encode());
-  view.accounts[config.book.bond] = madeAs(BuiltIn::BOND, made.value().bond.encode());
+  view.accounts[config.book.bond] = madeAs(BuiltIn::BOND, made.value().bond.encode(), config.setup.stake);
   EXPECT_EQ(run(), SetupEnd::Done);
   ASSERT_FALSE(said.empty());
   EXPECT_NE(said.back().find("are made"), std::string::npos) << said.back();
