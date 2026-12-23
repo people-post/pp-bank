@@ -120,9 +120,11 @@ above, which run only on the primary.
   record in the effects). The effects aren't known before a node runs the call, so each adapter states the most its
   method's can take (the storage writes the program's layout fixes, every number at full width), and the fee is priced
   on that bound: a fee above the minimum is taken whole, never refused. Both from the chain's config as the authority
-  proof shows it; with a change pending, the shorter window and the larger fee, so neither config refuses it. The
-  records are built with pp-ledger's operation library (`programCall`, `sign`, `signedRecord`), signed by the ledger
-  key, and packed as a node takes them; the adapters are the only code that names a program's method or arguments.
+  proof shows it; with a change pending, the shorter window and the larger fee, so neither config refuses it. A call a
+  config refuses on its bytes alone (above `maxCustomMetaSize`: a close over a deep tree on a small network, say) is a
+  stop, the same every read, not a record tried again. The records are built with pp-ledger's operation library
+  (`programCall`, `sign`, `signedRecord`), signed by the ledger key, and packed as a node takes them; the adapters are
+  the only code that names a program's method or arguments.
 - **The anchor, step by step.** Period p's tree is taken when the book closes p: the close gate holds back every entry
   of p + 1 until then, so no leaf has moved past p (one that has is a stop). The book keeps, for each closed period,
   every leaf open at its end brought to p (each account's, a zero-amount one too; the bank's own; each hold's while it

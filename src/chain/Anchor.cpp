@@ -317,6 +317,10 @@ Roe<AnchorBuilt> Anchor::build(const AnchorRead& read, const AnchorPlan& plan, i
                                period.lastSequence, plan.final, plan.deposits};
   auto built = buildRecord(read.rules, genesisHash_, signer_, programs::commitCall(series_, c), nowS);
   if (!built) {
+    out.stop = refusedStop(what + "'s commitment", built.error());
+    if (!out.stop.empty()) {
+      return out;
+    }
     return RoeErrorBase(what + "'s commitment: " + built.error().message);
   }
   // One whose window reaches past the deadline may land late: it pays the fee for the whole grace, the rest back.
@@ -327,6 +331,10 @@ Roe<AnchorBuilt> Anchor::build(const AnchorRead& read, const AnchorPlan& plan, i
     out.pay = series::lateFee(read.terms, read.bondHeld, read.terms.graceSlots, config.slotDuration);
     built = buildRecord(read.rules, genesisHash_, signer_, programs::commitCall(series_, c, out.pay), nowS);
     if (!built) {
+      out.stop = refusedStop(what + "'s commitment", built.error());
+      if (!out.stop.empty()) {
+        return out;
+      }
       return RoeErrorBase(what + "'s commitment: " + built.error().message);
     }
   }

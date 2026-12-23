@@ -83,7 +83,12 @@ Roe<ReturnsRead> Returns::read(const ReturnsPlan& plan, int64_t nowS) {
       auto built = buildRecord(rules.value(), genesisHash_, signer_,
                                programs::returnCall(vault_, programs::DepositReturn{owed.deposit, owed.keep}), nowS);
       if (!built) {
-        return RoeErrorBase("deposit " + std::to_string(owed.deposit) + "'s return: " + built.error().message);
+        const std::string which = "deposit " + std::to_string(owed.deposit) + "'s return";
+        out.stop = refusedStop(which, built.error());
+        if (!out.stop.empty()) {
+          return out;
+        }
+        return RoeErrorBase(which + ": " + built.error().message);
       }
       out.built.push_back(BuiltReturn{owed.deposit, std::move(built.value())});
     } else if (reached) {

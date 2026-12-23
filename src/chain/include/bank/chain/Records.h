@@ -122,9 +122,18 @@ struct BuiltRecord {
   int64_t untilSec{0};
 };
 
+/**
+ * buildRecord's error code when a config in force refuses the call's fee from the config alone (its bytes above
+ * `maxCustomMetaSize`, say): the same every read, so the step stops rather than tries again.
+ */
+constexpr int32_t E_CHAIN_REFUSES = 1;
+
 /** `call` by `signer`, its window opening a minute before `nowS`. */
 Roe<BuiltRecord> buildRecord(const RecordRules& rules, const std::string& genesisHash, const LedgerSigner& signer,
                              const CallRecord& call, int64_t nowS);
+
+/** The stop for `what`'s record when `error` is E_CHAIN_REFUSES; empty for any other error. */
+std::string refusedStop(const std::string& what, const RoeErrorBase& error);
 
 /** A pending record to settle. */
 struct Settle {

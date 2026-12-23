@@ -251,6 +251,12 @@ Roe<ClosingRead> Closing::read(const ClosingPlan& plan, int64_t nowS) {
       }
       close.ids = distributionIds(vaultId, nowS, programs::distributionsOf(close).size());
       if (auto made = built(programs::closeCall(vaultId, close)); !made) {
+        // Its shard nodes, created records and named ids past what one record may carry: the network's config
+        // decides that, so it is a stop.
+        out.stop = refusedStop("the vault's close", made.error());
+        if (!out.stop.empty()) {
+          return out;
+        }
         return RoeErrorBase("the vault's close: " + made.error().message);
       }
       out.waits = "the vault's close is sent";
@@ -265,7 +271,12 @@ Roe<ClosingRead> Closing::read(const ClosingPlan& plan, int64_t nowS) {
       continue;
     }
     if (auto made = built(programs::refundCall(vaultId, number)); !made) {
-      return RoeErrorBase("deposit " + std::to_string(number) + "'s refund: " + made.error().message);
+      const std::string which = "deposit " + std::to_string(number) + "'s refund";
+      out.stop = refusedStop(which, made.error());
+      if (!out.stop.empty()) {
+        return out;
+      }
+      return RoeErrorBase(which + ": " + made.error().message);
     }
     ++refunds;
   }

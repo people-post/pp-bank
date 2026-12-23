@@ -280,6 +280,19 @@ TEST_F(ClosingStepsTest, ADeeperTreeIsSplitAtTheShardLevel) {
   EXPECT_EQ(call.newAccountIds.size(), nonEmpty);
 }
 
+TEST_F(ClosingStepsTest, ACloseLargerThanARecordMayCarryIsAStop) {
+  ledger::program::distribution::Params params;
+  params.shardLeaves = 1;
+  view.chainConfig.inForce.programs.params.push_back(
+      ledger::ProgramParams{ledger::program::BuiltIn::DISTRIBUTION, params.encode()});
+  view.chainConfig.inForce.maxCustomMetaSize = 200; // a small network: the shards and their created records don't fit
+  readAt(FINAL + RELEASE_DELAY);
+  const ClosingRead read = step();
+  EXPECT_EQ(read.stop.rfind("the vault's close: the chain would refuse it: ", 0), 0u) << read.stop << read.waits;
+  EXPECT_TRUE(read.built.empty());
+  EXPECT_TRUE(view.sent.empty());
+}
+
 TEST_F(ClosingStepsTest, OnceClosedTheUncountedDepositIsRefundedAndTheBondReleased) {
   readAt(FINAL + RELEASE_DELAY, vault::Phase::Closed);
   ClosingRead read = step();

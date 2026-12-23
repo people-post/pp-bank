@@ -161,6 +161,20 @@ TEST(RecordsTest, EachIdACallNamesCountsEightBytesOfItsSizeFee) {
   EXPECT_GT(with.fee, without.fee);
 }
 
+TEST(RecordsTest, ACallPastWhatARecordMayCarryIsRefusedOnTheConfigAlone) {
+  const auto rules = recordRulesOf(chainOf(configWith(3600, RETURN_COST))).value(); // 4096 bytes at most
+  CallRecord named = returnCall(VAULT_ID, DepositReturn{3, 400});
+  for (uint64_t id = 101; id <= 700; ++id) {
+    named.newAccountIds.push_back(id); // 4800 bytes named
+  }
+  auto built = buildRecord(rules, std::string(32, '\x01'), signer(), named, NOW_S);
+  ASSERT_FALSE(built);
+  EXPECT_EQ(built.error().code, E_CHAIN_REFUSES) << built.error().message;
+  EXPECT_EQ(refusedStop("the return", built.error()),
+            "the return: the chain would refuse it: " + built.error().message);
+  EXPECT_EQ(refusedStop("the return", RoeErrorBase("a read failed")), "") << "any other error is tried again";
+}
+
 TEST(RecordsTest, ACommitmentIsBuiltForItsPeriodAndReadBack) {
   const auto rules = recordRulesOf(chainOf(configWith(3600, RETURN_COST))).value();
   const LedgerSigner by = signer();

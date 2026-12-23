@@ -17,11 +17,13 @@ namespace pp::bank::chain {
 
 namespace {
 
+constexpr size_t NAMED_ID_BYTES = 8;
+
 /**
  * The least fee `call` may carry, the larger any config in force asks: the size fee on its arguments and its effects at
- * their largest, plus each frame's cost; never below what pp-ledger's minimumFeeFor asks of the record as built.
+ * their largest, plus each frame's cost; never below what pp-ledger's minimumFeeFor asks of the record as built. A
+ * config that refuses it (calculateSizeFee above `maxCustomMetaSize`, say) gives E_CHAIN_REFUSES.
  */
-constexpr size_t NAMED_ID_BYTES = 8;
 
 Roe<uint64_t> feeFor(const RecordRules& rules, const ledger::operation::Operation& op, const CallRecord& call) {
   auto typed = op.record.decode();
@@ -35,7 +37,8 @@ Roe<uint64_t> feeFor(const RecordRules& rules, const ledger::operation::Operatio
         config, call.args.size() + call.effectsBytes + NAMED_ID_BYTES * call.newAccountIds.size());
     auto record = ledger::minimumFeeFor(config, typed.value());
     if (!size || !record) {
-      return RoeErrorBase("the record's fee: " + (size ? record.error().message : size.error().message));
+      return RoeErrorBase(E_CHAIN_REFUSES,
+                          "the record's fee: " + (size ? record.error().message : size.error().message));
     }
     uint64_t total = std::max(size.value(), record.value());
     std::vector<uint64_t> charges;
@@ -45,14 +48,14 @@ Roe<uint64_t> feeFor(const RecordRules& rules, const ledger::operation::Operatio
     for (const ledger::ProgramAccount& made : call.made) {
       auto rent = ledger::chain_tx::programRentFee(config, made);
       if (!rent) {
-        return RoeErrorBase("the record's fee: " + rent.error().message);
+        return RoeErrorBase(E_CHAIN_REFUSES, "the record's fee: " + rent.error().message);
       }
       charges.push_back(rent.value());
       charges.push_back(config.newAccountFee);
     }
     for (const uint64_t cost : charges) {
       if (cost > std::numeric_limits<uint64_t>::max() - total) {
-        return RoeErrorBase("the record's fee overflows");
+        return RoeErrorBase(E_CHAIN_REFUSES, "the record's fee overflows");
       }
       total += cost;
     }
@@ -147,6 +150,10 @@ Roe<BuiltRecord> buildRecord(const RecordRules& rules, const std::string& genesi
     return RoeErrorBase("the record: " + record.error().message);
   }
   return BuiltRecord{ledger::utl::binaryPack(record.value()), common.idempotentId, common.window.until};
+}
+
+std::string refusedStop(const std::string& what, const RoeErrorBase& error) {
+  return error.code == E_CHAIN_REFUSES ? what + ": the chain would refuse it: " + error.message : std::string();
 }
 
 Roe<SignerRead> readSigner(ChainView& chain, uint64_t series, const std::string& publicKey,

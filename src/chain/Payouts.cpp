@@ -217,6 +217,10 @@ Roe<PayoutsRead> Payouts::read(const PayoutsPlan& plan, int64_t nowS) {
     }
     auto built = buildRecord(rules.value(), genesisHash_, signer_, call.value(), nowS);
     if (!built) {
+      out.stop = refusedStop(which, built.error());
+      if (!out.stop.empty()) {
+        return out;
+      }
       return RoeErrorBase(which + ": " + built.error().message);
     }
     out.built.push_back(BuiltPayoutRecord{RecordKind::Payout, call.value().object, std::move(built.value())});
@@ -266,6 +270,10 @@ Roe<PayoutsRead> Payouts::read(const PayoutsPlan& plan, int64_t nowS) {
     holds -= p.amount;
     auto built = buildRecord(rules.value(), genesisHash_, signer_, programs::payCall(vault_, number), nowS);
     if (!built) {
+      out.stop = refusedStop(which, built.error());
+      if (!out.stop.empty()) {
+        return out;
+      }
       return RoeErrorBase(which + ": " + built.error().message);
     }
     out.built.push_back(BuiltPayoutRecord{RecordKind::Pay, engine::objectOf(number), std::move(built.value())});
