@@ -595,6 +595,13 @@ std::optional<EntryEffect> Book::dueRelease(uint64_t seq, int64_t nowMs) const {
       firstPeriodAfter(h->terms.expirySlot) != period) {
     return std::nullopt;
   }
+  // Never past the final commitment (DESIGN § 2, "Closing, step by step"): a statement the receipt key signs there
+  // would answer no `included` challenge. A release due after the closing period is dead, as one not applied in its
+  // period is (CALLS); the hold's leaf goes into the final tree as it stands, and the ledger's rule for a hold's leaf
+  // says who claims it from the distributions.
+  if (closing_ && *period > *closing_) {
+    return std::nullopt;
+  }
   const OwnedLeaf leaf = leafAt(holdRef(seq), *period);
   auto auth = program::Authorization::decode(h->terms.releaseAhead);
   if (!auth || leaf.debited() != 0 || auth->key != leaf.key() || auth->decrease != leaf.amount() ||
