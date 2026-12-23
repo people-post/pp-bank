@@ -31,6 +31,7 @@ Roe<DepositsRead> Binding::read(const DepositsAsk& ask) {
 Roe<BindingTick> Binding::apply(engine::Bank& bank, const DepositsAsk& ask, const DepositsRead& read, int64_t nowMs) {
   BindingTick out;
   out.stop = read.stop;
+  out.everyPiece = read.everyPiece;
   out.pending = read.pending;
   if (!out.stop.empty()) {
     return out;

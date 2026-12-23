@@ -117,7 +117,10 @@ private:
   LedgerState stepOnce();
   /** The records' part of a step: what it found, folded into the state. */
   struct Records {
-    /** A doubt about the chain (the follower's, a series another key owns): the whole link stops. */
+    /**
+     * A doubt about the chain or the bank's ledger key (the follower's, a series another key owns, a record of the key
+     * the bank did not make): the whole link stops.
+     */
     std::string stop;
     /** Pieces stopped on a doubt of their own, and why. */
     std::vector<std::pair<std::string, std::string>> stops;

@@ -121,9 +121,11 @@ TEST_F(DepositsTest, ADepositReadBackChangedIsAStop) {
     auto read = deposits.read(ask);
     ASSERT_TRUE(read);
     EXPECT_NE(read.value().stop.find("final blocks were rewound"), std::string::npos) << read.value().stop;
+    EXPECT_TRUE(read.value().everyPiece) << "a doubt about the chain";
   }
   vaultAt(200, {});
   EXPECT_NE(deposits.read(ask).value().stop.find("fewer than deposit 0"), std::string::npos);
+  EXPECT_TRUE(deposits.read(ask).value().everyPiece);
 }
 
 TEST_F(DepositsTest, WhatTheBankCannotAccountForStopsIt) {
@@ -131,6 +133,7 @@ TEST_F(DepositsTest, WhatTheBankCannotAccountForStopsIt) {
   returning.returning = 100;
   vaultAt(200, {returning});
   EXPECT_NE(deposits.read(DepositsAsk{}).value().stop.find("a return the bank did not make"), std::string::npos);
+  EXPECT_TRUE(deposits.read(DepositsAsk{}).value().everyPiece) << "a doubt about the bank's ledger key";
 
   // Dropped from the ring before the bank read it (the vault never does this to one not counted).
   std::vector<vault::Deposit> many;
@@ -139,6 +142,7 @@ TEST_F(DepositsTest, WhatTheBankCannotAccountForStopsIt) {
   }
   view.accounts[VAULT] = vaultWith(many, 200, 16);
   EXPECT_NE(deposits.read(DepositsAsk{}).value().stop.find("gone from vault"), std::string::npos);
+  EXPECT_FALSE(deposits.read(DepositsAsk{}).value().everyPiece) << "the deposits' own doubt";
 
   // Not a vault.
   ProvenAccount plain;

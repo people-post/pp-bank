@@ -27,6 +27,7 @@ Roe<DepositsRead> Deposits::read(const DepositsAsk& ask) {
   if (!status.value().stop.empty()) {
     DepositsRead stopped;
     stopped.stop = status.value().stop;
+    stopped.everyPiece = true;
     return stopped;
   }
   auto chainConfig = chain_.config();
@@ -70,6 +71,7 @@ Roe<DepositsRead> Deposits::read(const DepositsAsk& ask) {
     if (held.number >= out.recorded) {
       out.stop = what + " has recorded " + std::to_string(out.recorded) + " deposits, fewer than deposit " +
                  std::to_string(held.number) + " the bank holds: final blocks were rewound";
+      out.everyPiece = true;
       return out;
     }
     if (auto d = vault::depositAt(account, terms.value(), state.value(), held.number); d) {
@@ -78,6 +80,7 @@ Roe<DepositsRead> Deposits::read(const DepositsAsk& ask) {
           keeps < held.keepsAtLeast || keeps > held.keepsAtMost) {
         out.stop = "deposit " + std::to_string(held.number) +
                    " reads back other than the bank holds it: final blocks were rewound";
+        out.everyPiece = true;
         return out;
       }
     }
@@ -99,6 +102,7 @@ Roe<DepositsRead> Deposits::read(const DepositsAsk& ask) {
     if (deposit.returning != 0) {
       // Only the owner returns, and the bank holds a deposit before it returns any of it.
       out.stop = "deposit " + std::to_string(n) + " has a return the bank did not make";
+      out.everyPiece = true;
       return out;
     }
     out.final.push_back(deposit);

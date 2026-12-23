@@ -122,6 +122,14 @@ LedgerState LedgerLink::stepOnce() {
       }
     }
   }
+  // A deposits' stop that doubts the chain or the bank's ledger key (a final deposit read back changed) stops every
+  // piece, before any writes from this book.
+  if (tick && tick->everyPiece) {
+    std::lock_guard lock(mutex_);
+    state_.stop = tick->stop;
+    ledgerLog().error << "the ledger link stops until a restart: " << state_.stop;
+    return state_;
+  }
   // The records once the deposits are read: a return or a commitment is built from what the book holds after them.
   Records records = stepRecords(stopped);
   std::lock_guard lock(mutex_);
@@ -247,8 +255,15 @@ LedgerLink::Records LedgerLink::stepRecords(const std::map<std::string, std::str
   if (stopped.count(PIECE_RETURNS) == 0) {
     stepReturns(out, finalized);
   }
+  // A stop for every piece (the bank's ledger key used without the bank) ends the step: nothing more is written.
+  if (!out.stop.empty()) {
+    return out;
+  }
   if (stopped.count(PIECE_ANCHOR) == 0) {
     stepAnchor(out, finalized);
+  }
+  if (!out.stop.empty()) {
+    return out;
   }
   // The payouts after: a withdrawal waits for the commitment that covers it.
   if (stopped.count(PIECE_PAYOUTS) == 0) {
@@ -274,7 +289,11 @@ void LedgerLink::stepReturns(Records& out, uint64_t finalized) {
     return;
   }
   if (!read.value().stop.empty()) {
-    out.stops.emplace_back(PIECE_RETURNS, read.value().stop);
+    if (read.value().everyPiece) {
+      out.stop = read.value().stop;
+    } else {
+      out.stops.emplace_back(PIECE_RETURNS, read.value().stop);
+    }
     return;
   }
   returnsFinal_.offer(read.value().at, chain::Concluded{read.value().settle, {}, {}});
@@ -317,7 +336,11 @@ void LedgerLink::stepAnchor(Records& out, uint64_t finalized) {
   });
   out.waits = plan.waits;
   if (!plan.stop.empty()) {
-    out.stops.emplace_back(PIECE_ANCHOR, plan.stop);
+    if (plan.everyPiece) {
+      out.stop = plan.stop;
+    } else {
+      out.stops.emplace_back(PIECE_ANCHOR, plan.stop);
+    }
     return;
   }
   auto built = anchor_->build(read.value(), plan, nowMs / 1000);

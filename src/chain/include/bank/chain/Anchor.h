@@ -60,6 +60,8 @@ struct AnchorPlan {
   std::vector<Settle> settle;
   /** Why the bank stops, for the operator; empty when it doesn't. */
   std::string stop;
+  /** A commitment the bank's ledger key made with another root: the stop holds for every piece of the link. */
+  bool everyPiece{false};
   /** Why nothing is built yet (a period not closed, a return not final): for `/status`; empty when nothing waits. */
   std::string waits;
   /** The closed period to commit, when one is due and none is pending; and the deposits its close counted. */

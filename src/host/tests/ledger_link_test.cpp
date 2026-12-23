@@ -67,7 +67,14 @@ public:
     }
     return view_.account(id);
   }
-  chain::SendResult send(const std::string& record) override { return view_.send(record); }
+  /** Sends go unanswered (the relay busy), as a record not sent yet. */
+  bool unanswered{false};
+  chain::SendResult send(const std::string& record) override {
+    if (unanswered) {
+      return {chain::Sent::Unanswered, "busy"};
+    }
+    return view_.send(record);
+  }
 
 private:
   ScriptedView& view_;
@@ -176,21 +183,36 @@ TEST_F(LedgerLinkTest, AnExceptionInAStepIsAStopTheStatusShows) {
   EXPECT_EQ(aliceHas(), 0u);
 }
 
-TEST_F(LedgerLinkTest, ADepositsDoubtStopsTheDepositsUntilARestart) {
+// A final deposit read back changed is a final block rewound: a doubt about the chain, the whole link's stop.
+TEST_F(LedgerLinkTest, ARewoundDepositStopsTheWholeLinkUntilARestart) {
   LedgerLink link(*teller, flaky);
   vaultAt(50, {to(400, 10)});
   link.step();
   vault::Deposit other = to(400, 10);
   other.sender = 901;
   vaultAt(60, {other, to(300, 20)});
+  EXPECT_NE(link.step().stop.find("final blocks were rewound"), std::string::npos);
+
+  vaultAt(70, {to(400, 10), to(300, 20)});
+  const LedgerState state = link.step();
+  EXPECT_FALSE(state.stop.empty()) << "the operator restarts it";
+  EXPECT_TRUE(state.stopped.empty());
+  EXPECT_EQ(aliceHas(), 400u) << "nothing moves after a stop";
+}
+
+// A deposit gone from the vault's ring before the bank read it is the deposits' own doubt: they stop, alone.
+TEST_F(LedgerLinkTest, ADepositsDoubtStopsTheDepositsUntilARestart) {
+  LedgerLink link(*teller, flaky);
+  view.accounts[VAULT] = vaultWith({to(400, 10), to(300, 20)}, 50, 1);
   LedgerState state = link.step();
   EXPECT_TRUE(state.stop.empty()) << "the deposits' own doubt, not the chain's: " << state.stop;
   ASSERT_EQ(state.stopped.count("deposits"), 1u);
+  EXPECT_NE(state.stopped.at("deposits").find("is gone from"), std::string::npos) << state.stopped.at("deposits");
 
   vaultAt(70, {to(400, 10), to(300, 20)});
   state = link.step();
   EXPECT_EQ(state.stopped.count("deposits"), 1u) << "the operator restarts it";
-  EXPECT_EQ(aliceHas(), 400u) << "nothing moves after a stop";
+  EXPECT_EQ(aliceHas(), 0u) << "nothing moves after a stop";
 
   // The operator reads it on /status.
   StatusPage page(*teller, &link);
@@ -444,6 +466,65 @@ TEST_F(LedgerLinkTest, AFailedDepositsReadLeavesTheFollowerStepping) {
   EXPECT_TRUE(state.stopped.empty());
   EXPECT_EQ(state.readErrors, 1u) << "the vault is not there to read";
   EXPECT_EQ(state.followed, 8u) << "the follower steps on";
+}
+
+// From review: a rewound read-back after its period closed, its commitment not sent yet, stops every piece; the anchor
+// does not commit a period whose deposit the chain no longer shows as the bank credited it.
+TEST_F(LedgerLinkTest, ARewoundDepositStopsTheCommitmentOfItsClosedPeriod) {
+  LedgerKey key = ledgerKey(0x5d);
+  key.genesisHash = testChain.at(0).hash;
+  LedgerLink link(*teller, flaky, RELAY, key);
+  view.accounts[SERIES] = seriesWith(seriesTerms(VAULT), 0, {}, 50);
+  view.accounts[LEDGER_ACCOUNT] = keyedBy(key.publicKey);
+  view.accounts[BOND] = bondWith(50'000);
+  view.accounts[VAULT] = vaultWith({to(400, 10)}, 50, 16, 400);
+  link.step();
+  ASSERT_EQ(aliceHas(), 400u);
+
+  // Period 0 closes and its commitment is built, the relay too busy to take it.
+  nowMs = 150'000;
+  flaky.unanswered = true;
+  view.accounts[VAULT] = vaultWith({to(400, 10)}, 120, 16, 400);
+  view.accounts[SERIES] = seriesWith(seriesTerms(VAULT), 0, {}, 120);
+  LedgerState state = link.step();
+  ASSERT_TRUE(state.stop.empty()) << state.stop;
+  ASSERT_EQ(state.recordsPending, 1u) << state.waits;
+  ASSERT_TRUE(view.sent.empty());
+
+  // Deposit 0 reads back with another sender: a final block rewound.
+  flaky.unanswered = false;
+  vault::Deposit other = to(400, 10);
+  other.sender = 901;
+  view.accounts[VAULT] = vaultWith({other}, 130, 16, 400);
+  view.accounts[SERIES] = seriesWith(seriesTerms(VAULT), 0, {}, 130);
+  state = link.step();
+  EXPECT_NE(state.stop.find("final blocks were rewound"), std::string::npos) << state.stop;
+  EXPECT_TRUE(view.sent.empty()) << "nothing committed across the doubt";
+}
+
+// From review: a commitment of the bank's ledger key with another root than the bank's is another writer under the
+// key; every piece signs with it, so the whole link stops.
+TEST_F(LedgerLinkTest, AnotherWriterUnderTheLedgerKeyStopsTheWholeLink) {
+  LedgerKey key = ledgerKey(0x5d);
+  key.genesisHash = testChain.at(0).hash;
+  LedgerLink link(*teller, flaky, RELAY, key);
+  view.accounts[SERIES] = seriesWith(seriesTerms(VAULT), 0, {}, 50);
+  view.accounts[LEDGER_ACCOUNT] = keyedBy(key.publicKey);
+  view.accounts[BOND] = bondWith(50'000);
+  view.accounts[VAULT] = vaultWith({to(400, 10)}, 50, 16, 400);
+  link.step();
+  nowMs = 150'000;
+  view.accounts[VAULT] = vaultWith({to(400, 10)}, 120, 16, 400);
+  view.accounts[SERIES] = seriesWith(seriesTerms(VAULT), 0, {}, 120);
+  ASSERT_TRUE(link.step().stop.empty());
+  ASSERT_EQ(view.sent.size(), 1u);
+
+  // The series moved past period 0 with a root not the bank's.
+  view.accounts[SERIES] = seriesWith(
+      seriesTerms(VAULT), 1, {pp::ledger::program::series::Kept{0, std::string(32, 'r'), 0, 0, 0, 0, 140, 140}}, 140);
+  const LedgerState state = link.step();
+  EXPECT_EQ(state.stop, "period 0 was committed with another root than the bank's");
+  EXPECT_TRUE(state.stopped.empty());
 }
 
 } // namespace

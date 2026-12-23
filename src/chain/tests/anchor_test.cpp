@@ -326,6 +326,7 @@ TEST_F(AnchorTest, ABondNoLongerOpenIsTheCloseOnceTheSeriesEndedTheAnchorsStopBe
   EXPECT_NE(read.value().stop.find("is not open before the series' final commitment"), std::string::npos)
       << read.value().stop;
   EXPECT_EQ(Anchor::plan(bank->book(), read.value()).stop, read.value().stop);
+  EXPECT_FALSE(Anchor::plan(bank->book(), read.value()).everyPiece) << "the anchor's own doubt";
 
   view.accounts[SERIES] =
       seriesWith(terms, 1, {series::Kept{0, std::string(32, 'r'), 0, 0, 0, 0, 140, 140}}, 140, true);
@@ -348,6 +349,7 @@ TEST_F(AnchorTest, AnotherRootThanTheBanksIsAStop) {
   seriesAt(1, {keptFor(other, 160)}, 170);
   const auto stopped = step();
   EXPECT_EQ(stopped.plan.stop, "period 0 was committed with another root than the bank's");
+  EXPECT_TRUE(stopped.plan.everyPiece) << "a doubt about the bank's ledger key";
   EXPECT_EQ(bank->book().pendingRecords().size(), 1u) << "nothing settled";
   EXPECT_TRUE(stopped.sent.empty());
 }

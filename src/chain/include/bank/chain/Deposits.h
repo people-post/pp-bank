@@ -71,6 +71,12 @@ struct DepositsRead {
   std::optional<uint64_t> due;
   /** Why the bank stops, for the operator; empty when it doesn't. */
   std::string stop;
+  /**
+   * The stop doubts the chain (a final block rewound, the checked status's stop) or the bank's ledger key (a record of
+   * it the bank did not make), not this read's own state: it holds for every piece of the link (projects/ledger DESIGN
+   * § 2, "Stop, don't guess").
+   */
+  bool everyPiece{false};
 };
 
 /**

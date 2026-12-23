@@ -230,6 +230,7 @@ AnchorPlan Anchor::plan(const engine::Book& book, const AnchorRead& read) {
       if (kept->root != ours.value().root) {
         // Only the bank's ledger key commits, and it journals every record before the first send (case 5).
         out.stop = "period " + std::to_string(*period) + " was committed with another root than the bank's";
+        out.everyPiece = true;
         return out;
       }
       out.settle.push_back(Settle{id, SettledEffect::Outcome::Included, kept->height});

@@ -133,6 +133,7 @@ TEST_F(BindingTest, ADepositReadBackChangedStopsIt) {
   auto tick = binding.tick(*bank, IN_0);
   ASSERT_TRUE(tick);
   EXPECT_NE(tick.value().stop.find("final blocks were rewound"), std::string::npos) << tick.value().stop;
+  EXPECT_TRUE(tick.value().everyPiece);
   EXPECT_EQ(tick.value().deposits, 0u) << "nothing moves across a stop";
   EXPECT_EQ(aliceHas(0), 400u);
 }

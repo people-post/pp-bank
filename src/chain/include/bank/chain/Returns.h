@@ -34,6 +34,8 @@ struct ReturnsRead {
   std::vector<BuiltReturn> built;
   /** Why the bank stops, for the operator; empty when it doesn't. */
   std::string stop;
+  /** A return the bank's ledger key made with no record of the bank's: the stop holds for every piece of the link. */
+  bool everyPiece{false};
 };
 
 /** What a send of one pending record came to. */
