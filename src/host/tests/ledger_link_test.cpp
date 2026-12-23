@@ -294,4 +294,21 @@ TEST_F(LedgerLinkTest, AnAccountShortOfRentIsToppedUpFromTheLedgerAccountAndShow
   EXPECT_EQ(state.recordsPending, 1u);
 }
 
+TEST_F(LedgerLinkTest, OnceClosingTheLinkSaysWhatTheCloseWaitsFor) {
+  LedgerKey key = ledgerKey(0x5d);
+  key.genesisHash = testChain.at(0).hash;
+  LedgerLink link(*teller, flaky, RELAY, key);
+  view.accounts[SERIES] = seriesWith(seriesTerms(VAULT), 0, {}, 50);
+  view.accounts[LEDGER_ACCOUNT] = keyedBy(key.publicKey);
+  view.accounts[BOND] = bondWith(50'000);
+  view.accounts[VAULT] = vaultWith({to(400, 10)}, 50, 16, 400);
+  ASSERT_TRUE(teller->withBank([](Bank& bank, int64_t now) { return static_cast<bool>(bank.closing(0, now)); }));
+
+  const LedgerState state = link.step();
+  EXPECT_TRUE(state.stop.empty()) << state.stop;
+  EXPECT_EQ(state.readErrors, 0u) << state.lastError;
+  EXPECT_EQ(state.waits, "period 0's commitment, the final one, is not in a block yet");
+  EXPECT_FALSE(state.closed);
+}
+
 } // namespace

@@ -4,6 +4,7 @@ add_library(pp_bank_chain STATIC
   Answers.cpp
   Binding.cpp
   ClientChainView.cpp
+  Closing.cpp
   Deposits.cpp
   Follower.cpp
   LinkedRun.cpp
@@ -13,6 +14,7 @@ add_library(pp_bank_chain STATIC
   Rent.cpp
   Returns.cpp
   Setup.cpp
+  programs/Bond.cpp
   programs/Challenge.cpp
   programs/Series.cpp
   programs/Vault.cpp)

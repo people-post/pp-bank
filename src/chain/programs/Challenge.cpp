@@ -1,5 +1,7 @@
 #include "bank/chain/programs/Challenge.h"
 
+#include "bank/chain/programs/Bond.h"
+
 #include "ledger/chain/Types.h"
 #include "ledger/common/BinaryPack.hpp"
 #include "ledger/program/Bond.h"
@@ -10,15 +12,7 @@ namespace pp::bank::chain::programs {
 
 namespace challenge = ledger::program::challenge;
 namespace bond = ledger::program::bond;
-namespace series = ledger::program::series;
 using ledger::program::BuiltIn;
-
-namespace {
-
-/** A bond's state, as it stores it: status, open counts, the bad period, and two kept commitments (Bond.cpp). */
-constexpr size_t BOND_STATE_BYTES = 1 + 4 + 4 + (1 + 8) + (1 + series::Kept::BYTES) + (1 + series::Kept::BYTES);
-
-} // namespace
 
 CallRecord answerCall(uint64_t challengeId, uint32_t timelyPeriods, const challenge::Answer& answer) {
   CallRecord call;

@@ -46,6 +46,7 @@ struct StatusPage::Server {
     out.set("last_error", state.lastError);
     out.set("ledger_account", state.ledgerAccount);
     out.set("waits", state.waits);
+    out.set("closed", state.closed);
     out.set("records_pending", static_cast<uint64_t>(state.recordsPending));
     out.set("refused", state.refused);
     out.set("last_refusal", state.lastRefusal);
@@ -131,6 +132,8 @@ Roe<std::string> StatusPage::start(const StatusOptions& options) {
         .Gauge("pp_bank_challenge_alarms",
                "Challenges the bank can't answer or is running out of time on: an alarm above 0.")
         .Set(static_cast<double>(state.challengeAlarms.size()));
+    metrics.Gauge("pp_bank_closed", "1 once the bank is closed (its vault closed, its bond released), else 0.")
+        .Set(state.closed ? 1.0 : 0.0);
     metrics.Gauge("pp_bank_ledger_balance", "The ledger account's balance: it pays the rent ahead and every fee.")
         .Set(static_cast<double>(state.ledgerBalance));
     metrics

@@ -5,6 +5,7 @@
 #include "ledger/chain/RecordHandler.h"
 #include "ledger/chain/TxFees.h"
 #include "ledger/common/BinaryPack.hpp"
+#include "ledger/ledger/Account.h"
 #include "ledger/operation/Operation.h"
 #include "ledger/program/BuiltIn.h"
 #include "ledger/program/Series.h"
@@ -33,8 +34,19 @@ Roe<uint64_t> feeFor(const RecordRules& rules, const ledger::operation::Operatio
       return RoeErrorBase("the record's fee: " + (size ? record.error().message : size.error().message));
     }
     uint64_t total = std::max(size.value(), record.value());
+    std::vector<uint64_t> charges;
     for (const Frame& frame : call.frames) {
-      const uint64_t cost = config.programs.costOf(frame.program, frame.method);
+      charges.push_back(config.programs.costOf(frame.program, frame.method));
+    }
+    for (const ledger::ProgramAccount& made : call.made) {
+      auto rent = ledger::chain_tx::programRentFee(config, made);
+      if (!rent) {
+        return RoeErrorBase("the record's fee: " + rent.error().message);
+      }
+      charges.push_back(rent.value());
+      charges.push_back(config.newAccountFee);
+    }
+    for (const uint64_t cost : charges) {
       if (cost > std::numeric_limits<uint64_t>::max() - total) {
         return RoeErrorBase("the record's fee overflows");
       }
@@ -61,6 +73,19 @@ size_t effectsBound(const std::vector<std::vector<WriteBound>>& accounts) {
     effects.accounts.push_back(std::move(account));
   }
   return ledger::utl::binaryPack(effects).size();
+}
+
+size_t createdBound(const ledger::ProgramAccount& account) {
+  ledger::UserAccount first;
+  first.meta = account.ltsToString();
+  ledger::Ledger::ProgramEffects::Account created;
+  created.id = std::numeric_limits<uint64_t>::max();
+  created.created = first.ltsToString();
+  created.deltas[0] = std::numeric_limits<int64_t>::min();
+  created.held = std::numeric_limits<uint64_t>::max();
+  ledger::Ledger::ProgramEffects one;
+  one.accounts.push_back(std::move(created));
+  return ledger::utl::binaryPack(one).size() - ledger::utl::binaryPack(ledger::Ledger::ProgramEffects{}).size();
 }
 
 Roe<RecordRules> recordRulesOf(const ProvenAccount& genesis) {
@@ -103,7 +128,8 @@ Roe<BuiltRecord> buildRecord(const RecordRules& rules, const std::string& genesi
   common.createdAt = nowS;
 
   // The fee is priced on the arguments and the effects, not on its own field: one build to price, one to carry it.
-  auto priced = op::programCall(common, call.account, call.program, call.method, call.args, call.amount, {}, 0);
+  auto priced =
+      op::programCall(common, call.account, call.program, call.method, call.args, call.amount, call.newAccountIds, 0);
   if (!priced) {
     return RoeErrorBase("the record: " + priced.error().message);
   }
@@ -111,8 +137,8 @@ Roe<BuiltRecord> buildRecord(const RecordRules& rules, const std::string& genesi
   if (!fee) {
     return fee.error();
   }
-  auto built =
-      op::programCall(common, call.account, call.program, call.method, call.args, call.amount, {}, fee.value());
+  auto built = op::programCall(common, call.account, call.program, call.method, call.args, call.amount,
+                               call.newAccountIds, fee.value());
   if (!built) {
     return RoeErrorBase("the record: " + built.error().message);
   }

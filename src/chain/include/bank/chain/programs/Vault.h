@@ -5,6 +5,8 @@
 
 #include "bank/engine/Book.h"
 
+#include "ledger/program/Tree.h"
+
 #include <cstdint>
 
 /**
@@ -38,6 +40,34 @@ Roe<CallRecord> withdrawCall(uint64_t vault, const engine::OwedPayout& owed);
 
 /** `pay` of `vault`'s payout `number`: refused once it is no longer owed. */
 CallRecord payCall(uint64_t vault, uint64_t number);
+
+/** What a vault's `close` is over, and what it may write. */
+struct VaultClose {
+  /** The final commitment's tree as the series keeps it: its root and sum, and its depth. */
+  ledger::program::Node root;
+  uint8_t depth{0};
+  /** Its nodes at the distribution program's shard level, left to right; none when the tree fits one distribution. */
+  std::vector<ledger::program::Node> shards;
+  /** The level a shard's distribution pays at: the shard level, or the tree's depth when it fits one. */
+  uint8_t shardDepth{0};
+  /** One id for each distribution it may make: each non-empty shard node, or the root. */
+  std::vector<uint64_t> ids;
+  /** The payouts it may cancel (owed, of a later period than the final commitment's), and of those, returns. */
+  uint64_t cancels{0};
+  uint64_t returns{0};
+};
+
+/**
+ * `close` of `vault` over its final commitment, a drain the vault settles itself (PG047): the distributions it may
+ * make are priced in its fee at their largest. Refused once the vault is drained or closed.
+ */
+CallRecord closeCall(uint64_t vault, const VaultClose& close);
+
+/** The distributions a `close` over `close` may make, in order. */
+std::vector<ledger::program::Node> distributionsOf(const VaultClose& close);
+
+/** `refund` of `vault`'s deposit `number` to its sender, once the vault is drained or closed. */
+CallRecord refundCall(uint64_t vault, uint64_t number);
 
 } // namespace pp::bank::chain::programs
 

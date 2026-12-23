@@ -158,4 +158,27 @@ Roe<SetupEnd> runSetup(const HostConfig& config, const std::function<bool()>& in
   return end;
 }
 
+Roe<std::string> closeBank(const HostConfig& config, std::optional<uint64_t> last, int64_t nowMs) {
+  if (!config.ledger) {
+    return Error("closing: the bank commits to no ledger");
+  }
+  auto folder = DataFolder::open(config.dataDir);
+  if (!folder) {
+    return folder.error();
+  }
+  auto bank = openBank(config, *folder.value());
+  if (!bank) {
+    return bank.error();
+  }
+  // The chain closes the book's periods: the one open now is the first it hasn't closed.
+  const uint64_t period = last.value_or(bank.value()->book().firstOpen());
+  auto closing = bank.value()->closing(period, nowMs);
+  if (!closing) {
+    return Error(closing.error().message);
+  }
+  return "the bank closes with period " + std::to_string(closing.value().last) +
+         ": new accounts and deposit references are refused now, every entry once it ends; the ledger link does the "
+         "rest when the bank runs";
+}
+
 } // namespace pp::bank::host

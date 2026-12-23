@@ -2,6 +2,7 @@ add_executable(pp_bank_chain_test
   anchor_test.cpp
   answers_test.cpp
   binding_test.cpp
+  closing_steps_test.cpp
   deposits_test.cpp
   follower_test.cpp
   linked_run_test.cpp

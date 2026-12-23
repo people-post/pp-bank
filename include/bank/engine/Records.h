@@ -23,12 +23,18 @@ enum class RecordKind : uint8_t {
   Payout = 3,
   /** A challenge's answer; its object is the challenge's account (u64). */
   Answer = 4,
-  /** Rent paid ahead to a program account; its object is the account and the period it pays through. */
+  /** Rent paid ahead to a program account; its object is the account and the slot it pays through (two u64). */
   Rent = 5,
   /** A program account made by the setup (the series, the vault, the bond); its object is the account id (u64). */
   Setup = 6,
   /** A vault `pay` of a payout it owes; its object is the payout's number (u64). */
   Pay = 7,
+  /** The vault's `close` over the final commitment, once the bank has closed; its object is the vault (u64). */
+  Close = 8,
+  /** The bond's `release`, once its vault is closed; its object is the bond (u64). */
+  Release = 9,
+  /** A vault `refund` of a deposit the final commitment doesn't count; its object is the deposit's number (u64). */
+  Refund = 10,
 };
 
 /** A kind the bank knows. */

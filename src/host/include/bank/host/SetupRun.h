@@ -11,6 +11,7 @@
 #include "common/Error.h"
 
 #include <functional>
+#include <optional>
 #include <string>
 
 namespace pp::bank::host {
@@ -43,6 +44,13 @@ SetupEnd stepSetup(chain::Setup& setup, chain::ChainView& chain, engine::Bank& b
  */
 Roe<SetupEnd> runSetup(const HostConfig& config, const std::function<bool()>& interrupted,
                        const std::function<void(const std::string&)>& say);
+
+/**
+ * `pp-bank setup close [<period>]` (projects/ledger DESIGN § 2, "Closing, step by step"), with the bank stopped: the
+ * data folder held, the bank opened from its journal, its closing journaled with period `last` (by default the
+ * book's open one, the first the chain hasn't closed). Said again with the same period it changes nothing; the steps after it are the ledger link's.
+ */
+Roe<std::string> closeBank(const HostConfig& config, std::optional<uint64_t> last, int64_t nowMs);
 
 } // namespace pp::bank::host
 

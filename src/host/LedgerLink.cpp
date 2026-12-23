@@ -68,6 +68,7 @@ LedgerLink::~LedgerLink() {
   stepper_.reset();
   answers_.reset();
   rent_.reset();
+  closing_.reset();
   payouts_.reset();
   anchor_.reset();
   returns_.reset();
@@ -121,6 +122,10 @@ LedgerState LedgerLink::step() {
     return state_;
   }
   state_.waits = records->waits;
+  if (records->closed && !state_.closed) {
+    ledgerLog().info << "the ledger: the bank is closed, its vault closed and its bond released";
+  }
+  state_.closed = records->closed;
   state_.recordsPending = records->pending;
   state_.followed = records->followed;
   state_.challengesOpen = records->challengesOpen;
@@ -187,6 +192,7 @@ LedgerLink::Records LedgerLink::stepRecords() {
     payouts_ = std::make_unique<chain::Payouts>(chain_, vault, signer, key_->genesisHash);
     answers_ = std::make_unique<chain::Answers>(chain_, series, signer, key_->genesisHash);
     rent_ = std::make_unique<chain::Rent>(chain_, series, signer, key_->genesisHash, rentWeeks_);
+    closing_ = std::make_unique<chain::Closing>(chain_, series, signer, key_->genesisHash);
     std::lock_guard lock(mutex_);
     state_.ledgerAccount = signer.account;
   }
@@ -337,8 +343,54 @@ LedgerLink::Records LedgerLink::stepRecords() {
   for (const chain::SendResult& sent : payouts_->send(payoutsToSend.value())) {
     out.sent.push_back(sent);
   }
+  stepClosing(out, finalized);
   countPending();
   return out;
+}
+
+void LedgerLink::stepClosing(Records& out, uint64_t finalized) {
+  const auto [plan, nowMs] = teller_.withBank(
+      [](engine::Bank& bank, int64_t now) { return std::make_pair(chain::Closing::plan(bank.book()), now); });
+  if (!plan.last) {
+    return;
+  }
+  auto read = closing_->read(plan, nowMs / 1000);
+  if (!read) {
+    out.failed = "the close: " + read.error().message;
+    return;
+  }
+  if (!read.value().stop.empty()) {
+    out.stop = read.value().stop;
+    return;
+  }
+  closingFinal_.offer(read.value().at, chain::Concluded{read.value().settle, {}, {}});
+  auto final = closingFinal_.take(chain_, finalized);
+  if (!final) {
+    out.failed = "the close: " + final.error().message;
+    return;
+  }
+  read.value().settle = std::move(final.value().settle);
+  auto toSend = teller_.withBank([&](engine::Bank& bank, int64_t now) {
+    auto records = chain::Closing::apply(bank, read.value());
+    if (records) {
+      records.value() = chain::stillOpen(std::move(records.value()), now / 1000);
+    }
+    return records;
+  });
+  if (!toSend) {
+    out.failed = "the close: " + toSend.error().message;
+    return;
+  }
+  for (const chain::BuiltClosing& b : read.value().built) {
+    ledgerLog().info << "the ledger: the close's record " << b.record.id << " built";
+  }
+  for (const chain::SendResult& sent : closing_->send(toSend.value())) {
+    out.sent.push_back(sent);
+  }
+  if (!read.value().waits.empty()) {
+    out.waits = read.value().waits;
+  }
+  out.closed = read.value().closed;
 }
 
 void LedgerLink::stepRent(Records& out, uint64_t finalized) {

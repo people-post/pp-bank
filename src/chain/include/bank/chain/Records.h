@@ -81,6 +81,13 @@ struct CallRecord {
   size_t effectsBytes{0};
   /** Every frame the call runs, its own first; nested calls after. */
   std::vector<Frame> frames;
+  /** The ids the call may make accounts at, in order (a vault's `close`: its distributions). */
+  std::vector<uint64_t> newAccountIds;
+  /**
+   * Each account the call may make, at its largest (its `held` and amounts at full width): the fee carries each one's
+   * charge (its rent fee and the new-account fee); `effectsBytes` counts each one's first record (`createdBound`).
+   */
+  std::vector<ledger::ProgramAccount> made;
 };
 
 /** A storage write a call may make: its key, and the bytes it writes. */
@@ -94,6 +101,9 @@ struct WriteBound {
  * with a native delta and `held` as well, every number at full width.
  */
 size_t effectsBound(const std::vector<std::vector<WriteBound>>& accounts);
+
+/** The packed size of the effects' part for an account the call makes: its whole first record, a delta and `held`. */
+size_t createdBound(const ledger::ProgramAccount& account);
 
 /** A record built: what the engine journals before its first send. */
 struct BuiltRecord {

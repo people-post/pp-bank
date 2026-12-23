@@ -8,6 +8,7 @@
 #include "bank/chain/Anchor.h"
 #include "bank/chain/Answers.h"
 #include "bank/chain/Binding.h"
+#include "bank/chain/Closing.h"
 #include "bank/chain/Payouts.h"
 #include "bank/chain/Rent.h"
 #include "bank/chain/Returns.h"
@@ -62,6 +63,8 @@ struct LedgerState {
   std::vector<chain::RentStanding> rent;
   uint64_t ledgerBalance{0};
   std::vector<std::string> rentAlarms;
+  /** The vault closed and the bond released after `setup close`: the bank is closed, paying only what the vault owes. */
+  bool closed{false};
 };
 
 /**
@@ -104,12 +107,15 @@ private:
     std::vector<std::string> challengeAlarms;
     /** Set once the rent was read. */
     std::optional<chain::RentRead> rent;
+    bool closed{false};
   };
   Records stepRecords();
   /** The answers' part: first, as they have deadlines; what fails is tried again next step, the rest goes on. */
   void stepAnswers(Records& out, uint64_t finalized);
   /** The rent ahead's part: before the commitment, which the series takes only with its accounts' rent paid. */
   void stepRent(Records& out, uint64_t finalized);
+  /** The close's part, once the bank is closing: last, and what it waits for is what the records wait for. */
+  void stepClosing(Records& out, uint64_t finalized);
 
   struct Stepper;
 
@@ -125,6 +131,7 @@ private:
   std::unique_ptr<chain::Payouts> payouts_;
   std::unique_ptr<chain::Answers> answers_;
   std::unique_ptr<chain::Rent> rent_;
+  std::unique_ptr<chain::Closing> closing_;
   uint64_t rentWeeks_;
   /** The follower's position, ahead of the journaled one (`Answers::JOURNAL_EVERY`); none before its first step. */
   std::optional<chain::Position> followAt_;
@@ -134,6 +141,7 @@ private:
   chain::UntilFinal payoutsFinal_;
   chain::UntilFinal answersFinal_;
   chain::UntilFinal rentFinal_;
+  chain::UntilFinal closingFinal_;
   mutable std::mutex mutex_;
   LedgerState state_;
   /** Last, so it stops first. */

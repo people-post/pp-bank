@@ -164,6 +164,8 @@ struct VaultSpec {
   uint64_t held{0};
   std::vector<ledger::program::vault::Payout> payouts;
   ledger::program::vault::Phase phase{ledger::program::vault::Phase::Open};
+  /** Once drained or closed: the first deposit the final commitment doesn't count. */
+  uint64_t refundFrom{0};
 };
 
 /** What a program account the tests make holds above its `held` for rent: years of it at the test genesis. */
@@ -191,6 +193,7 @@ inline ProvenAccount vaultOf(const VaultSpec& spec) {
   state.deposits = spec.deposits.size();
   state.payouts = spec.payouts.size();
   state.phase = spec.phase;
+  state.refundFrom = spec.refundFrom;
   ledger::ProgramAccount account;
   account.program = ledger::program::BuiltIn::VAULT;
   account.terms = terms.encode();
@@ -239,15 +242,19 @@ inline ledger::program::series::Terms seriesTerms(uint64_t vaultId, uint64_t dea
   return t;
 }
 
-/** A series as proven at `slot`, its storage as pp-ledger's WIRE_SCHEMA lays it out (§ Programs: the series). */
+/**
+ * A series as proven at `slot`, its storage as pp-ledger's WIRE_SCHEMA lays it out (§ Programs: the series); `ended`
+ * once its final commitment is in.
+ */
 inline ProvenAccount seriesWith(const ledger::program::series::Terms& terms, uint64_t next,
-                                const std::vector<ledger::program::series::Kept>& kept, uint64_t slot) {
+                                const std::vector<ledger::program::series::Kept>& kept, uint64_t slot,
+                                bool ended = false) {
   ledger::ProgramAccount account;
   account.program = ledger::program::BuiltIn::SERIES;
   account.terms = terms.encode();
   account.capacity = 1 << 16;
   ledger::program::Writer state;
-  state.u64(next).u8(0).u64(0);
+  state.u64(next).u8(ended ? 1 : 0).u64(0);
   account.storage["state"] = state.take();
   std::string ring(static_cast<size_t>(terms.kept) * ledger::program::series::Kept::BYTES, '\0');
   for (const ledger::program::series::Kept& k : kept) {

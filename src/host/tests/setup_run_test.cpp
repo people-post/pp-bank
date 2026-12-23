@@ -176,3 +176,31 @@ TEST_F(SetupRunTest, ItIsDoneOnceTheThreeAreInAFinalBlock) {
 }
 
 } // namespace
+
+namespace {
+
+TEST(SetupCloseTest, TheBankClosesWithItsOpenPeriodOnce) {
+  const auto dir = std::filesystem::temp_directory_path() / "pp_bank_setup_close";
+  std::filesystem::remove_all(dir);
+  HostConfig config;
+  config.dataDir = dir.string();
+  config.book.series = SERIES;
+  config.book.vault = VAULT;
+  config.book.periodSlots = 100;
+  config.book.clock = SlotClock{0, 1000};
+  EXPECT_FALSE(closeBank(config, {}, 250'000)) << "a bank with no ledger has nothing to close on";
+
+  // The chain has closed none of its periods: period 0 is the book's open one.
+  config.ledger = LedgerSettings{};
+  auto closed = closeBank(config, {}, 250'000);
+  ASSERT_TRUE(closed) << closed.error().message;
+  EXPECT_EQ(closed.value().rfind("the bank closes with period 0:", 0), 0u) << closed.value();
+  auto again = closeBank(config, 0, 260'000);
+  ASSERT_TRUE(again) << "the same again changes nothing: " << again.error().message;
+  auto other = closeBank(config, 3, 260'000);
+  ASSERT_FALSE(other) << "another period, once closing";
+  EXPECT_EQ(other.error().message, "closing: the bank closes with period 0 already");
+  std::filesystem::remove_all(dir);
+}
+
+} // namespace

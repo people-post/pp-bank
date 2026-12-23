@@ -24,7 +24,8 @@ a clock or opens a connection of its own.
 | `Anchor` | At each period's end: every leaf brought to it, the period's tree built (FORMATS § 6), the cover checked, the series' `commit` submitted, and the tree kept for the series' `kept` periods. |
 | `Payouts` | What the vault still owes: withdrawals (`withdraw` with the debit's statement) and returns (`return`), each proposed once its commitment exists, and followed to `Paid` or refused. |
 | `Answers` | Every challenge of the bank's bond, answered from the closed period of the commitment it copied (its tree rebuilt from the book and checked against the commitment) and the journal (the owner's last authorization, kept on the leaf), each answer checked by pp-ledger's own `answer` run over the proven bond and series before it is sent; what it can't answer raised with why. |
-| `Setup` | The operator's command line for the chain (`pp-bank setup`): make the series, the vault and the bond (in that order, PG047), each checked first by the program's own `checkCreate` under every config in force and funded with its rent through what its series needs and `ledger.rent_weeks` beyond; then the close: the final commitment, drain and close the vault, release the bond. The rent kept ahead after the setup is the ledger link's. |
+| `Setup` | The operator's command line for the chain (`pp-bank setup`): make the series, the vault and the bond (in that order, PG047), each checked first by the program's own `checkCreate` under every config in force and funded with its rent through what its series needs and `ledger.rent_weeks` beyond; and `setup close`, which journals the bank's closing (the steps after it are the link's `Closing`). The rent kept ahead after the setup is the ledger link's. |
+| `Closing` | The steps after `setup close` (§ 2, "Closing, step by step"): the vault's `close` over the final commitment once it has stood its wait with no challenge open (its shard nodes from the bank's tree, a new id for each distribution), a `refund` of each deposit the final commitment doesn't count, then the bond's `release`; each journaled as a record, settled from what the vault and the bond show. |
 | `Rent` | The rent kept ahead after the setup: for the series, the vault and the bond, how far each is paid and what its series needs, read under every config in force; a top-up from the ledger account when one is short of half `ledger.rent_weeks` ahead, journaled before its first send, settled once not needed, built again once dead; the alarms for an account short and a ledger account running low. |
 
 The engine stays as it is: `Book` decides and applies, the `Journal` keeps effects, the `Standby` follows. Phase 3
@@ -103,18 +104,19 @@ above, which run only on the primary.
   period at once. The wait is memory only: after a restart the reads conclude again.
 - **A record's id, window and fee, exactly.** The id is the engine's `recordId`: the first 8 bytes, big-endian, of
   SHA-256 over `pp-bank/record-id/v1`, the kind's byte (1 commit, 2 return, 3 payout, 4 answer, 5 rent, 6 setup, 7
-  pay) and the object as the engine's `Records.h` gives it for the kind (the period; the deposit's number; the debit;
-  the challenge's account; the account and the period; the account made; the vault's payout number), never 0. The
-  window opens a minute before the bank's clock and lasts the network's `maxValidationTimespanSeconds`; the fee is
-  what a node asks of a program call (pp-ledger's ProgramTxHandler): the size fee (`calculateSizeFee`) on its
-  arguments and the effects the node fills in when it runs it, plus the cost (`programs.costOf`) of every frame it
-  runs, nested calls included, and the charge for each account it makes. The effects aren't known before a node runs
-  the call, so each adapter states the most its method's can take (the storage writes the program's layout fixes,
-  every number at full width), and the fee is priced on that bound: a fee above the minimum is taken whole, never
-  refused. Both from the chain's config as the genesis account proves it; with a change pending, the shorter window
-  and the larger fee, so neither config refuses it. The records are built with pp-ledger's operation library
-  (`programCall`, `sign`, `signedRecord`), signed by the ledger key, and packed as a node takes them; the adapters are
-  the only code that names a program's method or arguments.
+  pay, 8 close, 9 release, 10 refund) and the object as the engine's `Records.h` gives it for the kind (the period;
+  the deposit's number; the debit; the challenge's account; the account and the period; the account made; the vault's
+  payout number; the vault; the bond; the deposit's number), never 0. The window opens a minute before the bank's
+  clock and lasts the network's `maxValidationTimespanSeconds`; the fee is what a node asks of a program call
+  (pp-ledger's ProgramTxHandler): the size fee (`calculateSizeFee`) on its arguments and the effects the node fills in
+  when it runs it, plus the cost (`programs.costOf`) of every frame it runs, nested calls included, and the charge for
+  each account it makes (its rent fee and the new-account fee, its whole first record in the effects). The effects
+  aren't known before a node runs the call, so each adapter states the most its method's can take (the storage writes
+  the program's layout fixes, every number at full width), and the fee is priced on that bound: a fee above the
+  minimum is taken whole, never refused. Both from the chain's config as the genesis account proves it; with a change
+  pending, the shorter window and the larger fee, so neither config refuses it. The records are built with pp-ledger's
+  operation library (`programCall`, `sign`, `signedRecord`), signed by the ledger key, and packed as a node takes
+  them; the adapters are the only code that names a program's method or arguments.
 - **The anchor, step by step.** Period p's tree is taken when the book closes p: the close gate holds back every entry
   of p + 1 until then, so no leaf has moved past p (one that has is a stop). The book keeps, for each closed period,
   every leaf open at its end brought to p (each account's, a zero-amount one too; the bank's own; each hold's while it
@@ -277,12 +279,22 @@ above, which run only on the primary.
   2. after it, every call that writes an entry is refused, and the anchor's commitment of that period is the final
      one (`final` set), its rent paid through its slot, the bond's release delay and its check window (PG047 (5));
      the link goes on answering challenges and paying what the vault owes;
-  3. once the final commitment has stood the release delay and the check window with no challenge open, `pp-bank
-     setup close-vault` calls the vault's `close` (anyone may), a drain over the final commitment: what it still
-     owes is paid by `pay` and `refund` as before, and what is free goes into distributions over the final
-     commitment, which each customer claims with its `proof`;
-  4. `pp-bank setup release` releases the bond once the vault is drained or closed, its stake back to the ledger
-     account.
+  3. once the final commitment has stood the release delay and the check window (the vault's own wait, `max(release
+     delay, check window + 1)` slots from its block) with no challenge open, the ledger link calls the vault's
+     `close` itself, a drain over the final commitment: its shard nodes are the final period's tree at the
+     distribution program's shard level (`level(shardDepth)`, none when the tree fits one distribution; the bank's
+     tree checked against the commitment the series keeps, a stop if they differ), with a new account id for each
+     distribution it may make, drawn from a hash of the vault and the record's window (a taken id refuses the
+     record, which is dead at its window's end and built again with others); while the configs in force differ on
+     the shard level it waits. What the vault still owes is paid by `pay` as before; what is free goes into
+     distributions over the final commitment, which each customer claims with its `proof`; a deposit the final
+     commitment doesn't count the link `refund`s to its sender (anyone may). A close or refund made by someone else
+     first settles the bank's as included;
+  4. once the vault is closed or drained, the release delay past and no challenge open, the link releases the bond
+     (only its owner may), its stake back to the ledger account. The bank is then closed: the link shows it, and
+     keeps paying what the vault owes.
+  The operator runs only `pp-bank setup close`; every later step is the link's, journaled as any record, so a restart
+  resumes it.
 - **The calls refused at a close** name no code in CALLS yet: the bank answers `frozen` (a default, § 6), with why.
 - **The ledger key.** The bank's ledger account (commitments, payouts, answers, rent) has a seed of its own in the data
   folder, like the receipt and account seeds, made once and never replaced. It moves no reserves: they are in the
@@ -368,7 +380,8 @@ One branch and one PR, a commit per step, draft until the end-to-end passes:
 3. The anchor: trees kept, cover, commit.
 4. The payouts: withdrawals and returns proposed and followed.
 5. `proof`, and the answers.
-6. The setup and close on the command line, rent and fee alarms in `/status` and `/metrics`.
+6. The setup and `setup close` on the command line, the close's later steps in the link, rent and fee alarms in
+   `/status` and `/metrics`.
 7. End to end on the test chain.
 
 ## 6. Asks and open points
