@@ -14,6 +14,7 @@
 #include "common/ValueJson.h"
 #include "crypto/MlDsa.h"
 #include "ledger/ledger/AccountIds.h"
+#include "ledger/program/Bond.h"
 #include "ledger/program/Owner.h"
 #include "ledger/program/Tree.h"
 
@@ -26,6 +27,7 @@ using namespace pp::bank::chain;
 using namespace pp::bank::chain::test_chain;
 using namespace pp::bank::engine;
 using namespace pp::bank::engine::test_bank;
+namespace bond = pp::ledger::program::bond;
 namespace series = pp::ledger::program::series;
 namespace vault = pp::ledger::program::vault;
 using pp::bank::contract::DepositRefFields;
@@ -302,6 +304,33 @@ TEST_F(AnchorTest, TheClosingPeriodsCommitmentIsTheFinalOne) {
   ASSERT_TRUE(first.built.commitment) << first.plan.waits << first.plan.stop;
   EXPECT_TRUE(first.built.commitment->final);
   EXPECT_TRUE(first.plan.final);
+}
+
+// Once the series ended, the close releases the bond: the anchor has nothing more to do, and a bond no longer open is
+// no read error (the close's step comes after the anchor's in each of the link's steps). Before that it is one.
+TEST_F(AnchorTest, ABondNoLongerOpenIsTheCloseOnceTheSeriesEndedAnErrorBefore) {
+  ledger::ProgramAccount account;
+  ProvenAccount bond = view.accounts[BOND];
+  ASSERT_TRUE(account.ltsFromString(bond.attachment));
+  bond::State released;
+  released.status = bond::Status::Released;
+  account.storage["state"] = released.encode();
+  bond.attachment = account.ltsToString();
+  view.accounts[BOND] = bond;
+
+  auto read = anchor.read();
+  ASSERT_FALSE(read);
+  EXPECT_NE(read.error().message.find("is not open"), std::string::npos) << read.error().message;
+
+  view.accounts[SERIES] =
+      seriesWith(terms, 1, {series::Kept{0, std::string(32, 'r'), 0, 0, 0, 0, 140, 140}}, 140, true);
+  read = anchor.read();
+  ASSERT_TRUE(read) << read.error().message;
+  const AnchorPlan plan = Anchor::plan(bank->book(), read.value());
+  EXPECT_TRUE(plan.stop.empty()) << plan.stop;
+  auto built = anchor.build(read.value(), plan, NOW_S);
+  ASSERT_TRUE(built) << built.error().message;
+  EXPECT_FALSE(built.value().commitment);
 }
 
 TEST_F(AnchorTest, AnotherRootThanTheBanksIsAStop) {

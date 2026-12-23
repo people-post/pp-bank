@@ -173,6 +173,10 @@ Roe<AnchorRead> Anchor::read() {
       return RoeErrorBase("bond " + std::to_string(out.terms.bond) + ": " + bondState.error().message);
     }
     if (bondState.value().status != bond::Status::Open) {
+      if (out.state.ended) {
+        // After the final commitment the anchor has nothing more to do: the close releases the bond.
+        return out;
+      }
       return RoeErrorBase("bond " + std::to_string(out.terms.bond) + " is not open: the series commits no more");
     }
     out.bondHeld = b.value().second.held;
