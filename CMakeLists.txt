@@ -21,13 +21,17 @@ option(PP_BANK_WARNINGS_AS_ERRORS "Treat compiler warnings as errors for pp-bank
 list(APPEND CMAKE_MODULE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/cmake")
 include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/PpPins.cmake")
 
-# pp-ledger's library: its own apps, HTTP server and tests stay off inside another project (its defaults, CS014).
+# pp-ledger's library: its own apps, HTTP server and tests stay off inside another project (its defaults, CS014). With
+# pp-bank's tests and binary, its in-process test chain too: a test helper, never its tests (projects/ledger DESIGN § 4).
+if(PP_BANK_BUILD_TESTS AND PP_BANK_BUILD_BINARY)
+  set(PP_LEDGER_BUILD_TEST_CHAIN ON)
+endif()
 if(NOT TARGET pp::program_formats OR NOT TARGET pp::program)
   pp_pin_make_available(pp-ledger)
 endif()
 foreach(_pp_bank_ledger_target IN ITEMS pp::program_formats pp::program)
   if(NOT TARGET ${_pp_bank_ledger_target})
-    message(FATAL_ERROR "pp-bank requires target ${_pp_bank_ledger_target} from pp-ledger (lib-v7.0.0 or later)")
+    message(FATAL_ERROR "pp-bank requires target ${_pp_bank_ledger_target} from pp-ledger (lib-v7.1.0 or later)")
   endif()
 endforeach()
 
@@ -110,6 +114,7 @@ if(PP_BANK_BUILD_BINARY)
   add_subdirectory(src/chain)
   add_subdirectory(src/host)
   add_subdirectory(src/app)
+  pp_bank_add_tests(src/e2e)
 endif()
 
 # Fuzz targets of the decoders of outside bytes (CS027): libFuzzer with -DPP_FUZZ=ON (clang), a replay of their seeds
