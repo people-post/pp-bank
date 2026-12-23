@@ -173,6 +173,24 @@ TEST_F(SetupRunTest, ARecordPastItsWindowIsNotSentAgain) {
   EXPECT_EQ(view.sent.size(), 2u) << "past its window: not sent, it waits to be settled dead";
 }
 
+TEST_F(SetupRunTest, ARecordInABlockNotYetFinalIsNotSentAgain) {
+  view.accounts[signer.account] = keyedBy(signer.publicKey);
+  view.accounts[signer.account].wallet->mBalances[ledger::AccountIds::ID_GENESIS] = 1'000'000'000'000;
+  interruptAfter = 1;
+  EXPECT_EQ(run(), SetupEnd::Interrupted);
+  ASSERT_EQ(view.sent.size(), 1u);
+  auto rules = recordRulesOf(view.chainConfig);
+  ASSERT_TRUE(rules);
+  auto made = setupMade(setupTermsOf(config, receiptKey.publicKey), rules.value());
+  ASSERT_TRUE(made) << made.error().message;
+  view.accounts[config.book.series] = madeAs(BuiltIn::SERIES, made.value().series.encode());
+  view.accounts[config.book.series].block = view.state.tip; // above the finalized height
+  pauses = 0;
+  EXPECT_EQ(run(), SetupEnd::Interrupted);
+  EXPECT_EQ(view.sent.size(), 1u) << "in a block: it waits to be final, not sent again";
+  EXPECT_NE(said.back().find("not a final one yet"), std::string::npos) << said.back();
+}
+
 TEST_F(SetupRunTest, ItIsDoneOnceTheThreeAreInAFinalBlock) {
   view.accounts[signer.account] = keyedBy(signer.publicKey);
   auto rules = recordRulesOf(view.chainConfig);

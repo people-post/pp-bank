@@ -235,11 +235,13 @@ LedgerLink::Records LedgerLink::stepRecords() {
     countPending();
     return out;
   }
+  // What the newest read shows settled is not sent again while its block waits to be final.
+  const std::vector<chain::Settle> returnsShown = returnsRead.value().settle;
   returnsRead.value().settle = std::move(returnsFinal.value().settle);
   auto returnsToSend = teller_.withBank([&](engine::Bank& bank, int64_t nowMs) {
     auto records = chain::Returns::apply(bank, returnsRead.value());
     if (records) {
-      records.value() = chain::stillOpen(std::move(records.value()), nowMs / 1000);
+      records.value() = chain::stillOpen(std::move(records.value()), returnsShown, nowMs / 1000);
     }
     return records;
   });
@@ -282,11 +284,13 @@ LedgerLink::Records LedgerLink::stepRecords() {
     countPending();
     return out;
   }
+  // What the newest read shows settled is not sent again while its block waits to be final.
+  const std::vector<chain::Settle> anchorShown = plan.settle;
   plan.settle = std::move(anchorFinal.value().settle);
   auto commitsToSend = teller_.withBank([&](engine::Bank& bank, int64_t nowMs) {
     auto records = chain::Anchor::apply(bank, plan, built.value());
     if (records) {
-      records.value() = chain::stillOpen(std::move(records.value()), nowMs / 1000);
+      records.value() = chain::stillOpen(std::move(records.value()), anchorShown, nowMs / 1000);
     }
     return records;
   });
@@ -326,12 +330,14 @@ LedgerLink::Records LedgerLink::stepRecords() {
     countPending();
     return out;
   }
+  // What the newest read shows settled is not sent again while its block waits to be final.
+  const std::vector<chain::Settle> payoutsShown = payoutsRead.value().settle;
   payoutsRead.value().settle = std::move(payoutsFinal.value().settle);
   payoutsRead.value().withdrawn = std::move(payoutsFinal.value().withdrawn);
   auto payoutsToSend = teller_.withBank([&](engine::Bank& bank, int64_t nowMs) {
     auto records = chain::Payouts::apply(bank, payoutsRead.value());
     if (records) {
-      records.value() = chain::stillOpen(std::move(records.value()), nowMs / 1000);
+      records.value() = chain::stillOpen(std::move(records.value()), payoutsShown, nowMs / 1000);
     }
     return records;
   });
@@ -369,11 +375,13 @@ void LedgerLink::stepClosing(Records& out, uint64_t finalized) {
     out.failed = "the close: " + final.error().message;
     return;
   }
+  // What the newest read shows settled is not sent again while its block waits to be final.
+  const std::vector<chain::Settle> shown = read.value().settle;
   read.value().settle = std::move(final.value().settle);
   auto toSend = teller_.withBank([&](engine::Bank& bank, int64_t now) {
     auto records = chain::Closing::apply(bank, read.value());
     if (records) {
-      records.value() = chain::stillOpen(std::move(records.value()), now / 1000);
+      records.value() = chain::stillOpen(std::move(records.value()), shown, now / 1000);
     }
     return records;
   });
@@ -407,11 +415,13 @@ void LedgerLink::stepRent(Records& out, uint64_t finalized) {
     out.failed = "the rent: " + final.error().message;
     return;
   }
+  // What the newest read shows settled is not sent again while its block waits to be final.
+  const std::vector<chain::Settle> shown = read.value().settle;
   read.value().settle = std::move(final.value().settle);
   auto toSend = teller_.withBank([&](engine::Bank& bank, int64_t now) {
     auto records = chain::Rent::apply(bank, read.value());
     if (records) {
-      records.value() = chain::stillOpen(std::move(records.value()), now / 1000);
+      records.value() = chain::stillOpen(std::move(records.value()), shown, now / 1000);
     }
     return records;
   });
@@ -483,12 +493,14 @@ void LedgerLink::stepAnswers(Records& out, uint64_t finalized) {
     out.failed = final.error().message;
     return;
   }
+  // What the newest read shows settled is not sent again while its block waits to be final.
+  const std::vector<chain::Settle> shown = plan.settle;
   plan.settle = std::move(final.value().settle);
   plan.ended = std::move(final.value().ended);
   auto toSend = teller_.withBank([&](engine::Bank& bank, int64_t now) {
     auto records = chain::Answers::apply(bank, plan, built);
     if (records) {
-      records.value() = chain::stillOpen(std::move(records.value()), now / 1000);
+      records.value() = chain::stillOpen(std::move(records.value()), shown, now / 1000);
     }
     return records;
   });

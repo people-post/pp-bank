@@ -184,8 +184,11 @@ Roe<SignerRead> readSigner(ChainView& chain, uint64_t series, const std::string&
   return out;
 }
 
-std::vector<engine::RecordEffect> stillOpen(std::vector<engine::RecordEffect> records, int64_t nowS) {
-  std::erase_if(records, [nowS](const engine::RecordEffect& r) { return r.untilSec < nowS; });
+std::vector<engine::RecordEffect> stillOpen(std::vector<engine::RecordEffect> records, const std::vector<Settle>& shown,
+                                            int64_t nowS) {
+  std::erase_if(records, [&](const engine::RecordEffect& r) {
+    return r.untilSec < nowS || std::any_of(shown.begin(), shown.end(), [&r](const Settle& s) { return s.id == r.id; });
+  });
   return records;
 }
 

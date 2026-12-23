@@ -126,9 +126,6 @@ struct BuiltRecord {
 Roe<BuiltRecord> buildRecord(const RecordRules& rules, const std::string& genesisHash, const LedgerSigner& signer,
                              const CallRecord& call, int64_t nowS);
 
-/** The records whose window is still open at `nowS`: one past it is not sent again, it waits to be settled. */
-std::vector<engine::RecordEffect> stillOpen(std::vector<engine::RecordEffect> records, int64_t nowS);
-
 /** A pending record to settle. */
 struct Settle {
   uint64_t id{0};
@@ -137,6 +134,14 @@ struct Settle {
 
   bool operator==(const Settle&) const = default;
 };
+
+/**
+ * The pending records to send at `nowS` (DESIGN § 2, "Settled on final reads"): none the newest read shows settled
+ * (`shown`: in a block, or dead), which waits for its block to be final, and none past its window (the chain would
+ * refuse it), which waits to be settled dead.
+ */
+std::vector<engine::RecordEffect> stillOpen(std::vector<engine::RecordEffect> records, const std::vector<Settle>& shown,
+                                            int64_t nowS);
 
 /** A withdrawal the vault holds a payout of. */
 struct Withdrawn {

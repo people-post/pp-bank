@@ -79,6 +79,7 @@ SetupEnd stepSetup(chain::Setup& setup, chain::ChainView& chain, engine::Bank& b
       continue;
     }
     held.offer(read.value().at, chain::Concluded{read.value().settle, {}, {}});
+    const std::vector<chain::Settle> shown = read.value().settle;
     auto final = held.take(chain, status.value().finalized);
     if (!final) {
       tell("reading the chain: " + final.error().message);
@@ -91,8 +92,8 @@ SetupEnd stepSetup(chain::Setup& setup, chain::ChainView& chain, engine::Bank& b
       tell("the journal: " + toSend.error().message);
       return SetupEnd::Stopped;
     }
-    // One past its window is not sent again (the chain would refuse it): it waits to be settled dead.
-    for (const chain::SendResult& sent : setup.send(chain::stillOpen(std::move(toSend.value()), nowS()))) {
+    // Not one the newest read shows in a block, nor one past its window (chain::stillOpen).
+    for (const chain::SendResult& sent : setup.send(chain::stillOpen(std::move(toSend.value()), shown, nowS()))) {
       if (sent.sent == chain::Sent::Refused) {
         tell("the chain refused a record: " + sent.message);
       }

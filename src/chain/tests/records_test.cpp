@@ -259,3 +259,18 @@ TEST(UntilFinalTest, NothingOrTheSameAgainIsNotHeld) {
   held.offer(ReadAt{14, chain.at(14).hash}, included(2, 14));
   EXPECT_EQ(held.held(), 2u);
 }
+
+TEST(StillOpenTest, NeitherOneShownSettledNorOnePastItsWindowIsSent) {
+  const auto record = [](uint64_t id, int64_t untilSec) {
+    engine::RecordEffect r;
+    r.id = id;
+    r.untilSec = untilSec;
+    return r;
+  };
+  const std::vector<engine::RecordEffect> pending{record(1, 100), record(2, 100), record(3, 99)};
+  const std::vector<Settle> shown{{2, engine::SettledEffect::Outcome::Included, 7}};
+  const auto open = stillOpen(pending, shown, 100);
+  ASSERT_EQ(open.size(), 1u) << "2 is in a block, waiting to be final; 3's window ended";
+  EXPECT_EQ(open.front().id, 1u);
+  EXPECT_EQ(stillOpen(pending, {}, 99).size(), 3u) << "the window's last second still sends";
+}
