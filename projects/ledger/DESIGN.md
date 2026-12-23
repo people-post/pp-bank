@@ -71,8 +71,8 @@ above, which run only on the primary.
 - **Final before credit** (BA018). A deposit is credited only once final: its slot at or below the final block's. Until
   then it is shown as pending in `balance` and moves nothing, so a rewind above finality has nothing to undo: a later
   read shows it again, or not. A deposit turns final only once a tip lands past its `finalAt`, not when the time comes:
-  on a quiet network that is the bank's own next record, or the next heartbeat (an epoch, about a week, by default;
-  about 5 minutes on networks started after pp-ledger FN011, accepted 2026-12-23, is built).
+  on a quiet network that is the bank's own next record, or the next heartbeat: about 5 minutes on a network started
+  from pp-ledger lib-v7.3.0 on (FN011), an epoch (about a week) on one started before, until a config update moves it.
 - **Links at a bounded cost.** The view keeps the hashes it checked under the signed tip as one run of consecutive
   heights (`LinkedRun`): each block checked as it is read (its hash, its link, its records), then only its two hashes
   kept, about 200 bytes a height, never the block. A start walks from the tip down to the final block, one read a block:
