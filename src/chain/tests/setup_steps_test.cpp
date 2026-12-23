@@ -426,6 +426,25 @@ TEST_F(SetupStepsTest, ABondFoundHoldingAnotherStakeIsAStop) {
   EXPECT_EQ(read.stop.find("not setup.stake"), std::string::npos) << read.stop;
 }
 
+// From review: a bond made with the configured terms whose state does not read can't be judged; a stop, not a pass.
+TEST_F(SetupStepsTest, ABondFoundWithAStateThatDoesNotReadIsAStop) {
+  view.state.tip = SLOT + 10;
+  view.state.finalized = SLOT + 5;
+  view.accounts[ID_SERIES] = madeAs(BuiltIn::SERIES, made().series.encode());
+  view.accounts[ID_VAULT] = madeAs(BuiltIn::VAULT, made().vault.encode());
+  ProvenAccount unread = madeAs(BuiltIn::BOND, made().bond.encode(), terms.stake);
+  ledger::ProgramAccount account;
+  ASSERT_TRUE(account.ltsFromString(unread.attachment));
+  account.storage["state"] = "not a bond's state";
+  unread.attachment = account.ltsToString();
+  view.accounts[ID_BOND] = unread;
+  ChainSetup setup(view, terms, signer, chain.at(0).hash);
+  const SetupRead read = step(setup);
+  EXPECT_NE(read.stop.find("its state does not read"), std::string::npos) << read.stop;
+  EXPECT_FALSE(read.done);
+  EXPECT_TRUE(view.sent.empty());
+}
+
 TEST_F(SetupStepsTest, AnIdTakenIsAStop) {
   view.accounts[ID_SERIES] = madeAs(BuiltIn::VAULT, made().vault.encode());
   ChainSetup setup(view, terms, signer, chain.at(0).hash);
