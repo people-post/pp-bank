@@ -90,10 +90,11 @@ above, which run only on the primary.
   costs two probes, once per checked tip. The block found final never falls: the search never goes below it, an older
   tip still over it keeps it (that tip's slot only holds the rest back), a tip below it is stale (ask again), and a tip
   it is not under is a rewound final block (a stop). Records settle, the follower reads and deposits are credited by it.
-  The bank does not read the beacon's signed statement of the final block (`STATUS.signedFinal`, pp-ledger FN010, from
-  lib-v7.4.0). It is for a client that holds no run of headers; to a reader that finds the final block itself under the
-  checked tip it adds nothing: the relay's height and the statement are both only a start, and the search costs the same
-  from either.
+  The beacon's signed statement of the final block (`STATUS.signedFinal`, pp-ledger FN010, from lib-v7.4.0) is neither
+  the search's start nor the source of the final block: it is for a client that holds no run of headers, and to a reader
+  that finds the final block itself under the checked tip it adds nothing: the relay's height and the statement are both
+  only a start, and the search costs the same from either. Checking a served statement against the block found is not
+  built yet (§ 6).
 - **Final before credit** (BA018). A deposit is credited only once final: its slot at or below the final block's. Until
   then it is shown as pending in `balance` and moves nothing, so a rewind above finality has nothing to undo: a later
   read shows it again, or not. A deposit turns final only once a tip lands past its `finalAt`, not when the time comes:
@@ -550,10 +551,12 @@ One branch and one PR, a commit per step, draft until the end-to-end passes:
 - **Settled (pp-specs #123, 2026-12-22):** a period's tree holds a statement leaf per receipt statement, so an
   `included` challenge has a leaf to answer it; the vector cases follow from pp-bank's contract tests.
 - **Settled (2026-12-23):** the beacon's signed statement of the final block (pp-ledger FN010) is not used as the
-  search's start, nor as the final block: § 2, "Final by the chain's rule, under the checked tip", says why. Nor does
-  the bank cross-check one against the block it finds: a mismatch is a relay's to refuse and report (FN010), and the
-  bank's own check is what counts; a cross-check would add a failure on the money side for an event an honest relay
-  never passes on.
+  search's start, nor as the final block: § 2, "Final by the chain's rule, under the checked tip", says why.
+- **Open (low priority):** the check of a served statement (pp-ledger FN010, SERVICE_API § Following), as other
+  following readers make it, since the bank holds the headers: against the block the search finds under that same tip, a
+  statement its generation's key signed that names another block is refused, said on `/status` and counted; the bank's
+  own block stands, never a stop. A statement naming a block below the one the bank already found final (an older tip
+  still over it) is not compared: the run under the tip starts there.
 - **Open:** the closed periods keep their statements in memory, a leg's sequence and hash each (40 bytes); a bank with
   millions of legs a period would rebuild a period's from the journal when a challenge asks, rather than keep them.
 - **Open (from review, 2026-12-23), each with its follow-up.** Found in the code read before the merge; each changes
