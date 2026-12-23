@@ -34,6 +34,10 @@ like a node for one purpose (BA014): the engine's bank behind CALLS' two binding
   to read from the book through the teller (no I/O), reads the chain holding nothing, and applies the read through
   the teller again. Only the link moves the book's deposits and periods, so the plan still holds when it applies; an
   apply whose first deposit is no longer the book's next is refused, a stop.
+- **Settings bounded at every start.** Every start, the bank's and `pp-bank setup`'s, checks the settings' bounds
+  before anything opens, refusing to start with the setting named: the series' slot numbers at most 2^40 each (the
+  series program's own bound), `book.slot_ms` at most an hour, so a span in milliseconds never overflows, and
+  `ledger.rent_weeks` at most 520. What only the chain shows, a found bond's stake, is the setup's to check.
 - **Bound, or not.** With a ledger in the settings the book closes its periods by the chain (projects/ledger DESIGN
   § 2: an overdue period waits for a read, entries `busy`). Without one the bank runs as in phase 2, periods by the
   clock and no deposits: for tests and conformance runs, which hold no money.

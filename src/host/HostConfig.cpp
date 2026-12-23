@@ -16,6 +16,7 @@
 #include <variant>
 #include <vector>
 #include <string_view>
+#include <utility>
 
 namespace pp::bank::host {
 
@@ -506,6 +507,19 @@ Roe<void> checkHostConfig(const HostConfig& config) {
   if (book.periodSlots == 0 || book.clock.slotMs == 0) {
     return Error("config: book.period_slots and book.slot_ms are above 0");
   }
+  // The series program's own bound on a span (projects/host DESIGN § 2, "Settings bounded at every start"); with a slot
+  // at most an hour, a span in milliseconds stays far inside 63 bits.
+  constexpr uint64_t MOST_SLOTS = uint64_t{1} << 40;
+  for (const auto& [name, slots] :
+       {std::pair{"book.start_slot", book.startSlot}, std::pair{"book.period_slots", book.periodSlots},
+        std::pair{"book.deadline_slots", book.deadlineSlots}, std::pair{"book.grace_slots", book.graceSlots}}) {
+    if (slots > MOST_SLOTS) {
+      return Error(std::string("config: ") + name + " is at most 2^40");
+    }
+  }
+  if (book.clock.slotMs > 3'600'000) {
+    return Error("config: book.slot_ms is at most 3600000 (an hour)");
+  }
   if (book.openRefs == 0) {
     return Error("config: book.open_refs is above 0");
   }
@@ -540,6 +554,9 @@ Roe<void> checkHostConfig(const HostConfig& config) {
     if (config.ledger->step.count() <= 0) {
       return Error("config: ledger.step_ms is above 0");
     }
+    if (config.ledger->rentWeeks > 520) {
+      return Error("config: ledger.rent_weeks is at most 520");
+    }
   }
   return {};
 }
@@ -561,9 +578,6 @@ Roe<void> checkSetupConfig(const HostConfig& config) {
   constexpr uint32_t MOST_KEPT = ledger::program::vault::Terms::MAX_KEPT;
   if (s.depositsKept == 0 || s.depositsKept > MOST_KEPT || s.payoutsKept == 0 || s.payoutsKept > MOST_KEPT) {
     return Error("config: setup.deposits_kept and setup.payouts_kept are 1 to " + std::to_string(MOST_KEPT));
-  }
-  if (config.ledger->rentWeeks > 520) {
-    return Error("config: ledger.rent_weeks is at most 520");
   }
   return {};
 }

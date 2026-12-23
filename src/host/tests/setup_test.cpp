@@ -13,6 +13,7 @@
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <utility>
 #include <iterator>
 #include <string>
 #include <vector>
@@ -228,11 +229,40 @@ TEST(HostConfigTest, TheSetupsRowsAreReadAndChecked) {
   for (const auto& change : std::vector<std::function<void(HostConfig&)>>{
            [](HostConfig& h) { h.ledger.reset(); }, [](HostConfig& h) { h.ledger->account = 0; },
            [](HostConfig& h) { h.book.bond = 0; }, [](HostConfig& h) { h.setup.stake = 0; },
-           [](HostConfig& h) { h.setup.depositsKept = 0; }, [](HostConfig& h) { h.setup.payoutsKept = (1u << 20) + 1; },
-           [](HostConfig& h) { h.ledger->rentWeeks = 521; }}) {
+           [](HostConfig& h) { h.setup.depositsKept = 0; },
+           [](HostConfig& h) { h.setup.payoutsKept = (1u << 20) + 1; }}) {
     HostConfig h = c;
     change(h);
     EXPECT_FALSE(checkSetupConfig(h));
+  }
+}
+
+// From review: the bounds the setup checked hold at every start, the bank's too, the setting named.
+TEST(HostConfigTest, TheBoundsAreCheckedAtEveryStart) {
+  const std::string hash(64, 'a');
+  auto parsed = parseHostConfig(R"({"book": {"series": 7, "vault": 9, "period_slots": 100, "slot_ms": 1000},
+    "ledger": {"relay": ")" + RELAY +
+                                R"(", "genesis_hash": ")" + hash + R"("}})");
+  ASSERT_TRUE(parsed) << parsed.error().message;
+  HostConfig c = parsed.value();
+  c.dataDir = "/x";
+  constexpr uint64_t MOST = uint64_t{1} << 40;
+  c.book.startSlot = c.book.periodSlots = c.book.deadlineSlots = c.book.graceSlots = MOST;
+  c.book.clock.slotMs = 3'600'000;
+  c.ledger->rentWeeks = 520;
+  ASSERT_TRUE(checkHostConfig(c)) << "at the bounds";
+  for (const auto& [setting, change] : std::vector<std::pair<std::string, std::function<void(HostConfig&)>>>{
+           {"book.start_slot", [&](HostConfig& h) { h.book.startSlot = MOST + 1; }},
+           {"book.period_slots", [&](HostConfig& h) { h.book.periodSlots = MOST + 1; }},
+           {"book.deadline_slots", [&](HostConfig& h) { h.book.deadlineSlots = MOST + 1; }},
+           {"book.grace_slots", [&](HostConfig& h) { h.book.graceSlots = MOST + 1; }},
+           {"book.slot_ms", [](HostConfig& h) { h.book.clock.slotMs = 3'600'001; }},
+           {"ledger.rent_weeks", [](HostConfig& h) { h.ledger->rentWeeks = 521; }}}) {
+    HostConfig h = c;
+    change(h);
+    const auto checked = checkHostConfig(h);
+    ASSERT_FALSE(checked) << setting;
+    EXPECT_NE(checked.error().message.find(setting), std::string::npos) << checked.error().message;
   }
 }
 

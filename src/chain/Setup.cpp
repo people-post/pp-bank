@@ -417,6 +417,18 @@ Roe<SetupRead> Setup::read(const SetupPlan& plan, int64_t nowS) {
     auto decoded = bond::Terms::decode(bytes);
     return decoded && bondOurs(decoded.value(), made.value().bond, terms_);
   });
+  // A bond made with the configured terms but another stake: the configuration no longer says what the chain holds.
+  // Only while it is open: its held is the stake it was made with until a slash, a settle or a release changes both
+  // (pp-ledger's bond program), and one no longer open is no longer the setup's.
+  if (found3[terms_.bond] == Found::Ours) {
+    const ledger::ProgramAccount& b = *programs.at(terms_.bond);
+    const auto state = bond::State::read(b);
+    if (state && state.value().status == bond::Status::Open && b.held != terms_.stake) {
+      out.stop = "bond " + std::to_string(terms_.bond) + " holds " + std::to_string(b.held) + ", not setup.stake (" +
+                 std::to_string(terms_.stake) + "): set setup.stake to what it holds, or configure another id";
+      return out;
+    }
+  }
 
   const auto& config = rules.value().configs.front();
   const uint64_t slotDuration = std::max<uint64_t>(config.slotDuration, 1);
