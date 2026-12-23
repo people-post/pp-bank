@@ -478,8 +478,8 @@ void LedgerLink::stepAnswers(Records& out, uint64_t finalized) {
     out.failed = read.error().message;
     return;
   }
-  auto [plan, nowMs] = teller_.withBank([&](engine::Bank& bank, int64_t nowMs) {
-    return std::make_pair(chain::Answers::plan(bank.book(), read.value()), nowMs);
+  auto [plan, nowMs] = teller_.withBank([&](engine::Bank& bank, int64_t now) {
+    return std::make_pair(chain::Answers::plan(bank.book(), read.value()), now);
   });
   const chain::AnswersBuilt built = answers_->build(read.value(), plan, nowMs / 1000);
   for (const auto& alarms : {plan.alarms, built.cannot}) {

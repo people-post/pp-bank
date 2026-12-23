@@ -23,7 +23,7 @@ struct StatusPage::Server {
   const LedgerLink* ledger;
   core::StatusHttpServer http;
   ScopedMetricsCollector process;
-  ScopedMetricsCollector bank;
+  ScopedMetricsCollector collector;
   bool started{false};
 
   Server(Teller& t, const LedgerLink* l) : teller(t), ledger(l) {}
@@ -109,7 +109,7 @@ Roe<std::string> StatusPage::start(const StatusOptions& options) {
   };
   auto& registry = MetricsRegistry::Global();
   server_->process = core::RegisterProcessMetrics(registry);
-  server_->bank = ScopedMetricsCollector(registry, [server = server_.get()](MetricsRegistry& metrics) {
+  server_->collector = ScopedMetricsCollector(registry, [server = server_.get()](MetricsRegistry& metrics) {
     metrics.Counter("pp_bank_journal_last", "The journal's last position: one per entry written.")
         .Mirror(server->journalLast());
     if (server->ledger == nullptr) {
@@ -148,7 +148,7 @@ Roe<std::string> StatusPage::start(const StatusOptions& options) {
   auth.bearer_token = options.token;
   if (auto started = server_->http.Start(bind, std::move(auth), std::move(host)); !started) {
     server_->process = {};
-    server_->bank = {};
+    server_->collector = {};
     return Error("the status page: " + started.error().message);
   }
   server_->started = true;
@@ -160,7 +160,7 @@ void StatusPage::stop() {
     return;
   }
   server_->http.Stop();
-  server_->bank = {};
+  server_->collector = {};
   server_->process = {};
   server_->started = false;
 }

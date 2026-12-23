@@ -260,11 +260,11 @@ protected:
   Customer open(char fill) {
     Customer c{person(fill), std::string(32, static_cast<char>(fill + 1)), std::nullopt};
     const std::string state = contract::accountState(c.seed, config.book.series, 0);
-    const auto opened = ok(c, contract::OpenFields{std::string(1, '\x01') + c.person.publicKey, state, ""});
+    const auto answer = ok(c, contract::OpenFields{std::string(1, '\x01') + c.person.publicKey, state, ""});
     owned::Ids ids;
     ids.kind = ledger::program::Leaf::KIND_CLAIM;
     ids.accountId = c.person.id.bytes();
-    c.leaf.emplace(ids, state, number(opened, "period"));
+    c.leaf.emplace(ids, state, number(answer, "period"));
     return c;
   }
 
@@ -471,8 +471,8 @@ TEST_P(TestChainEndToEnd, ReturnsThenTheCloseRefundingWhatTheFinalCommitmentDidn
   });
 }
 
-INSTANTIATE_TEST_SUITE_P(Steps, TestChainEndToEnd, ::testing::Bool(), [](const ::testing::TestParamInfo<bool>& info) {
-  return info.param ? "RestartedBeforeEachStep" : "Running";
+INSTANTIATE_TEST_SUITE_P(Steps, TestChainEndToEnd, ::testing::Bool(), [](const ::testing::TestParamInfo<bool>& test) {
+  return test.param ? "RestartedBeforeEachStep" : "Running";
 });
 
 } // namespace

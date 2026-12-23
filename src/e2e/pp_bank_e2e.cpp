@@ -152,18 +152,34 @@ std::string bytes(const common::Object& o, const std::string& key) {
   return *raw;
 }
 
+/** A pipe from a command's output: `popen` and `pclose`, named `_popen` and `_pclose` by MSVC. */
+FILE* openPipe(const std::string& command) {
+#ifdef _WIN32
+  return _popen(command.c_str(), "r");
+#else
+  return popen(command.c_str(), "r");
+#endif
+}
+int closePipe(FILE* pipe) {
+#ifdef _WIN32
+  return _pclose(pipe);
+#else
+  return pclose(pipe);
+#endif
+}
+
 /** Runs `command`, its output; fails unless it exits 0. */
 std::string run(const std::string& command) {
   std::array<char, 4096> buffer{};
   std::string out;
-  std::unique_ptr<FILE, int (*)(FILE*)> pipe(popen((command + " 2>&1").c_str(), "r"), pclose);
+  std::unique_ptr<FILE, int (*)(FILE*)> pipe(openPipe(command + " 2>&1"), closePipe);
   if (!pipe) {
     fail("cannot run " + command);
   }
-  while (fgets(buffer.data(), buffer.size(), pipe.get()) != nullptr) {
+  while (fgets(buffer.data(), static_cast<int>(buffer.size()), pipe.get()) != nullptr) {
     out += buffer.data();
   }
-  const int status = pclose(pipe.release());
+  const int status = closePipe(pipe.release());
   if (status != 0) {
     fail(command + " exited " + std::to_string(status) + ":\n" + out);
   }

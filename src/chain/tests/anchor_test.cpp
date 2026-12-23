@@ -287,9 +287,9 @@ TEST_F(AnchorTest, AnAccountsProofOfACommittedPeriodRebuildsToItsRoot) {
   ledger::program::owned::Ids ids;
   ids.accountId = alice.id.bytes();
   EXPECT_EQ(leaf.key, ids.keyFor(*fromBase64Url(*l.getString("salt"))));
-  auto path = ledger::program::Path::decode(*fromBase64Url(*l.getString("path")));
-  ASSERT_TRUE(path);
-  auto root = path->rootFrom(leaf);
+  auto proofPath = ledger::program::Path::decode(*fromBase64Url(*l.getString("path")));
+  ASSERT_TRUE(proofPath);
+  auto root = proofPath->rootFrom(leaf);
   ASSERT_TRUE(root);
   EXPECT_EQ(root->hash, c.root);
   EXPECT_EQ(root->sum, c.total);
