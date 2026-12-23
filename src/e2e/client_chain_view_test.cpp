@@ -46,6 +46,8 @@ struct Relay {
   std::optional<Client::SignedTip> showsGenerationTip;
   /** The signed tip `STATUS` shows in place of the chain's. */
   std::optional<Client::SignedTip> showsTip;
+  /** The equivocation `STATUS` shows in place of the chain's. */
+  std::optional<Client::Equivocation> showsEquivocation;
   /** Serves authority proofs without their beacon certificates: as if no block committed one. */
   bool leavesOutCertificates{false};
 };
@@ -81,7 +83,7 @@ public:
     }
     if (request.value().type != Client::T_REQ_STATUS ||
         (!relay_.callsTheTipFinal && !relay_.callsNothingFinal && !relay_.showsCertificate &&
-         !relay_.hidesCertificate && !relay_.showsGenerationTip && !relay_.showsTip)) {
+         !relay_.hidesCertificate && !relay_.showsGenerationTip && !relay_.showsTip && !relay_.showsEquivocation)) {
       return reply;
     }
     auto response = ledger::utl::binaryUnpack<Client::Response>(reply.value());
@@ -102,6 +104,9 @@ public:
     }
     if (relay_.showsTip) {
       state.signedTip = relay_.showsTip;
+    }
+    if (relay_.showsEquivocation) {
+      state.equivocation = relay_.showsEquivocation;
     }
     response.value().payload = ledger::utl::binaryPack(state.ltsToMeta());
     return ledger::utl::binaryPack(response.value());
@@ -194,6 +199,19 @@ protected:
     relay.showsTip = old.value();
     relay.leavesOutCertificates = true;
     relay.hidesCertificate = true;
+  }
+
+  /** Evidence that `key`'s generation signed two blocks at `height`: the chain's tip there, and one naming another block. */
+  std::optional<Client::Equivocation> evidenceAgainst(const ledger::TestChain::BeaconKey& key, uint64_t height) {
+    auto one = chain->signTip(key, height);
+    auto other = chain->signTip(key, height, std::string(32, 'x'));
+    EXPECT_TRUE(one && other);
+    if (!one || !other) {
+      return std::nullopt;
+    }
+    auto evidence = Client::Equivocation::of(one.value(), other.value());
+    EXPECT_TRUE(evidence);
+    return evidence;
   }
 
   /** The read waits for generation 2: failed, never a stop. */
@@ -327,6 +345,57 @@ TEST_F(ClientChainViewTest, ACommittedGenerationsTakeoverShownUnderAnOlderTipIsA
   EXPECT_GT(status.value().tip, checked);
 }
 
+TEST_F(ClientChainViewTest, EvidenceAgainstAGenerationBelowTheCheckedOneIsIgnored) {
+  open(3'600);
+  blocks(3);
+  auto v = view();
+  ASSERT_TRUE(v.status());
+  auto rotated = chain->rotateBeacon();
+  ASSERT_TRUE(rotated) << rotated.error().message;
+  blocks(1);
+  auto status = v.status();
+  ASSERT_TRUE(status) << status.error().message;
+  const uint64_t checked = status.value().tip;
+  relay.showsEquivocation = evidenceAgainst(chain->beaconKeys().front(), 2); // generation 1's, superseded
+  blocks(1);
+  status = v.status();
+  ASSERT_TRUE(status) << status.error().message;
+  EXPECT_TRUE(status.value().stop.empty()) << "a node ignores it: " << status.value().stop;
+  EXPECT_GT(status.value().tip, checked);
+
+  auto fresh = view(); // no tip checked yet: any evidence stops, as before
+  auto started = fresh.status();
+  ASSERT_TRUE(started) << started.error().message;
+  EXPECT_NE(started.value().stop.find("an equivocation: beacon generation 1"), std::string::npos);
+
+  relay.showsEquivocation = evidenceAgainst(chain->beaconKeys().back(), status.value().tip); // generation 2's own
+  status = v.status();
+  ASSERT_TRUE(status) << status.error().message;
+  EXPECT_NE(status.value().stop.find("an equivocation: beacon generation 2"), std::string::npos)
+      << "the checked generation's: a stop";
+}
+
+TEST_F(ClientChainViewTest, EvidenceBesideATipBelowTheFloorIsAWaitNotAStop) {
+  open(3'600);
+  blocks(3);
+  auto v = view();
+  ASSERT_TRUE(v.status());
+  auto rotated = chain->rotateBeacon();
+  ASSERT_TRUE(rotated) << rotated.error().message;
+  blocks(1);
+  ASSERT_TRUE(v.status());
+  blocks(1);
+  leaveTheRotationOut(); // a relay restored from before the commit, still holding generation 1's evidence
+  relay.showsEquivocation = evidenceAgainst(chain->beaconKeys().front(), 2);
+  auto status = v.status();
+  EXPECT_TRUE(waitsForGeneration2(status)) << (status ? "stop: " + status.value().stop : status.error().message);
+
+  relay = Relay{};
+  status = v.status();
+  ASSERT_TRUE(status) << status.error().message;
+  EXPECT_TRUE(status.value().stop.empty()) << status.value().stop;
+}
+
 TEST_F(ClientChainViewTest, ATakeoverWithACutoverIsAStop) {
   open(3'600);
   blocks(3);
@@ -346,6 +415,7 @@ class HeldRotationTest : public ClientChainViewTest {
 protected:
   ledger::TestChain::NextBeacon next;
   uint64_t bound{0};
+  Client::SignedTip nextTip;
 
   /** Generation 2 certified out of band, and its tip at the tip now: shown once. */
   void showTheRotation(chain::ClientChainView& v) {
@@ -357,8 +427,9 @@ protected:
     next = certified.value();
     auto tip = chain->signTip(next.key, bound);
     ASSERT_TRUE(tip) << tip.error().message;
+    nextTip = tip.value();
     relay.showsCertificate = next.certificate;
-    relay.showsGenerationTip = tip.value();
+    relay.showsGenerationTip = nextTip;
   }
 
   static bool waits(const chain::Roe<chain::ChainStatus>& status) {
@@ -420,6 +491,31 @@ TEST_F(HeldRotationTest, OnceTheCommitEndsTheWaitTheGenerationNeverFalls) {
   leaveTheRotationOut(); // above the bank's final block: nothing final yet
   auto status = v.status();
   EXPECT_TRUE(waits(status)) << (status ? "taken: tip " + std::to_string(status.value().tip) : status.error().message);
+}
+
+TEST_F(HeldRotationTest, AnAdminSetThatNoLongerSignsTheHeldCertificateDropsIt) {
+  open(3'600);
+  blocks(3);
+  auto v = view();
+  showTheRotation(v);
+  blocks(1);
+  EXPECT_TRUE(waits(v.status()));
+  relay.showsCertificate.reset();
+  relay.hidesCertificate = true;
+  relay.showsGenerationTip.reset();
+  auto changed = chain->changeAdminSet(); // the admins replace their keys: the held certificate is the old set's
+  ASSERT_TRUE(changed) << changed.error().message;
+  blocks(1);
+  auto status = v.status();
+  ASSERT_TRUE(status) << status.error().message << " (as on a node, the certificate no longer checks and goes)";
+  EXPECT_TRUE(status.value().stop.empty()) << status.value().stop;
+  EXPECT_GT(status.value().tip, bound);
+
+  relay.showsGenerationTip = nextTip; // a relay still holding its tip: no certificate held here, skipped
+  blocks(1);
+  status = v.status();
+  ASSERT_TRUE(status) << status.error().message;
+  EXPECT_TRUE(status.value().stop.empty()) << status.value().stop;
 }
 
 TEST_F(HeldRotationTest, ATipOfAnotherGenerationIsSkippedOneOfTheHeldThatDoesNotCheckFails) {

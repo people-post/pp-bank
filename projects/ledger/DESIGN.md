@@ -70,10 +70,14 @@ above, which run only on the primary.
   generation of a checked tip never falls, the chain's own bound for a node (a committing block can't be rewound, bp2a)
   kept in memory: a tip of a lower generation (a relay still syncing, or one that leaves the committing block out of its
   proof) is the same `waiting:` read. That covers a rotation the bank only ever saw on chain as well. It is judged on
-  the tip `STATUS` shows before anything is read under it, after an equivocation's stop: a certificate shown beside it
-  is not weighed, so a committed takeover's, from a relay restored from before the commit, is no stop (a stop holds
-  until a restart). A certificate with a cutover stays a stop (a takeover under way), as today. Memory only: a restart
-  forgets both, and the highest generation checked, until the relay shows them again.
+  the tip `STATUS` shows before anything is read under it, an equivocation included: nothing shown beside it is weighed,
+  so a committed takeover's certificate, or evidence against the older generation, from a relay restored from before the
+  commit, is no stop (a stop holds until a restart). Past it, an equivocation stops only when it is against the
+  generation of the tip checked last or a later one; one against an older generation is ignored, as a node ignores
+  evidence against a superseded generation. The checked generation judges it, never the one of the tip `STATUS` shows,
+  which a relay could raise to hide evidence. With no tip checked yet (after a start) any equivocation stops, as before.
+  A certificate with a cutover stays a stop (a takeover under way), as today. Memory only: a restart forgets both, and
+  the highest generation checked, until the relay shows them again.
 - **Final by the chain's rule, under the checked tip** (pp-ledger PROGRAMS § 9.3, FN007, FN009). A block is final to the
   bank when its `finalAt` (in its header, so under the signed tip's hash) is at or before the start of the checked
   signed tip's slot (`genesisTime + slot × slotDuration` by the trail's config; slot timing is fixed at genesis). Never
@@ -100,22 +104,22 @@ above, which run only on the primary.
   at the default bound (a day, 7-second slots) about 12,300 reads and 2.5 MB; after a stop, down to the follower's
   height too. A step on reads only the new blocks. The run is memory only: a restart walks again.
 - **Stop, don't guess, and only what is in doubt.** A doubt about the chain stops the whole link: the checked status's
-  stop (an equivocation, a takeover with a cutover, a certificate above the generation in force that does not check, a
-  final block rewound; one at or below it is on chain already, as `STATUS` shows once a rotation commits, and is
-  skipped), a final deposit read back changed (a final block rewound, the one check a restart keeps, since the held
-  deposit is journaled), a rewind below the follower's block, or a series owned by another key. So does a doubt about
-  the bank's ledger key: a return or a commitment of it the bank did not make (a return on a deposit it never
-  returned, one with no record of the bank's, a commitment with another root, a final one for another period or tree
-  than the close's). Every piece signs with that one key, so another writer under it makes each piece's next record a
-  guess. `/status` says why (`stop`), and the operator restarts it. A piece's own doubt stops that piece alone: the
-  deposits, the returns, the anchor, the payouts or the close, at a state that is not the book's (a deposit gone
-  before the bank read it, the series' terms not the book's), a record the chain would refuse, or one it refused by
-  name to the end of two windows that the bank's own check passes, a slashed bond. `/status` lists each (`stopped`),
-  it holds until a restart, and what waits on it waits by the book, not by the link: a commitment for the returns it
-  counts, a payout for its commitment, the close for both. The answers, the rent and the other pieces go on, since an
-  unanswered challenge costs the bond and a payout owed is the customer's. A read that fails is its piece's too, tried
-  again next step, the others stepping on. Nothing is credited or committed across a stop. The calls go on only as far
-  as the next rule lets them.
+  stop (an equivocation against the generation checked or a later one, a takeover with a cutover, a certificate above
+  the generation in force that does not check, a final block rewound; one at or below it is on chain already, as
+  `STATUS` shows once a rotation commits, and is skipped), a final deposit read back changed (a final block rewound, the
+  one check a restart keeps, since the held deposit is journaled), a rewind below the follower's block, or a series
+  owned by another key. So does a doubt about the bank's ledger key: a return or a commitment of it the bank did not
+  make (a return on a deposit it never returned, one with no record of the bank's, a commitment with another root, a
+  final one for another period or tree than the close's). Every piece signs with that one key, so another writer under
+  it makes each piece's next record a guess. `/status` says why (`stop`), and the operator restarts it. A piece's own
+  doubt stops that piece alone: the deposits, the returns, the anchor, the payouts or the close, at a state that is not
+  the book's (a deposit gone before the bank read it, the series' terms not the book's), a record the chain would
+  refuse, or one it refused by name to the end of two windows that the bank's own check passes, a slashed bond.
+  `/status` lists each (`stopped`), it holds until a restart, and what waits on it waits by the book, not by the link: a
+  commitment for the returns it counts, a payout for its commitment, the close for both. The answers, the rent and the
+  other pieces go on, since an unanswered challenge costs the bond and a payout owed is the customer's. A read that
+  fails is its piece's too, tried again next step, the others stepping on. Nothing is credited or committed across a
+  stop. The calls go on only as far as the next rule lets them.
 - **A period closes only once its deposits are read.** The chain fixes a deposit's due period (PG047: p's commitment
   counts every deposit final before p starts), and an account's entries chain, so nothing can be credited behind them
   later. So the book moves into period p + 1 only once the deposits were read from a vault proven at a block at or after
