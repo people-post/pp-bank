@@ -18,6 +18,7 @@
 #include <client.h>
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <stdexcept>
 
 #include <filesystem>
@@ -31,6 +32,7 @@ namespace chain = pp::bank::chain;
 namespace vault = pp::ledger::program::vault;
 using pp::bank::contract::DepositRefFields;
 using pp::bank::contract::OpenFields;
+using pp::bank::contract::WithdrawFields;
 
 namespace {
 
@@ -704,6 +706,68 @@ TEST_F(RefusedByNameTest, TheRentNeverStopsItsDisagreementIsARentAlarm) {
     });
     EXPECT_NE(refusedAlarm, state.rentAlarms.end()) << "at slot " << slot;
   }
+}
+
+TEST_F(RefusedByNameTest, TwoWindowsInARowRefusedByNameStopThePayouts) {
+  key.genesisHash = testChain.at(0).hash;
+  LedgerLink link(*teller, flaky, RELAY, key);
+  view.accounts[1234] = keyedBy("destination");
+  view.accounts[SERIES] = seriesWith(seriesTerms(VAULT), 0, {}, 50);
+  view.accounts[LEDGER_ACCOUNT] = keyedBy(key.publicKey);
+  view.accounts[BOND] = bondWith(50'000);
+  view.accounts[VAULT] = vaultWith({to(400, 10)}, 50, 16, 400);
+  link.step();
+  ASSERT_EQ(aliceHas(), 400u);
+  // Alice withdraws 300 to account 1234 in period 0, the fee 3.
+  OwnedLeaf leaf = teller->withBank([&](Bank& bank, int64_t) { return bank.book().account(alice.id)->leaf; });
+  leaf.bringTo(0);
+  const auto withdrew = send(WithdrawFields{
+      "w", 300, 1234, authorize(alice, leaf, 303, pp::ledger::program::owned::payoutPurpose(VAULT, 300, 1234))});
+  ASSERT_EQ(withdrew.status, 200) << withdrew.json;
+  // Period 0 closes and its commitment goes out, then lands: the withdrawal is payable from then on.
+  nowMs = 150'000;
+  seriesAt(120);
+  ASSERT_TRUE(link.step().stop.empty());
+  const auto ours = chain::programs::commitmentIn(lastSent());
+  ASSERT_TRUE(ours);
+  const auto kept = [&](uint64_t slot) {
+    view.accounts[VAULT] = vaultWith({to(400, 10)}, slot, 16, 400);
+    view.accounts[SERIES] =
+        seriesWith(seriesTerms(VAULT), 1,
+                   {pp::ledger::program::series::Kept{0, ours.value().root, ours.value().total, ours.value().depth,
+                                                      ours.value().lastSequence, ours.value().deposits, 130, 130}},
+                   slot);
+  };
+  testChain.grow(140);
+  view.state.tip = view.state.finalized = 140;
+  kept(140);
+  view.answer = refused;
+  const size_t before = view.sent.size();
+  LedgerState state = link.step();
+  ASSERT_GT(view.sent.size(), before) << "the withdrawal proposed, refused by name";
+  // A window on: the steps a death and a rebuild take (the payout's and period 1's commitment both refused by name).
+  const auto window = [&](uint64_t slot) {
+    nowMs = static_cast<int64_t>(slot) * 1000;
+    testChain.grow(slot);
+    view.state.tip = view.state.finalized = slot;
+    kept(slot);
+    LedgerState out = link.step();
+    for (int i = 0; i < 3 && out.stopped.count("payouts") == 0; ++i) {
+      out = link.step();
+    }
+    return out;
+  };
+  state = window(4'000);
+  EXPECT_EQ(state.stopped.count("payouts"), 0u);
+  const std::vector<std::string> first = state.disputes;
+  ASSERT_FALSE(first.empty()) << "the first window: an alarm";
+  state = window(8'000);
+  ASSERT_EQ(state.stopped.count("payouts"), 1u);
+  const std::string& why = state.stopped.at("payouts");
+  EXPECT_NE(why.find("Fee below the minimum"), std::string::npos) << why;
+  const std::string record = why.substr(0, why.find(" refused"));
+  EXPECT_TRUE(std::any_of(first.begin(), first.end(), [&](const std::string& d) { return d.rfind(record, 0) == 0; }))
+      << "the payout alarmed the window before: " << record;
 }
 
 } // namespace

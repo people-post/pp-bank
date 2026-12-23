@@ -85,3 +85,11 @@ TEST(RefusalWatchTest, ARecordTheBanksCheckDoesNotBuildAgainEndsTheDisagreement)
   // Built once the operator paid in: no disagreement is left to count.
   EXPECT_TRUE(watch.rebuilt({record(7, "paid in")}).empty());
 }
+
+TEST(RefusalWatchTest, ANodesReasonIsKeptShort) {
+  RefusalWatch watch;
+  const SendResult longWinded{Sent::Refused, std::string(5'000, 'x'), true};
+  auto first = windowEnds(watch, 7, longWinded);
+  ASSERT_EQ(first.size(), 1u);
+  EXPECT_LT(first.front().why.size(), RefusalWatch::REASON_BYTES + 200) << "outside text, cut";
+}

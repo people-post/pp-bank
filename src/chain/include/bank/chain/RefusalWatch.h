@@ -6,6 +6,7 @@
 
 #include "bank/engine/Book.h"
 
+#include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <map>
@@ -36,9 +37,18 @@ struct Disputed {
  *
  * "Built again" is by the record's subject: its id, the same when a piece builds a record for the same thing; a rent
  * top-up names its read's slot, so its subject is its account.
+ *
+ * Why a step after a death is enough: every piece plans from the book before its read, and a record pending in the
+ * plan is never built beside; its death is journaled in the step's apply, after the read. So the next step's plan has
+ * it dead and that step's read builds the next one, or the piece's own check refuses it there. The anchor, the payouts
+ * (both kinds), the rent and the setup are tested so; the returns and the close plan and settle the same way.
+ *
+ * A node's reason is outside text: kept at most `REASON_BYTES` long.
  */
 class RefusalWatch {
 public:
+  /** The most of a node's reason kept, for `/status` and the log. */
+  static constexpr size_t REASON_BYTES = 200;
   /** What a record is for, the same across its rebuilds. */
   using Subject = std::function<uint64_t(const engine::RecordEffect&)>;
   /** By the record's id. */

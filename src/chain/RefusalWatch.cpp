@@ -15,7 +15,9 @@ void RefusalWatch::sent(const std::vector<engine::RecordEffect>& records, const 
     const uint64_t subject = subject_(records[i]);
     subjects_[records[i].id] = subject;
     if (results[i].sent == Sent::Refused && results[i].named) {
-      named_[records[i].id] = Named{subject, results[i].message};
+      const std::string& said = results[i].message;
+      named_[records[i].id] =
+          Named{subject, said.size() > REASON_BYTES ? said.substr(0, REASON_BYTES) + "… (cut)" : said};
     } else {
       named_.erase(records[i].id);
     }
