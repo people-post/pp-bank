@@ -243,10 +243,14 @@ Roe<RentRead> Rent::read(const RentPlan& plan, int64_t nowS) {
 
     const auto pending = plan.pending.find(h.id);
     if (pending != plan.pending.end()) {
-      if (balance >= needsTrigger) {
-        out.settle.push_back(Settle{pending->second.id, SettledEffect::Outcome::Included, out.at.height});
-      } else if (blockStartS > pending->second.untilSec) {
-        out.settle.push_back(Settle{pending->second.id, SettledEffect::Outcome::Dead, 0});
+      // Settled only once its window ended, when it can no longer land: the balance says whether it did, or something
+      // else paid enough; before, it could still land beside a top-up built after it.
+      if (blockStartS > pending->second.untilSec) {
+        if (balance >= needsTrigger) {
+          out.settle.push_back(Settle{pending->second.id, SettledEffect::Outcome::Included, out.at.height});
+        } else {
+          out.settle.push_back(Settle{pending->second.id, SettledEffect::Outcome::Dead, 0});
+        }
       }
       continue;
     }
