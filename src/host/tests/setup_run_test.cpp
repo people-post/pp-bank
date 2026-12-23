@@ -233,4 +233,31 @@ TEST(SetupCloseTest, TheBankClosesWithItsOpenPeriodOnce) {
   std::filesystem::remove_all(dir);
 }
 
+// DESIGN § 2, "A refusal is a node's word; the stop is the bank's": the setup's records go the same way.
+TEST_F(SetupRunTest, ARecordRefusedByNameTwoWindowsInARowStopsTheSetup) {
+  view.accounts[signer.account] = keyedBy(signer.publicKey);
+  view.accounts[signer.account].wallet->mBalances[ledger::AccountIds::ID_GENESIS] = 1'000'000'000'000;
+  view.answer = SendResult{Sent::Refused, "Transaction refused: Fee below the minimum", true};
+  config.book.startSlot = 1'000'000; // ahead of the windows the test runs through
+  ChainSetup setup(view, setupTermsOf(config, receiptKey.publicKey), signer, chain.at(0).hash);
+  // Each pause a window later: the series proven absent at a final block past it, so its record is dead and built again.
+  const auto windowOn = [this] {
+    ++pauses;
+    now += RECORD_WINDOW_SECONDS + 120;
+    const uint64_t slot = static_cast<uint64_t>(now);
+    chain.grow(slot);
+    view.state.tip = view.state.finalized = slot;
+    ProvenAccount absent; // the series still not on the chain, proven so at the newest block
+    absent.block = absent.slot = slot;
+    view.accounts[config.book.series] = absent;
+  };
+  const SetupEnd end = stepSetup(
+      setup, view, *bank, [this] { return now; }, [this] { return pauses >= 12; }, windowOn,
+      [this](const std::string& line) { said.push_back(line); });
+  EXPECT_EQ(end, SetupEnd::Stopped);
+  ASSERT_FALSE(said.empty());
+  EXPECT_NE(said.back().find("twice"), std::string::npos) << said.back();
+  EXPECT_NE(said.back().find("Fee below the minimum"), std::string::npos) << said.back();
+}
+
 } // namespace

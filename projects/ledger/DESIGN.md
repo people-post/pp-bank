@@ -144,17 +144,19 @@ above, which run only on the primary.
   before (a stop, a wait or an alarm, with the bank's reason: the fee, the rent, a program's check). If it passes while
   the last answer named the record, the bank and the chain disagree. The first time, that is an alarm on `/status` with
   the node's reason, and the new record is sent; if it too ends dead, refused by name, and the check passes it again,
-  its piece stops with the node's reason, the record journaled and sent once a restart lifts the stop. So a disagreement
-  that lasts costs one more window, in which nothing is paid, and one that passes never stops a piece: a node whose
-  clock runs a few seconds ahead of the bank's, so that a record's last send gets 22 for a window that has just ended,
-  or a state that changed between the node's answer and the bank's read (the fee paid in, a rewind above finality). A
-  host whose clock is far off stops it, with a reason that names the window. The answers and the rent never stop (an
-  unanswered challenge costs the bond): each disagreement is an alarm from the first, in the challenge alarms or the
-  rent alarms on `/status`, with the node's reason, and the next one is sent. A window not open yet, an unnamed refusal
-  (a node before pp-ledger lib-v7.6.0 answers `E_SERVER_ERROR`) or no answer leave the record to be built again. A node
-  that names a record refused through two windows does stop its piece until a restart, which holding a record back never
-  could: the bank's node is the operator's choice, and the stop carries that node's reason. The setup's records go the
-  same way.
+  its piece stops with the node's reason, the record journaled and sent once a restart lifts the stop. Two in a row: the
+  record in a block, or a window that ends dead with no disagreement (its last answer unnamed or none, or the bank's
+  check refusing the next), clears the count, and `/status` lists the disagreements open (`disputes`) until then. So a
+  disagreement that lasts costs one more window, in which nothing is paid, and one that passes never stops a piece: a
+  node whose clock runs a few seconds ahead of the bank's, so that a record's last send gets 22 for a window that has
+  just ended, or a state that changed between the node's answer and the bank's read (the fee paid in, a rewind above
+  finality). A host whose clock is far off stops it, with a reason that names the window. The answers and the rent never
+  stop (an unanswered challenge costs the bond): each disagreement is an alarm from the first, in the challenge alarms
+  or the rent alarms on `/status`, with the node's reason, and the next one is sent. A window not open yet, an unnamed
+  refusal (a node before pp-ledger lib-v7.6.0 answers `E_SERVER_ERROR`) or no answer leave the record to be built again.
+  A node that names a record refused through two windows does stop its piece until a restart, which holding a record
+  back never could: the bank's node is the operator's choice, and the stop carries that node's reason. The setup's
+  records go the same way.
 - **Settled on final reads.** A read is proven at the newest block, which a rewind above finality may still undo, and
   a settled record is settled for good (the book refuses to build its id again). So what a read shows of a record or
   a withdrawal (in a block, dead, held by the vault) is journaled only once the read's block is final and still the

@@ -10,6 +10,7 @@ add_library(pp_bank_chain STATIC
   LinkedRun.cpp
   Proven.cpp
   Records.cpp
+  RefusalWatch.cpp
   Payouts.cpp
   Rent.cpp
   Returns.cpp

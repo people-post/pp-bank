@@ -5,6 +5,7 @@
 #include "bank/host/LedgerClient.h"
 
 #include "bank/chain/Records.h"
+#include "bank/chain/RefusalWatch.h"
 
 #include "crypto/SodiumUtil.h"
 
@@ -52,6 +53,8 @@ SetupEnd stepSetup(chain::Setup& setup, chain::ChainView& chain, engine::Bank& b
                    const std::function<int64_t()>& nowS, const std::function<bool()>& interrupted,
                    const std::function<void()>& pause, const std::function<void(const std::string&)>& say) {
   chain::UntilFinal held;
+  // Its records refused by name (DESIGN § 2, "A refusal is a node's word; the stop is the bank's"): memory only.
+  chain::RefusalWatch refusals;
   std::string said;
   const auto tell = [&](const std::string& line) {
     if (line != said) {
@@ -87,13 +90,24 @@ SetupEnd stepSetup(chain::Setup& setup, chain::ChainView& chain, engine::Bank& b
       continue;
     }
     read.value().settle = std::move(final.value().settle);
+    refusals.settled(read.value().settle);
     auto toSend = chain::Setup::apply(bank, read.value());
     if (!toSend) {
       tell("the journal: " + toSend.error().message);
       return SetupEnd::Stopped;
     }
     // Not one the newest read shows in a block, nor one past its window (chain::stillOpen).
-    for (const chain::SendResult& sent : setup.send(chain::stillOpen(std::move(toSend.value()), shown, nowS()))) {
+    const std::vector<engine::RecordEffect> open = chain::stillOpen(std::move(toSend.value()), shown, nowS());
+    for (const chain::Disputed& d : refusals.rebuilt(open)) {
+      tell(d.why);
+      if (d.second) {
+        return SetupEnd::Stopped;
+      }
+    }
+    const std::vector<chain::SendResult> results = setup.send(open);
+    refusals.sent(open, results);
+    refusals.stepped();
+    for (const chain::SendResult& sent : results) {
       if (sent.sent == chain::Sent::Refused) {
         tell("the chain refused a record: " + sent.message);
       }

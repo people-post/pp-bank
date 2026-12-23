@@ -527,4 +527,183 @@ TEST_F(LedgerLinkTest, AnotherWriterUnderTheLedgerKeyStopsTheWholeLink) {
   EXPECT_TRUE(state.stopped.empty());
 }
 
+// DESIGN § 2, "A refusal is a node's word; the stop is the bank's": a commitment the node refuses by name to its
+// window's end, while the bank's check passes it, is an alarm the first window and a stop of the anchor the second.
+class RefusedByNameTest : public LedgerLinkTest {
+protected:
+  LedgerKey key = ledgerKey(0x5d);
+  const chain::SendResult refused{chain::Sent::Refused, "Transaction refused: Fee below the minimum", true};
+
+  /** Period 0 closed and its commitment sent once, as `link` steps. */
+  void committed(LedgerLink& link) {
+    view.accounts[SERIES] = seriesWith(seriesTerms(VAULT), 0, {}, 50);
+    view.accounts[LEDGER_ACCOUNT] = keyedBy(key.publicKey);
+    view.accounts[BOND] = bondWith(50'000);
+    view.accounts[VAULT] = vaultWith({to(400, 10)}, 50, 16, 400);
+    link.step();
+    nowMs = 150'000;
+    seriesAt(120);
+    ASSERT_TRUE(link.step().stop.empty());
+    ASSERT_EQ(view.sent.size(), 1u);
+  }
+  void seriesAt(uint64_t slot) {
+    view.accounts[VAULT] = vaultWith({to(400, 10)}, slot, 16, 400);
+    view.accounts[SERIES] = seriesWith(seriesTerms(VAULT), 0, {}, slot);
+  }
+  /** The commitment's window over at `slot` (one-second slots), the clock past it: steps until it is built again. */
+  LedgerState windowEnds(LedgerLink& link, uint64_t slot) {
+    nowMs = static_cast<int64_t>(slot) * 1000;
+    if (testChain.tip() < slot) {
+      testChain.grow(slot);
+    }
+    view.state.tip = view.state.finalized = slot;
+    seriesAt(slot);
+    const size_t before = view.sent.size();
+    LedgerState state = link.step();
+    for (int i = 0; i < 3 && view.sent.size() == before && state.stopped.empty(); ++i) {
+      state = link.step();
+    }
+    return state;
+  }
+  std::string lastSent() const { return view.sent.empty() ? std::string() : view.sent.back(); }
+};
+
+TEST_F(RefusedByNameTest, OneWindowRefusedByNameIsAnAlarmAndTheNextIsSent) {
+  key.genesisHash = testChain.at(0).hash;
+  LedgerLink link(*teller, flaky, RELAY, key);
+  committed(link);
+  view.answer = refused; // a node whose clock runs ahead, say: 22 on the last send of a window just ended
+  link.step();
+  view.answer = chain::SendResult{chain::Sent::Taken, "", false};
+  const std::string first = lastSent();
+  const LedgerState state = windowEnds(link, 4'000);
+  EXPECT_TRUE(state.stopped.empty()) << state.stopped.begin()->second;
+  ASSERT_EQ(state.disputes.size(), 1u);
+  EXPECT_NE(state.disputes.front().find("Fee below the minimum"), std::string::npos) << state.disputes.front();
+  EXPECT_NE(lastSent(), first) << "built again and sent";
+}
+
+TEST_F(RefusedByNameTest, TwoWindowsInARowRefusedByNameStopTheAnchorWithTheNodesReason) {
+  key.genesisHash = testChain.at(0).hash;
+  LedgerLink link(*teller, flaky, RELAY, key);
+  committed(link);
+  view.answer = refused;
+  link.step();
+  ASSERT_TRUE(windowEnds(link, 4'000).stopped.empty());
+  const size_t sent = view.sent.size();
+  const LedgerState state = windowEnds(link, 8'000);
+  ASSERT_EQ(state.stopped.count("anchor"), 1u);
+  EXPECT_NE(state.stopped.at("anchor").find("Fee below the minimum"), std::string::npos) << state.stopped.at("anchor");
+  EXPECT_TRUE(state.stop.empty()) << "the anchor alone";
+  EXPECT_EQ(view.sent.size(), sent) << "the third record is not sent";
+}
+
+TEST_F(RefusedByNameTest, ARestartBetweenTheWindowsStartsTheCountAgain) {
+  key.genesisHash = testChain.at(0).hash;
+  {
+    LedgerLink link(*teller, flaky, RELAY, key);
+    committed(link);
+    view.answer = refused;
+    link.step();
+    ASSERT_EQ(windowEnds(link, 4'000).disputes.size(), 1u);
+  }
+  // The record built again goes out after the restart, refused by name again to its window's end.
+  LedgerLink restarted(*teller, flaky, RELAY, key);
+  restarted.step();
+  const LedgerState state = windowEnds(restarted, 8'000);
+  EXPECT_TRUE(state.stopped.empty()) << "the count is memory: a first window again, not a second";
+  EXPECT_EQ(state.disputes.size(), 1u);
+}
+
+TEST_F(RefusedByNameTest, AnUnnamedRefusalKeepsTodaysRule) {
+  key.genesisHash = testChain.at(0).hash;
+  LedgerLink link(*teller, flaky, RELAY, key);
+  committed(link);
+  view.answer = chain::SendResult{chain::Sent::Refused, "Transaction refused: an older node", false};
+  link.step();
+  ASSERT_TRUE(windowEnds(link, 4'000).disputes.empty());
+  const LedgerState state = windowEnds(link, 8'000);
+  EXPECT_TRUE(state.stopped.empty());
+  EXPECT_TRUE(state.disputes.empty());
+  EXPECT_GT(state.refused, 0u) << "counted and warned of, as today";
+}
+
+TEST_F(RefusedByNameTest, ARecordInABlockClearsTheCount) {
+  key.genesisHash = testChain.at(0).hash;
+  LedgerLink link(*teller, flaky, RELAY, key);
+  committed(link);
+  view.answer = refused;
+  link.step();
+  ASSERT_EQ(windowEnds(link, 4'000).disputes.size(), 1u);
+  // The commitment lands: period 0 kept with the bank's root.
+  const auto ours = chain::programs::commitmentIn(lastSent());
+  ASSERT_TRUE(ours);
+  view.answer = chain::SendResult{chain::Sent::Taken, "", false};
+  view.accounts[SERIES] =
+      seriesWith(seriesTerms(VAULT), 1,
+                 {pp::ledger::program::series::Kept{0, ours.value().root, 0, 0, 0, 0, 4'010, 4'010}}, 4'020);
+  testChain.grow(4'020);
+  view.state.tip = view.state.finalized = 4'020;
+  const LedgerState state = link.step();
+  EXPECT_TRUE(state.stopped.empty());
+  EXPECT_TRUE(state.disputes.empty()) << "settled: the disagreement passed";
+}
+
+TEST_F(RefusedByNameTest, AfterAStopTheUnsentRecordIsBuiltAgainOnceRestarted) {
+  key.genesisHash = testChain.at(0).hash;
+  {
+    LedgerLink link(*teller, flaky, RELAY, key);
+    committed(link);
+    view.answer = refused;
+    link.step();
+    ASSERT_TRUE(windowEnds(link, 4'000).stopped.empty());
+    ASSERT_EQ(windowEnds(link, 8'000).stopped.count("anchor"), 1u);
+  }
+  // Long after: the record journaled at the stop, never sent, is past its window, dead on a final read and built again.
+  view.answer = chain::SendResult{chain::Sent::Taken, "", false};
+  LedgerLink restarted(*teller, flaky, RELAY, key);
+  const size_t sent = view.sent.size();
+  const LedgerState state = windowEnds(restarted, 20'000);
+  EXPECT_TRUE(state.stopped.empty());
+  ASSERT_EQ(view.sent.size(), sent + 1);
+  const auto commitment = chain::programs::commitmentIn(lastSent());
+  ASSERT_TRUE(commitment);
+  EXPECT_EQ(commitment.value().period, 0u);
+}
+
+TEST_F(RefusedByNameTest, TheRentNeverStopsItsDisagreementIsARentAlarm) {
+  key.genesisHash = testChain.at(0).hash;
+  LedgerLink link(*teller, flaky, RELAY, key);
+  view.chainConfig = chainRenewingDaily(1, 12);
+  view.accounts[SERIES] = seriesWith(seriesTerms(VAULT), 0, {}, 50);
+  view.accounts[SERIES].wallet = fundedWallet(0, 0);
+  chain::ProvenAccount owner = keyedBy(key.publicKey);
+  owner.wallet->mBalances[ledger::AccountIds::ID_GENESIS] = 1'000'000'000'000'000;
+  view.accounts[LEDGER_ACCOUNT] = owner;
+  view.accounts[BOND] = bondWith(50'000);
+  view.accounts[VAULT] = vaultWith({to(400, 10)}, 50, 16, 400);
+  view.answer = refused;
+  ASSERT_TRUE(link.step().stop.empty());
+  ASSERT_EQ(view.sent.size(), 1u);
+  for (const uint64_t slot : {4'000u, 8'000u}) {
+    nowMs = static_cast<int64_t>(slot) * 1000;
+    testChain.grow(slot);
+    view.state.tip = view.state.finalized = slot;
+    for (const uint64_t account : {SERIES, BOND, VAULT, LEDGER_ACCOUNT}) {
+      view.accounts[account].block = view.accounts[account].slot = slot;
+    }
+    const size_t before = view.sent.size();
+    LedgerState state = link.step();
+    for (int i = 0; i < 3 && view.sent.size() == before; ++i) {
+      state = link.step();
+    }
+    EXPECT_TRUE(state.stopped.empty());
+    ASSERT_GT(view.sent.size(), before) << "the next top-up is sent";
+    const auto refusedAlarm = std::find_if(state.rentAlarms.begin(), state.rentAlarms.end(), [](const std::string& a) {
+      return a.find("Fee below the minimum") != std::string::npos;
+    });
+    EXPECT_NE(refusedAlarm, state.rentAlarms.end()) << "at slot " << slot;
+  }
+}
+
 } // namespace

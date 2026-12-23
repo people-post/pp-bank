@@ -46,6 +46,11 @@ struct StatusPage::Server {
       stopped.set(piece, why);
     }
     out.set("stopped", std::move(stopped));
+    std::vector<common::Value> disputes;
+    for (const std::string& dispute : state.disputes) {
+      disputes.emplace_back(dispute);
+    }
+    out.set("disputes", common::Object::array(std::move(disputes)));
     out.set("pending", static_cast<uint64_t>(state.pending));
     out.set("read_errors", state.readErrors);
     out.set("last_error", state.lastError);
