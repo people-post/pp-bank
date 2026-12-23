@@ -56,15 +56,22 @@ above, which run only on the primary.
 - **A rotation the bank has seen bounds the old generation** (pp-ledger beacon-authority B038). A certificate for the
   next beacon generation that the relay's `STATUS` shows out of band, once it checks, is held by the view with the
   lowest verified tip of that generation (`STATUS.generationTip`, or any tip it reads). Both go to every authority trail
-  the view builds, whatever a later `STATUS` shows. Both drop once a block commits that generation, or once a later
-  certificate replaces the held one, at the same generation one with a cutover replacing one without included (B039):
-  the held pair is dropped first, and that one is then a stop as today. A tip of the old generation at or above that
-  tip's height doesn't verify: a wait, never a stop. The read fails with a text that starts with the fixed word
-  `waiting:`, so an operator or a monitor tells it from a transport failure (`/status` `last_error`), and is tried
-  again each step; like any failed read it stops nothing and moves nothing (the last checked tip stays). The honest case
-  heals by itself: the new beacon signed a tip below the block that commits it, and the bank goes on once that block is
-  in. A certificate with a cutover stays a stop (a takeover under way), as today.
-  Memory only: a restart forgets both until the relay shows them again.
+  the view builds, whatever a later `STATUS` shows, and are checked again under each, as a node re-checks what it holds:
+  they drop when the certificate no longer checks (an admin set that no longer signs it, or a recovery pending, the
+  admin set frozen), as on a node. They drop too once a later certificate replaces the held one, at the same generation
+  one with a cutover replacing one without included (B039): the held pair is dropped first, and that one is then a stop
+  as today. A tip of the old generation at or above that tip's height doesn't verify: a wait, never a stop. The read
+  fails with a text that starts with the fixed word `waiting:`, so an operator or a monitor tells it from a transport
+  failure (`/status` `last_error`), and is tried again each step; like any failed read it stops nothing and moves
+  nothing (the last checked tip stays). A tip of the held generation that does not check fails the read the same way,
+  each step while the relay serves it: a wrong relay can stop the bank's reads, as it can by other means, never move its
+  money. The honest case heals by itself: the new beacon signed a tip below the block that commits it, and the bank goes
+  on once that block is in. Both drop once a tip of the held generation checks (a block commits it); from there the
+  generation of a checked tip never falls, the chain's own bound for a node (a committing block can't be rewound, bp2a)
+  kept in memory: a tip of a lower generation (a relay still syncing, or one that leaves the committing block out of its
+  proof) is the same `waiting:` read. That covers a rotation the bank only ever saw on chain as well. A certificate with
+  a cutover stays a stop (a takeover under way), as today. Memory only: a restart forgets both, and the highest
+  generation checked, until the relay shows them again.
 - **Final by the chain's rule, under the checked tip** (pp-ledger PROGRAMS § 9.3, FN007, FN009). A block is final to the
   bank when its `finalAt` (in its header, so under the signed tip's hash) is at or before the start of the checked
   signed tip's slot (`genesisTime + slot × slotDuration` by the trail's config; slot timing is fixed at genesis). Never
@@ -543,10 +550,10 @@ One branch and one PR, a commit per step, draft until the end-to-end passes:
     (pp-cpp-common's `LogOutsideText`, from v1.15.0) at the next common pin.
   - The stop for a final block a new signed tip is not over (a final block rewound) is covered by reading, not a test:
     it needs a chain that can fork, which pp-ledger's test chain can't. Follow-up: a test once it can.
-- **Open:** a restart forgets a held certificate and its generation's lowest tip, and the bank reads a single relay: one
-  that leaves both out leaves the old generation unbounded for this bank, as before B038. To be decided with
-  pp-ledger's open item for a reader that never met a certificate (BEACON_AUTHORITY § Certificates out of band), before
-  any network carries value.
+- **Open:** a restart forgets a held certificate, its generation's lowest tip and the highest generation of a checked
+  tip, and the bank reads a single relay: one that leaves them out leaves the old generation unbounded for this bank, as
+  before B038. To be decided with pp-ledger's open item for a reader that never met a certificate (BEACON_AUTHORITY §
+  Certificates out of band), before any network carries value.
 - **Open (defaults):** CALLS names no refusal for a `proof` of a period not committed or no longer kept, nor for a call
   a closing bank refuses; the bank answers `busy`, `invalid_request` (§ 2, "An account's proof, and the anchors") and
   `frozen` (§ 2, "Closing, step by step"), to be written into CALLS with the statement leaves' vector cases. A refusal
