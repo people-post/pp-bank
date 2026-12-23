@@ -2,6 +2,7 @@
 
 #include "ledger/chain/AccountBuffer.h"
 #include "ledger/chain/ClientVerify.h"
+#include "ledger/chain/Types.h"
 #include "ledger/common/BinaryPack.hpp"
 
 #include <algorithm>
@@ -17,6 +18,17 @@ using Node = ledger::Ledger::ChainNode;
 
 RoeErrorBase failed(const std::string& what, const std::string& why) {
   return RoeErrorBase(what + ": " + why);
+}
+
+/**
+ * Whether the certificate `STATUS` shows is one the trail already follows: of the generation in force or below, so on
+ * chain (pp-ledger's `BeaconState::certificate`: the highest seen out of band, else the latest on chain). Nothing to
+ * hold out of band and no takeover. One that does not read is not: the trail names why it does not check.
+ */
+bool onChainAlready(const ledger::Ledger::Record& record, uint64_t inForce) {
+  auto tx = ledger::utl::binaryUnpack<ledger::Ledger::TxBeaconCert>(record.data);
+  ledger::BeaconCertificate cert;
+  return tx && cert.ltsFromString(tx.value().meta) && cert.generation <= inForce;
 }
 
 } // namespace
@@ -92,7 +104,7 @@ Roe<ChainStatus> ClientChainView::status() {
   if (s.equivocation) {
     out.stop = "the relay holds an equivocation: beacon generation " + std::to_string(s.equivocation->generation()) +
                " signed two blocks at height " + std::to_string(s.equivocation->height());
-  } else if (s.certificate) {
+  } else if (s.certificate && !onChainAlready(*s.certificate, trail_->authority().beacon.generation)) {
     auto cert = trail_->acceptOutOfBand(*s.certificate);
     if (!cert) {
       out.stop = "the relay shows a certificate that does not check: " + cert.error().message;
