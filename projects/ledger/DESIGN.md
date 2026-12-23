@@ -18,7 +18,7 @@ a clock or opens a connection of its own.
 | Piece | What it is |
 |---|---|
 | `programs/` adapters | One file per program (series, vault, bond, challenge): the bank's values to pp-ledger's formats and back, and each record built with pp-ledger's operation library (`programCreate`, `programCall`). The only place the programs' bytes appear, so a change before pg8 lands in one file. |
-| `ChainView` | What the bank reads from the chain, behind an interface: a block by height, the status (`finalizedHeight`, equivocation, a takeover under way), a program account (its terms and state), submit a record. Its one implementation is pp-ledger's client over Amp to the bank's **own relay**, with the client's checks (below); the hashes it has checked under the signed tip are kept as one linked run, so a new tip costs only its new blocks and a rewind only what is above the meeting point. Tests give it a test chain. |
+| `ChainView` | What the bank reads from the chain, behind an interface: a block by height, the status (the final block by the chain's rule under the checked tip, equivocation, a takeover under way), a program account (its terms and state), submit a record. Its one implementation is pp-ledger's client over Amp to the bank's **own relay**, with the client's checks (below); the hashes it has checked under the signed tip are kept as one linked run, two a height, so a new tip costs only its new blocks and a rewind only what is above the meeting point (§ 2, "Links at a bounded cost"). Tests give it a test chain. |
 | `Follower` | Follows the final blocks in order from the height it holds, as pp-ledger's SERVICE_API says a service does: each block links to the last hash it holds, and since it reads none above the finalized height, a link that breaks there is a final block rewound; that, an equivocation or a takeover **stops** it for the operator. It picks out what the bank's programs hold no list of (the challenges opened by the bank's bond: its `challenge` calls' new accounts, each then proven by its own account) and hands each to the engine as an effect. Its position (height, hash) is written in the same transaction as the effects that came from it. |
 | `Deposits` | Reads the deposits from the vault, not from blocks: the vault numbers each one in order with its sender, amount, slot and reference (`vault::depositAt`), and keeps its record until a commitment that counts it has stood its check window, so none the bank still has to credit or return is gone. From the proven vault, by number from the one it holds, each once final, its amount the record's `left` at that first read (only the bank's own returns lower it later); `vault::dueBefore(…, start of p, finalitySlots)` gives the count p's commitment must reach, the number the series checks. The number it holds is written in the same transaction as the effects from it, with each deposit's record, which a later read must still show (§ 3, case 2). Payouts are read the same way (`vault::payoutAt`). |
 | `Anchor` | At each period's end: every leaf brought to it, the period's tree built (FORMATS § 6), the cover checked, the series' `commit` submitted, and the tree kept for the series' `kept` periods. |
@@ -38,21 +38,36 @@ above, which run only on the primary.
 - **Your own relay, pinned.** The bank reads the chain only from a relay its operator runs, started with the network's
   genesis hash, and checks block 0's hash itself (SERVICE_API § Trust). A wrong genesis stops it before anything else.
 - **Proven reads for money.** What decides money is checked, not taken on the relay's word, as `pp-client` checks it:
-  the blocks the follower reads, under the signed tip and the beacon's authority trail (`checkBlocksUnderTip`); and a
-  program account (the series, the vault and its deposits, the bond, a challenge) by its account proof against a
-  checked block (`verify::checkAccountProof`), its attachment hashing to the proven `attachmentHash`. The chain's
-  config (its slots, finality, fees, window and program parameters), with an update pending, comes from the same
-  authority proof: block 0's, as the pinned genesis hash checks it, then each admin-signed config update the proof
-  carries, in force from the epoch after its block's, as pp-ledger's authority trail keeps it (`config()`,
-  `pending()`). No account holds it (the genesis account's attachment is its own). The relay's config read and its
-  account read (`ACCOUNT_GET`) alone are for display. So a relay that is wrong, or not the operator's, can stop the
-  bank but not move its money. A config update can be left out of a proof but not forged, as for the authority: the
-  bank asks the operator's own relay.
-- **Final before credit** (BA018). A deposit not yet final (the proven block's slot no more than `finalitySlots` past
-  its own, the distance `dueBefore` counts by) is shown as pending in `balance` and moves nothing. It is credited by an
-  effect only once final, so a rewind above finality has nothing to undo: a later read shows it again, or not.
-  `finalitySlots` is `ceil(finalitySeconds / slotDuration)` from the chain's config as the authority proof shows it,
-  never the status's word; with a change pending, the larger of the two, so nothing is credited early.
+  the blocks the follower reads, under the signed tip and the beacon's authority trail, each block's records the ones
+  its header's `txRoot` commits (`checkBlocksUnderTip`, which checks both since pp-ledger lib-v7.2.0: a block's hash
+  covers its header only, so a relay could otherwise leave out a challenge to the bond); and a program account (the
+  series, the vault and its deposits, the bond, a challenge) by its account proof against a checked block
+  (`verify::checkAccountProof`), its attachment hashing to the proven `attachmentHash`. The chain's config (its slots,
+  finality, fees, window and program parameters), with an update pending, comes from the same authority proof: block
+  0's, as the pinned genesis hash checks it, then each admin-signed config update the proof carries, in force from the
+  epoch after its block's, as pp-ledger's authority trail keeps it (`config()`, `pending()`), and only once the tip it
+  was read for checks. No account holds it (the genesis account's attachment is its own). The relay's config read and
+  its account read (`ACCOUNT_GET`) alone are for display. So a relay that is wrong, or not the operator's, can stop the
+  bank but not move its money. A config update can be left out of a proof but not forged, as for the authority: the bank
+  asks the operator's own relay.
+- **Final by the chain's rule, under the checked tip** (pp-ledger PROGRAMS § 9.3, FN007, FN009). A block is final to the
+  bank when its `finalAt` (in its header, so under the signed tip's hash) is at or before the start of the checked
+  signed tip's slot (`genesisTime + slot × slotDuration` by the trail's config; slot timing is fixed at genesis). Never
+  the bank's clock, and never a distance in slots: `finalAt` is a running maximum, so a distance would count early once
+  a lowered finality bound is in force. The relay's `finalizedHeight` is a hint that can only lower it: the view checks
+  the hinted block and, on a miss, steps down from it in doubling steps (never below the last height found final, while
+  it still is) and then halves, each probe a block linked under the tip. A stale tip only holds the bank back. Records
+  settle, the follower reads and deposits are credited by it. A beacon-signed mark of the final block (pp-ledger FN010,
+  a later design) would replace the search with its check.
+- **Final before credit** (BA018). A deposit is credited only once final: its slot at or below the final block's. Until
+  then it is shown as pending in `balance` and moves nothing, so a rewind above finality has nothing to undo: a later
+  read shows it again, or not. A deposit turns final only once a tip lands past its `finalAt`, not when the time comes:
+  on a quiet network that is the bank's own next record, or the next heartbeat (an epoch, about a week by default).
+- **Links at a bounded cost.** The view keeps the hashes it checked under the signed tip as one run of consecutive
+  heights (`LinkedRun`): each block checked as it is read (its hash, its link, its records), then only its two hashes
+  kept, about 200 bytes a height, never the block. A start walks from the tip down to the final block, one read a block:
+  at the default bound (a day, 7-second slots) about 12,300 reads and 2.5 MB; after a stop, down to the follower's
+  height too. A step on reads only the new blocks. The run is memory only: a restart walks again.
 - **Stop, don't guess.** A rewind of a block at or below the finalized height last read, an equivocation, or a
   takeover with a cutover stops the follower, the anchor and the payouts. `/status` says why, and the operator
   restarts them. Nothing is credited or committed across a stop. The calls go on only as far as the next rule lets
@@ -60,13 +75,12 @@ above, which run only on the primary.
 - **A period closes only once its deposits are read.** The chain fixes a deposit's due period (PG047: p's commitment
   counts every deposit final before p starts), and an account's entries chain, so nothing can be credited behind them
   later. So the book moves into period p + 1 only once the deposits were read from a vault proven at a block at or after
-  p's start, and every deposit `dueBefore(…, start of p, finalitySlots)` counts is credited or returned in p. At such a
-  block every deposit due before p is there and final by the slot rule, so one read settles it. With a finality change
-  pending, the count takes the smaller `finalitySlots` (the chain counts by the one in force at the block that includes
-  the commitment) and each deposit in it is still credited only once final by the larger: the close waits for both.
-  While a period is overdue to close, calls that write an entry are refused `busy` with a `retry_after_s`; reads go on.
-  Normally the reads are a whole period ahead of this; after a restart they are the catch-up; with the reads stopped, or
-  the relay behind, the calls stop at the end of the first period whose start no read has covered. The invariant: no
+  p's start, and every deposit `dueBefore(…, start of p, finalitySlots)` counts is credited or returned in p, each once
+  final under the checked tip (above): the close waits for that. With a finality change pending, the count takes the
+  smaller `finalitySlots` (the chain counts by the one in force at the block that includes the commitment). While a
+  period is overdue to close, calls that write an entry are refused `busy` with a `retry_after_s`; reads go on. Normally
+  the reads are a whole period ahead of this; after a restart they are the catch-up; with the reads stopped, or the
+  relay behind, the calls stop at the end of the first period whose start no read has covered. The invariant: no
   commitment counts a deposit its tree doesn't credit or return.
 - **A stop has a clock.** With the anchor stopped, the series is `late` after its deadline (a fee) and `missed` after
   its grace (a slash), and the calls stop at the period's end by the rule above. `/status` and `/metrics` show the
@@ -290,11 +304,17 @@ above, which run only on the primary.
   1. `pp-bank setup close` journals a closing effect naming the period it ends with (the open one, or a later one
      the operator names): from it, `open` and `deposit_ref` are refused, a deposit arriving is returned whole, and
      every other call goes on until that period ends;
-  2. after it, every call that writes an entry is refused, and the anchor's commitment of that period is the final
-     one (`final` set), its rent paid through its slot, the bond's release delay and its check window (PG047 (5));
-     the link goes on answering challenges and paying what the vault owes;
+  2. after it, every call that writes an entry is refused, and the anchor's commitment of that period is the final one
+     (`final` set), its rent paid through its slot, the bond's release delay and its check window (PG047 (5)); the link
+     goes on answering challenges and paying what the vault owes. Nothing the receipt key signs goes past the final
+     commitment, where it would answer no `included` challenge: a release signed ahead that falls in a later period is
+     dead (as one not applied in its period is, CALLS), and the hold's leaf goes into the final tree as it stands,
+     claimed by the ledger's rule for a hold's leaf. One due in a period still being closed (overdue, its deposits being
+     read) is written into it, before its tree is built, so it is inside the final tree;
   3. once the final commitment has stood the release delay and the check window (the vault's own wait, `max(release
-     delay, check window + 1)` slots from its block) with no challenge open, the ledger link calls the vault's
+     delay, check window + 1)` slots from its block) with no challenge open, and the vault holds every payout the book
+     owes (each withdrawal's payout, each return in a block: after its close the vault takes neither, so one the link
+     had not sent, stopped across the wait, say, would be the customer's loss), the ledger link calls the vault's
      `close` itself, a drain over the final commitment: its shard nodes are the final period's tree at the
      distribution program's shard level (`level(shardDepth)`, none when the tree fits one distribution; the bank's
      tree checked against the commitment the series keeps, a stop if they differ), with a new account id for each
@@ -378,21 +398,31 @@ What first use must not find open:
   `ChainView`, each case on its own; `ClientChainView` and every step through it on pp-ledger's test chain (below),
   which no scripted view can stand for: its checks are pp-ledger's.
 - End to end on the test chain (`src/e2e`, a ctest): pp-ledger's test-chain target (`pp::ledger_test_chain`, from
-  lib-v7.1.0, built with pp-bank's tests as a test helper) runs one beacon and one miner in the test's process, its
-  clock moved by the test (`advance`, `step`, `finalize`), nothing moving by itself. The bank runs on it as it runs on
-  a network: `ClientChainView` over pp-ledger's `Client` through the chain's in-process transport, `stepSetup`, the
-  teller and the ledger link (its test constructor, stepped by the test), the ledger key the key of one of the chain's
+  lib-v7.2.0, built with pp-bank's tests as a test helper) runs one beacon and one miner in the test's process, its
+  clock moved by the test (`advance`, `step`, `finalize`), nothing moving by itself. The bank runs on it as it runs on a
+  network: `ClientChainView` over pp-ledger's `Client` through the chain's in-process transport, `stepSetup`, the teller
+  and the ledger link (its test constructor, stepped by the test), the ledger key the key of one of the chain's
   accounts. One clock for both: the teller's and the setup's `now` read the chain's (`TestChain::now`), so every
-  record's window and the book's slots go by it, never the wall clock. In order: the setup (series, vault and bond,
+  record's window and the book's slots go by it, never the wall clock. Between the link's steps the chain moves as a
+  live network's traffic moves it: what is pooled goes into a block, else every block made final and one block after it
+  (a block is final only under a tip whose slot starts past its `finalAt`). In order: the setup (series, vault and bond,
   each final); two customers open, a deposit paid in by a customer's own call, credited once final; a deposit with no
-  reference of the bank's and one past the cap, returned (the latter past it); a transfer; the period committed,
-  `proof` checked against the root the series keeps; a withdrawal, paid once due; then `setup close`: the final
-  commitment, the vault's close once the release delay and the check window have passed, distributions over the final
-  tree, a deposit seen after the final period's close refunded (no return of it sent), the bond released; every record
-  the bank sent taken by the chain. Each run twice: as it is, and with a restart before each of the link's steps (the
-  view, the data folder, the bank and the link made again from the journal). Then, one at a time: a challenge of each
-  kind answered, a standby takeover at each step's edge, the deposits' read stopped across a period's end with a
-  deposit due, a return sent twice, a takeover between a record's send and its journal reaching the standby.
+  reference of the bank's and one past the cap, returned (the latter past it); a transfer; the period committed, `proof`
+  checked against the root the series keeps; a withdrawal, paid once due; then `setup close`: the final commitment, the
+  vault's close once the release delay and the check window have passed, distributions over the final tree, a deposit
+  seen after the final period's close refunded (no return of it sent), the bond released; every record the bank sent
+  taken by the chain. For that late deposit the clock moves a minute at a time near the closing period's end, with a
+  deposit held back (its return not yet final), so the late one lands after the count and before the final commitment is
+  in a block. Each run twice: as it is, and with a restart before every third of the link's steps (the view, the data
+  folder, the bank and the link made again from the journal). A restart before every step never settles under true
+  finality: what a read concludes waits in memory for its block to be final (`UntilFinal`), and a restart drops it.
+  Then, one at a time: a challenge of each kind answered, a standby takeover at each step's edge, the deposits' read
+  stopped across a period's end with a deposit due, a return sent twice, a takeover between a record's send and its
+  journal reaching the standby.
+- `ClientChainView` on the test chain, through a relay put in between: one that calls its tip final settles nothing
+  early; a block served without one of its records is refused; a start reads one block a height from the tip down to the
+  final block (some 2,000 at a 4-hour bound), a step on only the new ones, and a new view walks again; and a relay wrong
+  by the whole gap costs about twice the walk, not half the chain.
 - The live part: `scripts/e2e/live.sh` brings up pp-ledger's smoke network from a checkout at the pin (its own
   scripts: beacon, relay, miners; the programs switched on by the admin keys), makes the bank's ledger account keyed
   by its ledger key alone, runs `pp-bank setup` and then the bank, and drives two customers with `pp_bank_e2e` (built
@@ -433,6 +463,26 @@ One branch and one PR, a commit per step, draft until the end-to-end passes:
   `included` challenge has a leaf to answer it; the vector cases follow from pp-bank's contract tests.
 - **Open:** the closed periods keep their statements in memory, a leg's sequence and hash each (40 bytes); a bank with
   millions of legs a period would rebuild a period's from the journal when a challenge asks, rather than keep them.
+- **Open (from review, 2026-12-23), each with its follow-up.** Found in the code read before the merge; each changes
+  what the link does on a fault, so each is its own change after this one.
+  - A piece's own stop (a cover short, a return's stop) stops the whole link, answers and payouts too, while closing
+    step 2 says the link goes on answering and paying. Follow-up: a chain-level doubt (a rewind below final, an
+    equivocation, a takeover, the genesis) stops every piece; a piece's own stop stops that piece and what waits on it,
+    and the answers and the payouts go on, since an unanswered challenge costs the bond.
+  - A record the chain refuses (`Sent::Refused`) is counted and warned of, sent again to its window's end, dead, and
+    built again, without end: "refused is a stop" holds when a record is built, not when it is sent. Follow-up: a
+    refusal that names the record itself (not a transport or a busy relay) stops its piece with the chain's reason.
+  - A bond slashed before the series ended makes the anchor fail every step, and the link returns before the payouts and
+    the close, so nothing owed is paid. Follow-up: a slashed bond stops the anchor alone; the payouts and the vault's
+    `pay` go on.
+  - A rent top-up's id is its account and target slot, so a rent rise with the same target is refused by the book as an
+    included id every step, and the rent alarms go stale. Follow-up: the top-up's object names its amount too (a new
+    object for that kind; the ids already journaled keep theirs).
+  - Bounds are checked at setup only: `ledger.rent_weeks` in the running link, the period, slot and deadline numbers,
+    and a found bond's `held` against `setup.stake`. Follow-up: the link checks the same bounds when it starts, a stop
+    naming the setting.
+  - Text a relay sends (its errors, a refusal's reason) goes into the log as it came. Follow-up: log it as outside text
+    (pp-cpp-common's `LogOutsideText`, from v1.15.0) at the next common pin.
 - **Open (defaults):** CALLS names no refusal for a `proof` of a period not committed or no longer kept, nor for a call
   a closing bank refuses; the bank answers `busy`, `invalid_request` (§ 2, "An account's proof, and the anchors") and
   `frozen` (§ 2, "Closing, step by step"), to be written into CALLS with the statement leaves' vector cases. A refusal
