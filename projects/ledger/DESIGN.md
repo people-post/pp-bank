@@ -369,15 +369,32 @@ What first use must not find open:
 
 - Each adapter: the bank's values encode to bytes pp-ledger's decoders take and back, and a record the operation
   library builds is one the chain's handlers accept.
-- `Follower`, `Deposits`, `Anchor`, `Payouts` and `Answers` against a `ChainView` of a test chain: pp-ledger's
-  test-chain target, one process with the programs on from genesis and a step to make the next block, which pp-ledger
-  builds after its pricing work; until then a scripted `ChainView` for the units, and the L1 smoke's way (pp-ledger's
-  binaries, `op programs-on`) for one end-to-end script.
-- End to end on the test chain: open, deposit, credited once final, transfer, commit, withdraw, paid after the check
-  window; a deposit past the cap and one with an unknown reference, returned; a challenge of each kind, answered; a
-  rewind above finality; a restart and a standby takeover at each step's edge; the deposits' read stopped across a
-  period's end with a deposit due; a return sent twice; a takeover between a record's send and its journal reaching the
-  standby; the close.
+- `Follower`, `Deposits`, `Anchor`, `Payouts`, `Answers`, `Rent`, `Closing` and the setup's steps against a scripted
+  `ChainView`, each case on its own; `ClientChainView` and every step through it on pp-ledger's test chain (below),
+  which no scripted view can stand for: its checks are pp-ledger's.
+- End to end on the test chain (`src/e2e`, a ctest): pp-ledger's test-chain target (`pp::ledger_test_chain`, from
+  lib-v7.1.0, built with pp-bank's tests as a test helper) runs one beacon and one miner in the test's process, its
+  clock moved by the test (`advance`, `step`, `finalize`), nothing moving by itself. The bank runs on it as it runs on
+  a network: `ClientChainView` over pp-ledger's `Client` through the chain's in-process transport, `stepSetup`, the
+  teller and the ledger link (its test constructor, stepped by the test), the ledger key the key of one of the chain's
+  accounts. One clock for both: the teller's and the setup's `now` read the chain's (`TestChain::now`), so every
+  record's window and the book's slots go by it, never the wall clock. In order: the setup (series, vault and bond,
+  each final); two customers open, a deposit paid in by a customer's own call, credited once final; a deposit with no
+  reference of the bank's and one past the cap, returned (the latter past it); a transfer; the period committed,
+  `proof` checked against the root the series keeps; a withdrawal, paid once due; then `setup close`: the final
+  commitment, the vault's close once the release delay and the check window have passed, distributions over the final
+  tree, the uncounted deposit refunded, the bond released. Then, one at a time: a challenge of each kind answered, a
+  restart and a standby takeover at each step's edge, the deposits' read stopped across a period's end with a deposit
+  due, a return sent twice, a takeover between a record's send and its journal reaching the standby.
+- The live part: `scripts/e2e/live.sh` brings up pp-ledger's smoke network from a checkout at the pin (its own
+  scripts: beacon, relay, miners; the programs switched on by the admin keys), makes the bank's ledger account keyed
+  by its ledger key alone, runs `pp-bank setup` and then the bank, and drives two customers with `pp_bank_e2e` (built
+  with the tests, not a ctest): open, a reference and a deposit paid in with pp-client, credited once final, a
+  transfer, the period committed, and `proof` checked against the root the series keeps. It covers what the test chain
+  doesn't: the bank's mesh peer and the relay, several miners, pp-client. On any network finality is an hour at least
+  (pp-ledger's ConfigPolicy) and the programs take their default parameters (a bond's check window a day at least, its
+  release delay a week), so it takes hours and stops before withdraw, pay and the close; a rewind above finality waits
+  for a network with several miners that the test can drive.
 - The calls' vectors for `deposit_ref` and `withdraw` join pp-specs' next batch once a customer's round trip passes
   (pp-specs CURRENT_STATE).
 
