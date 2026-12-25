@@ -17,6 +17,7 @@
 #include "amp/link/AmpStack.h"
 #include "amp/link/PeerId.h"
 #include "common/ValueJson.h"
+#include "crypto/Secret.h"
 
 #include <client.h>
 #include <gtest/gtest.h>
@@ -285,11 +286,16 @@ struct AmpPair {
   static std::unique_ptr<amp::AmpStack> node(AmpPair& pair, const adp::IpEndpoint& at) {
     auto keys = crypto::MlDsa::GenerateKeyPair();
     EXPECT_TRUE(keys);
-    amp::MshIdentity identity{keys->secret_key, keys->public_key};
+    auto identity =
+        amp::MshIdentity::FromSecretKey(crypto::SecretBytes::Take(std::move(keys->secret_key)), keys->public_key);
+    if (!identity) {
+      ADD_FAILURE() << identity.error().message;
+      return nullptr;
+    }
     amp::PeerLinkConfig links;
     links.peer_id_from_identity = amp::PeerIdFromIdentityKey;
     auto stack = amp::AmpStack::Create(std::make_shared<adp::MemoryDatagramIo>(pair.hub, at), pair.clock,
-                                       {identity, amp::PeerIdFromIdentityKey(keys->public_key), links});
+                                       {identity.value(), amp::PeerIdFromIdentityKey(keys->public_key), links});
     EXPECT_TRUE(stack) << stack.error().message;
     return stack ? std::move(stack.value()) : nullptr;
   }

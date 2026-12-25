@@ -11,14 +11,19 @@
 #include "common/metrics/MetricsRegistry.h"
 
 #include "amp/L1/Types.h"
+#include "amp/L3/ChannelPolicy.h"
+#include "amp/link/AdpMultiaddr.h"
 #include "common/ValueJson.h"
 
 #include <client.h>
 #include <gtest/gtest.h>
 
+#include <array>
 #include <chrono>
 #include <filesystem>
 #include <memory>
+#include <mutex>
+#include <optional>
 #include <thread>
 
 using namespace pp;
@@ -58,6 +63,69 @@ TEST(BankNodeTest, ItServesUnderTheBanksAudience) {
     EXPECT_FALSE(node.start(options, seed, teller)) << "once";
     const auto metrics = MetricsRegistry::Global().RenderPrometheus();
     EXPECT_NE(metrics.find("pp_amp_channels_open"), std::string::npos) << "the mesh's operator metrics";
+
+    // Another node calls it over loopback UDP: the handshake takes the bank's proof made by its mesh's device signer.
+    BankNode customer;
+    const auto ready = customer.startMesh(options, std::string(32, '\x44'));
+    ASSERT_TRUE(ready) << ready.error().message;
+    auto guest = customer.ampGuest();
+    ASSERT_TRUE(guest);
+    // It listens on every address; a dial goes to the loopback one of its family (macOS doesn't dial the wildcard).
+    const auto listening = amp::ParseAdpMultiaddr(node.listenAddress());
+    ASSERT_TRUE(listening) << node.listenAddress();
+    std::array<uint8_t, 16> v6Loopback{};
+    v6Loopback[15] = 1;
+    const auto loopback = listening->endpoint.family == adp::IpEndpoint::Family::V4
+                              ? adp::IpEndpoint::V4(127, 0, 0, 1, listening->endpoint.port)
+                              : adp::IpEndpoint::V6(v6Loopback, listening->endpoint.port);
+    const auto dial = amp::FormatAdpMultiaddr(loopback, node.peerId());
+    ASSERT_TRUE(dial) << dial.error().message;
+    const auto registered = guest->RegisterEndpoint("bank", dial.value());
+    ASSERT_TRUE(registered) << registered.error().message;
+    auto policy = amp::ControlJsonChannelPolicy(std::chrono::milliseconds{0});
+    policy.read_once = false;
+    struct Call {
+      std::mutex lock;
+      std::optional<amp::PortOpenRoe> opened;
+      std::string answer;
+    };
+    auto call = std::make_shared<Call>();
+    amp::PortHandlers handlers;
+    handlers.on_frame = [call](Roe<std::vector<uint8_t>> frame) {
+      if (frame) {
+        std::lock_guard<std::mutex> held(call->lock);
+        call->answer.assign(frame->begin(), frame->end());
+      }
+      return true;
+    };
+    const auto port = guest->Port(std::string(AMP_PROTOCOL), policy);
+    port->Open("bank", std::chrono::seconds(10), std::move(handlers), [call](amp::PortOpenRoe opened) {
+      std::lock_guard<std::mutex> held(call->lock);
+      if (opened) {
+        const std::string describe = R"({"call":"describe","request":{}})";
+        (void)opened->session->Send(std::vector<uint8_t>(describe.begin(), describe.end()));
+      }
+      call->opened = std::move(opened);
+    });
+    std::string answer;
+    for (int i = 0; i < 1500 && answer.empty(); ++i) {
+      std::this_thread::sleep_for(std::chrono::milliseconds(10));
+      std::lock_guard<std::mutex> held(call->lock);
+      if (call->opened && !*call->opened) {
+        break;
+      }
+      answer = call->answer;
+    }
+    {
+      std::lock_guard<std::mutex> held(call->lock);
+      ASSERT_TRUE(call->opened && *call->opened)
+          << (call->opened ? call->opened->error().message : "no answer to the open");
+    }
+    const auto described = common::ParseObject(answer);
+    ASSERT_TRUE(described) << answer;
+    EXPECT_EQ(described.value().getString("audience"), audience.value());
+    customer.stop();
+
     node.stop();
     EXPECT_TRUE(node.peerId().empty());
   }
