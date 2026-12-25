@@ -43,7 +43,8 @@ struct Disputed {
  * it dead and that step's read builds the next one, or the piece's own check refuses it there. The anchor, the payouts
  * (both kinds), the rent and the setup are tested so; the returns and the close plan and settle the same way.
  *
- * A node's reason is outside text: kept at most `REASON_BYTES` long.
+ * A node's reason is outside text: kept as one line of at most `REASON_BYTES` bytes, cut between characters
+ * (pp-cpp-common's LogOutsideText).
  */
 class RefusalWatch {
 public:
