@@ -15,7 +15,7 @@ pp_pin(pp-cpp-amp         TAG v9.17.0)       # the host: the request/reply serve
 pp_pin(pp-cpp-mesh-types  TAG v3.0.0)        # the host: core's product capability and the mesh build on it
 pp_pin(pp-cpp-mesh        TAG v16.3.1)       # the host: the bank's mesh peer (punch target only, operator metrics)
 pp_pin(pp-cpp-third-party TAG v1.2.1)        # the journal's SQLite; tests: googletest
-pp_pin(pp-ledger          TAG lib-v7.9.0)    # the shared formats (pp::program_formats); the series' periods (pp::program);
+pp_pin(pp-ledger          TAG lib-v7.11.0)   # the shared formats (pp::program_formats); the series' periods (pp::program);
                                              # tests: the in-process test chain (pp::ledger_test_chain)
-pp_pin(pp-specs           TAG v1.11.0)       # tests: the shared contracts' frozen vectors (bank_vectors.json)
+pp_pin(pp-specs           TAG v1.17.0)       # tests: the shared contracts' frozen vectors (bank_vectors.json)
 pp_pins_from(pp-ledger)                      # the rest of pp-ledger's tested set (pp-cpp-amp, pp-cpp-third-party, …)
