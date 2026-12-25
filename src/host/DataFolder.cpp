@@ -184,6 +184,11 @@ Roe<std::string> audienceOf(const std::string& transportSeed) {
 }
 
 Roe<std::unique_ptr<engine::Bank>> openBank(const HostConfig& config, const DataFolder& folder) {
+  // The journal first: a failure to open it comes before any key's secret is made.
+  auto journal = engine::Journal::open(folder.journalPath());
+  if (!journal) {
+    return Error("the journal: " + journal.error().message);
+  }
   const auto& seeds = folder.seeds();
   auto audience = audienceOf(seeds.transport);
   if (!audience) {
@@ -236,10 +241,6 @@ Roe<std::unique_ptr<engine::Bank>> openBank(const HostConfig& config, const Data
   bank.leastDeposit = s.leastDeposit;
   bank.provider = s.provider;
 
-  auto journal = engine::Journal::open(folder.journalPath());
-  if (!journal) {
-    return Error("the journal: " + journal.error().message);
-  }
   auto opened = engine::Bank::open(std::move(bank), engine::Book(book, engine::Periods(terms, s.clock)),
                                    std::move(journal.value()));
   if (!opened) {
