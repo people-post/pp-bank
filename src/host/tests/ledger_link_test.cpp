@@ -237,12 +237,14 @@ TEST_F(LedgerLinkTest, ADepositsDoubtStopsTheDepositsUntilARestart) {
   page.stop();
 }
 
-/** The link's error lines while it lives: added to the shared logger, inert once the test ends. */
-struct ErrorLines : logging::Handler {
+/** The link's lines of one level while it lives: added to the shared logger, inert once the test ends. */
+struct LogLines : logging::Handler {
+  explicit LogLines(logging::Level at = logging::kLevelError) : at(at) {}
+  logging::Level at;
   bool on{true};
   std::vector<std::string> lines;
   void emit(logging::Level level, const std::string&, const std::string& message) override {
-    if (on && level == logging::kLevelError) {
+    if (on && level == at) {
       lines.push_back(message);
     }
   }
@@ -250,7 +252,7 @@ struct ErrorLines : logging::Handler {
 
 // A stop carries the node's words: its log line writes them as one line of valid UTF-8, whatever the node sent.
 TEST_F(LedgerLinkTest, ANodesWordsInTheLogAreOneCleanLine) {
-  auto errors = std::make_shared<ErrorLines>();
+  auto errors = std::make_shared<LogLines>();
   logging::getLogger("bank.ledger").addHandler(errors);
   LedgerLink link(*teller, flaky);
   vaultAt(50, {to(400, 10)});
@@ -687,6 +689,26 @@ TEST_F(RefusedByNameTest, AnUnnamedRefusalKeepsTodaysRule) {
   EXPECT_GT(state.refused, 0u) << "counted and warned of, as today";
 }
 
+// A refusal carries the node's words: its log line writes them as one line of valid UTF-8, whatever the node sent.
+TEST_F(RefusedByNameTest, ANodesRefusalInTheLogIsOneCleanLine) {
+  auto warnings = std::make_shared<LogLines>(logging::Level::WARNING);
+  logging::getLogger("bank.ledger").addHandler(warnings);
+  key.genesisHash = testChain.at(0).hash;
+  LedgerLink link(*teller, flaky, RELAY, key);
+  committed(link);
+  view.answer = chain::SendResult{chain::Sent::Refused, "Transaction refused:\nan older node\xFF\xC3", false};
+  link.step();
+  warnings->on = false;
+  const std::string prefix = "the ledger refused a record of the bank's: ";
+  const auto refusal = std::find_if(warnings->lines.begin(), warnings->lines.end(),
+                                    [&](const std::string& line) { return line.find(prefix) != std::string::npos; });
+  ASSERT_NE(refusal, warnings->lines.end()) << ::testing::PrintToString(warnings->lines);
+  EXPECT_NE(refusal->find("Transaction refused: an older node"), std::string::npos) << *refusal;
+  EXPECT_EQ(refusal->find('\n'), std::string::npos) << *refusal;
+  EXPECT_EQ(refusal->find('\xFF'), std::string::npos) << *refusal;
+  EXPECT_EQ(refusal->find('\xC3'), std::string::npos) << *refusal;
+}
+
 TEST_F(RefusedByNameTest, ARecordInABlockClearsTheCount) {
   key.genesisHash = testChain.at(0).hash;
   LedgerLink link(*teller, flaky, RELAY, key);
@@ -830,7 +852,7 @@ TEST_F(RefusedByNameTest, TwoWindowsInARowRefusedByNameStopThePayouts) {
 // Two payouts refused by name to their windows' ends in the same steps: the first stops the payouts, and the other is
 // still logged, not lost behind the stop.
 TEST_F(RefusedByNameTest, EveryDisagreementIsLoggedAlsoPastTheStop) {
-  auto errors = std::make_shared<ErrorLines>();
+  auto errors = std::make_shared<LogLines>();
   logging::getLogger("bank.ledger").addHandler(errors);
   key.genesisHash = testChain.at(0).hash;
   LedgerLink link(*teller, flaky, RELAY, key);

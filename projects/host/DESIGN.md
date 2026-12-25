@@ -42,8 +42,8 @@ like a node for one purpose (BA014): the engine's bank behind CALLS' two binding
   § 2: an overdue period waits for a read, entries `busy`). Without one the bank runs as in phase 2, periods by the
   clock and no deposits: for tests and conformance runs, which hold no money.
 - **A node's words, one clean line.** Text that carries what the chain or a node holds (a stop, a refusal, a read's
-  error, a wait, an alarm) goes on `/status`, into the log and into setup's lines as one line of valid UTF-8, at most
-  1024 bytes (pp-cpp-common's `LogOutsideText`).
+  error, a wait, an alarm) goes on `/status`, into the log and into setup's lines as one line of valid UTF-8 of at
+  most 1024 bytes (pp-cpp-common's `LogOutsideText`); a log line puts the bank's own words before it.
 - **No local copies.** The environment overrides and the status server (`/status`, `/metrics`) are pp-cpp-core's
   product capability's, and the mesh's numbers pp-cpp-mesh's; the host takes them at those releases.
 
