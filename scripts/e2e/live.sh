@@ -74,8 +74,10 @@ RELAY=$(relay_multiaddr)
 say "relay $RELAY"
 
 say "the programs switched on"
+# The config in force is read under a tip checked from block 0, named here.
+genesis=$(genesis_hash_hex)
 operation_flow programs-on "$KEYS/genesis1.key" "$KEYS/genesis2.key" "$KEYS/genesis3.key" -- \
-  programs-on --program series --program bond --program challenge --program distribution --program vault
+  programs-on --genesis-hash "${genesis#0x}" --program series --program bond --program challenge --program distribution --program vault
 deadline=$((SECONDS + 300))
 until run_pp_client -b --host "$RELAY" config 2>/dev/null | grep "^Config in force" |
   grep -q "enabled: \[65537, 65538, 65539, 65540, 65541\]"; do
