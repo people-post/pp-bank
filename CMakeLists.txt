@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.24)
-project(pp-bank VERSION 0.1.0 LANGUAGES C CXX)
+project(pp-bank VERSION 0.2.0 LANGUAGES C CXX)
 # The version pp-cpp-core's product capability names (its build info), read by PpCapabilitiesRoot.
-set(PP_VERSION "0.1.0")
+set(PP_VERSION "0.2.0")
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
