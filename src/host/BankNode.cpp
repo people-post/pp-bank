@@ -3,6 +3,7 @@
 #include "common/ThreadExecutor.h"
 #include "common/metrics/MetricsRegistry.h"
 #include "crypto/MlDsa.h"
+#include "crypto/Secret.h"
 #include "mesh/host/MeshHost.h"
 
 namespace pp::bank::host {
@@ -42,9 +43,14 @@ Roe<void> BankNode::startMesh(const MeshOptions& options, const std::string& tra
   if (!pair) {
     return Error("the transport key: " + pair.error().message);
   }
+  // The signer holds the secret key in one place, wiped when the last copy goes; the pair's copy is wiped here.
+  auto identity =
+      mesh::MeshIdentityConfig::FromSecretKey(crypto::SecretBytes::Take(std::move(pair->secret_key)), pair->public_key);
+  if (!identity) {
+    return Error("the transport key: " + identity.error().message);
+  }
   mesh::MeshHostConfig config;
-  config.host.device_ml_dsa_private_key = pair->secret_key;
-  config.host.device_ml_dsa_public_key = pair->public_key;
+  config.host = std::move(identity.value());
   // Others connect to it: a server's link table and budgets. It serves them no mesh service, and introduces no one in
   // a hole punch: a punch target only.
   config.role = mesh::MeshRole::ServingNode;
