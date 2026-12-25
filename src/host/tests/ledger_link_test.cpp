@@ -237,6 +237,32 @@ TEST_F(LedgerLinkTest, ADepositsDoubtStopsTheDepositsUntilARestart) {
   page.stop();
 }
 
+// A stop carries the node's words: /status shows them as one line of valid UTF-8, whatever the node sent.
+TEST_F(LedgerLinkTest, ANodesWordsOnStatusAreOneCleanLine) {
+  LedgerLink link(*teller, flaky);
+  vaultAt(50, {to(400, 10)});
+  view.state.stop = "the relay says\nstop: none\xFF\xC3";
+  ASSERT_FALSE(link.step().stop.empty());
+
+  StatusPage page(*teller, &link);
+  const auto endpoint = page.start(StatusOptions{"127.0.0.1", 0, "secret"});
+  ASSERT_TRUE(endpoint) << endpoint.error().message;
+  httplib::Client client("127.0.0.1", std::stoi(endpoint.value().substr(endpoint.value().rfind(':') + 1)));
+  auto status = client.Get("/status", httplib::Headers{{"Authorization", "Bearer secret"}});
+  ASSERT_TRUE(status);
+  const auto body = common::ParseObject(status->body);
+  ASSERT_TRUE(body) << status->body;
+  const common::Object* ledger = body.value().getObject("ledger");
+  ASSERT_NE(ledger, nullptr) << status->body;
+  const auto stop = ledger->getString("stop");
+  ASSERT_TRUE(stop);
+  EXPECT_NE(stop->find("the relay says"), std::string::npos) << *stop;
+  EXPECT_EQ(stop->find('\n'), std::string::npos) << *stop;
+  EXPECT_EQ(stop->find('\xFF'), std::string::npos) << *stop;
+  EXPECT_EQ(stop->find('\xC3'), std::string::npos) << *stop;
+  page.stop();
+}
+
 TEST_F(LedgerLinkTest, ADoubtAboutTheChainStopsTheWholeLink) {
   LedgerLink link(*teller, flaky);
   vaultAt(50, {to(400, 10)});

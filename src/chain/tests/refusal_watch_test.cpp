@@ -93,3 +93,18 @@ TEST(RefusalWatchTest, ANodesReasonIsKeptShort) {
   ASSERT_EQ(first.size(), 1u);
   EXPECT_LT(first.front().why.size(), RefusalWatch::REASON_BYTES + 200) << "outside text, cut";
 }
+
+TEST(RefusalWatchTest, ANodesReasonIsOneLineCutBetweenCharacters) {
+  RefusalWatch watch;
+  // A two-byte character across the cut, then a line of the node's own making and a byte that is no UTF-8.
+  const std::string said = std::string(RefusalWatch::REASON_BYTES - 1, 'x') + "\xC3\xA9";
+  auto cut = windowEnds(watch, 7, SendResult{Sent::Refused, said, true});
+  ASSERT_EQ(cut.size(), 1u);
+  EXPECT_EQ(cut.front().why.find('\xC3'), std::string::npos) << "no half of a character";
+  watch.stepped();
+
+  auto forged = windowEnds(watch, 8, SendResult{Sent::Refused, "no\nrecord 9 settled\xFF", true});
+  ASSERT_EQ(forged.size(), 1u);
+  EXPECT_EQ(forged.front().why.find('\n'), std::string::npos) << forged.front().why;
+  EXPECT_EQ(forged.front().why.find('\xFF'), std::string::npos) << forged.front().why;
+}
