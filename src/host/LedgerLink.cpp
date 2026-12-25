@@ -2,6 +2,8 @@
 
 #include "bank/host/BankNode.h"
 
+#include "OutsideText.h"
+
 #include "common/Logger.h"
 #include "common/ThreadExecutor.h"
 
@@ -84,7 +86,7 @@ LedgerState LedgerLink::step() {
   } catch (const std::exception& e) {
     std::lock_guard lock(mutex_);
     state_.stop = std::string("a step failed: ") + e.what();
-    ledgerLog().error << "the ledger link stops until a restart: " << state_.stop;
+    ledgerLog().error << "the ledger link stops until a restart: " << outsideText(state_.stop);
     return state_;
   }
 }
@@ -97,7 +99,7 @@ LedgerState LedgerLink::stepOnce() {
   if (auto status = chain_.status(); status && !status.value().stop.empty()) {
     std::lock_guard lock(mutex_);
     state_.stop = status.value().stop;
-    ledgerLog().error << "the ledger link stops until a restart: " << state_.stop;
+    ledgerLog().error << "the ledger link stops until a restart: " << outsideText(state_.stop);
     return state_;
   }
   const auto stopped = state().stopped;
@@ -129,7 +131,7 @@ LedgerState LedgerLink::stepOnce() {
   if (tick && tick->everyPiece) {
     std::lock_guard lock(mutex_);
     state_.stop = tick->stop;
-    ledgerLog().error << "the ledger link stops until a restart: " << state_.stop;
+    ledgerLog().error << "the ledger link stops until a restart: " << outsideText(state_.stop);
     return state_;
   }
   // The records, the deposits read or stopped: a return or a commitment is built from what the book holds after them,
@@ -150,26 +152,26 @@ LedgerState LedgerLink::stepOnce() {
   }
   for (const auto& [piece, why] : records.stops) {
     if (state_.stopped.emplace(piece, why).second) {
-      ledgerLog().error << "the ledger link's " << piece << " stop until a restart: " << why;
+      ledgerLog().error << "the ledger link's " << piece << " stop until a restart: " << outsideText(why);
     }
   }
   if (!records.failed.empty()) {
     ++state_.readErrors;
     state_.lastError = records.failed.front();
     for (const std::string& f : records.failed) {
-      ledgerLog().warning << "the ledger: " << f;
+      ledgerLog().warning << "the ledger: " << outsideText(f);
     }
   }
   for (const chain::SendResult& sent : records.sent) {
     if (sent.sent == chain::Sent::Refused) {
       ++state_.refused;
       state_.lastRefusal = sent.message;
-      ledgerLog().warning << "the ledger refused a record of the bank's: " << sent.message;
+      ledgerLog().warning << "the ledger refused a record of the bank's: " << outsideText(sent.message);
     }
   }
   if (!records.stop.empty()) {
     state_.stop = records.stop;
-    ledgerLog().error << "the ledger link stops until a restart: " << state_.stop;
+    ledgerLog().error << "the ledger link stops until a restart: " << outsideText(state_.stop);
     return state_;
   }
   if (!records.read) {
@@ -187,7 +189,7 @@ LedgerState LedgerLink::stepOnce() {
   state_.challengesOpen = records.challengesOpen;
   if (records.challengeAlarms != state_.challengeAlarms) {
     for (const std::string& alarm : records.challengeAlarms) {
-      ledgerLog().error << "the ledger: " << alarm;
+      ledgerLog().error << "the ledger: " << outsideText(alarm);
     }
   }
   state_.challengeAlarms = std::move(records.challengeAlarms);
@@ -195,7 +197,7 @@ LedgerState LedgerLink::stepOnce() {
   if (records.rent) {
     if (records.rent->alarms != state_.rentAlarms) {
       for (const std::string& alarm : records.rent->alarms) {
-        ledgerLog().error << "the ledger: " << alarm;
+        ledgerLog().error << "the ledger: " << outsideText(alarm);
       }
     }
     state_.rent = records.rent->standing;
@@ -628,7 +630,7 @@ bool LedgerLink::disputed(chain::RefusalWatch& watch, const std::vector<engine::
       stops = true;
       continue;
     }
-    ledgerLog().error << "the ledger: " << d.why; // every other, also past a stop
+    ledgerLog().error << "the ledger: " << outsideText(d.why); // every other, also past a stop
   }
   return stops;
 }

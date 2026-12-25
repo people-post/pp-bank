@@ -237,6 +237,34 @@ TEST_F(LedgerLinkTest, ADepositsDoubtStopsTheDepositsUntilARestart) {
   page.stop();
 }
 
+/** The link's error lines while it lives: added to the shared logger, inert once the test ends. */
+struct ErrorLines : logging::Handler {
+  bool on{true};
+  std::vector<std::string> lines;
+  void emit(logging::Level level, const std::string&, const std::string& message) override {
+    if (on && level == logging::kLevelError) {
+      lines.push_back(message);
+    }
+  }
+};
+
+// A stop carries the node's words: its log line writes them as one line of valid UTF-8, whatever the node sent.
+TEST_F(LedgerLinkTest, ANodesWordsInTheLogAreOneCleanLine) {
+  auto errors = std::make_shared<ErrorLines>();
+  logging::getLogger("bank.ledger").addHandler(errors);
+  LedgerLink link(*teller, flaky);
+  vaultAt(50, {to(400, 10)});
+  view.state.stop = "the relay says\nstop: none\xFF\xC3";
+  ASSERT_FALSE(link.step().stop.empty());
+  errors->on = false;
+  ASSERT_EQ(errors->lines.size(), 1u);
+  const std::string& line = errors->lines.front();
+  EXPECT_NE(line.find("the relay says stop: none"), std::string::npos) << line;
+  EXPECT_EQ(line.find('\n'), std::string::npos) << line;
+  EXPECT_EQ(line.find('\xFF'), std::string::npos) << line;
+  EXPECT_EQ(line.find('\xC3'), std::string::npos) << line;
+}
+
 // A stop carries the node's words: /status shows them as one line of valid UTF-8, whatever the node sent.
 TEST_F(LedgerLinkTest, ANodesWordsOnStatusAreOneCleanLine) {
   LedgerLink link(*teller, flaky);
@@ -798,17 +826,6 @@ TEST_F(RefusedByNameTest, TwoWindowsInARowRefusedByNameStopThePayouts) {
   EXPECT_TRUE(std::any_of(first.begin(), first.end(), [&](const std::string& d) { return d.rfind(record, 0) == 0; }))
       << "the payout alarmed the window before: " << record;
 }
-
-/** The link's error lines while it lives: added to the shared logger, inert once the test ends. */
-struct ErrorLines : logging::Handler {
-  bool on{true};
-  std::vector<std::string> lines;
-  void emit(logging::Level level, const std::string&, const std::string& message) override {
-    if (on && level == logging::kLevelError) {
-      lines.push_back(message);
-    }
-  }
-};
 
 // Two payouts refused by name to their windows' ends in the same steps: the first stops the payouts, and the other is
 // still logged, not lost behind the stop.

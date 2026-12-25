@@ -4,6 +4,8 @@
 #include "bank/host/DataFolder.h"
 #include "bank/host/LedgerClient.h"
 
+#include "OutsideText.h"
+
 #include "bank/chain/Records.h"
 #include "bank/chain/RefusalWatch.h"
 
@@ -56,10 +58,12 @@ SetupEnd stepSetup(chain::Setup& setup, chain::ChainView& chain, engine::Bank& b
   // Its records refused by name (DESIGN § 2, "A refusal is a node's word; the stop is the bank's"): memory only.
   chain::RefusalWatch refusals;
   std::string said;
-  const auto tell = [&](const std::string& line) {
+  // A line may carry the chain's or a node's words: said as one clean line (OutsideText.h).
+  const auto tell = [&](const std::string& words) {
+    std::string line = outsideText(words);
     if (line != said) {
       say(line);
-      said = line;
+      said = std::move(line);
     }
   };
   while (!interrupted()) {

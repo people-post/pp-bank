@@ -2,7 +2,7 @@
 
 #include "bank/host/LedgerLink.h"
 
-#include "common/LogText.h"
+#include "OutsideText.h"
 #include "core/product/AppVersion.h"
 #include "core/product/BuildInfo.h"
 #include "core/product/status/ProcessMetrics.h"
@@ -11,13 +11,6 @@
 #include <memory>
 
 namespace pp::bank::host {
-
-namespace {
-
-/** The most of a text that may carry a node's words /status shows: the bank's own words around a node's reason. */
-constexpr size_t STATUS_TEXT_BYTES = 1024;
-
-} // namespace
 
 /** The book's side of the ledger link: where its deposits and periods are. */
 struct BookPlace {
@@ -43,44 +36,38 @@ struct StatusPage::Server {
     });
   }
 
-  /**
-   * Text built from what the chain or a node holds (a stop, a refusal, a read's error, a wait, an alarm): one line of
-   * valid UTF-8, never longer than STATUS_TEXT_BYTES.
-   */
-  static std::string outside(const std::string& text) { return logging::LogOutsideText(text, STATUS_TEXT_BYTES); }
-
   common::Object ledgerStatus() {
     const LedgerState state = ledger->state();
     const BookPlace place = bookPlace();
     common::Object out;
     out.set("relay", state.relay);
-    out.set("stop", outside(state.stop));
+    out.set("stop", outsideText(state.stop));
     common::Object stopped;
     for (const auto& [piece, why] : state.stopped) {
-      stopped.set(piece, outside(why));
+      stopped.set(piece, outsideText(why));
     }
     out.set("stopped", std::move(stopped));
     std::vector<common::Value> disputes;
     for (const std::string& dispute : state.disputes) {
-      disputes.emplace_back(outside(dispute));
+      disputes.emplace_back(outsideText(dispute));
     }
     out.set("disputes", common::Object::array(std::move(disputes)));
     out.set("pending", static_cast<uint64_t>(state.pending));
     out.set("read_errors", state.readErrors);
-    out.set("last_error", outside(state.lastError));
+    out.set("last_error", outsideText(state.lastError));
     out.set("ledger_account", state.ledgerAccount);
-    out.set("waits", outside(state.waits));
+    out.set("waits", outsideText(state.waits));
     out.set("closed", state.closed);
     out.set("records_pending", static_cast<uint64_t>(state.recordsPending));
     out.set("refused", state.refused);
-    out.set("last_refusal", outside(state.lastRefusal));
+    out.set("last_refusal", outsideText(state.lastRefusal));
     out.set("finalized", state.finalized);
     out.set("relay_finalized", state.relayFinalized);
     out.set("followed", state.followed);
     out.set("challenges_open", static_cast<uint64_t>(state.challengesOpen));
     std::vector<common::Value> alarms;
     for (const std::string& alarm : state.challengeAlarms) {
-      alarms.emplace_back(outside(alarm));
+      alarms.emplace_back(outsideText(alarm));
     }
     out.set("challenge_alarms", common::Object::array(std::move(alarms)));
     std::vector<common::Value> rent;
@@ -96,7 +83,7 @@ struct StatusPage::Server {
     out.set("ledger_balance", state.ledgerBalance);
     std::vector<common::Value> rentAlarms;
     for (const std::string& alarm : state.rentAlarms) {
-      rentAlarms.emplace_back(outside(alarm));
+      rentAlarms.emplace_back(outsideText(alarm));
     }
     out.set("rent_alarms", common::Object::array(std::move(rentAlarms)));
     out.set("deposits_from", place.depositsFrom);
