@@ -1,10 +1,12 @@
 #include "bank/host/LedgerClient.h"
 
 #include "bank/host/BankNode.h"
+#include "bank/host/DataFolder.h"
 
 #include "bank/chain/ClientChainView.h"
 
 #include "crypto/MlDsa.h"
+#include "crypto/Secret.h"
 #include "ledger/client/Client.h"
 #include "ledger/network/HostedAmpRuntime.h"
 
@@ -32,12 +34,14 @@ Roe<LedgerKey> ledgerKeyOf(const LedgerSettings& settings, const std::string& le
   if (!genesis) {
     return genesis.error();
   }
-  auto pair = crypto::MlDsa::GenerateKeyPairFromSeed(crypto::ByteVector(ledgerSeed.begin(), ledgerSeed.end()));
+  auto pair = keyPairOfSeed(ledgerSeed);
   if (!pair) {
     return Error("the ledger key: " + pair.error().message);
   }
-  return LedgerKey{std::string(pair->public_key.begin(), pair->public_key.end()),
-                   std::string(pair->secret_key.begin(), pair->secret_key.end()), genesis.value()};
+  LedgerKey key{std::string(pair->public_key.begin(), pair->public_key.end()),
+                std::string(pair->secret_key.begin(), pair->secret_key.end()), genesis.value()};
+  crypto::WipeWhole(pair->secret_key);
+  return key;
 }
 
 LedgerClient::LedgerClient() : parts_(std::make_unique<Parts>()) {}

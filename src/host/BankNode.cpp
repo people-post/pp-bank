@@ -1,5 +1,7 @@
 #include "bank/host/BankNode.h"
 
+#include "bank/host/DataFolder.h"
+
 #include "common/ThreadExecutor.h"
 #include "common/metrics/MetricsRegistry.h"
 #include "crypto/MlDsa.h"
@@ -39,7 +41,7 @@ Roe<void> BankNode::startMesh(const MeshOptions& options, const std::string& tra
   if (parts_->mesh) {
     return Error("the bank's node is started already");
   }
-  auto pair = crypto::MlDsa::GenerateKeyPairFromSeed(crypto::ByteVector(transportSeed.begin(), transportSeed.end()));
+  auto pair = keyPairOfSeed(transportSeed);
   if (!pair) {
     return Error("the transport key: " + pair.error().message);
   }

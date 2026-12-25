@@ -7,6 +7,7 @@
 #include "common/AtomicFileWrite.h"
 #include "core/product/os/OsDirLock.h"
 #include "crypto/MlDsa.h"
+#include "crypto/Secret.h"
 #include "crypto/SodiumUtil.h"
 
 #include <sodium.h>
@@ -101,13 +102,12 @@ Roe<std::string> makeSeedFile(const std::string& file) {
   return std::string(bytes.begin(), bytes.end());
 }
 
-namespace {
-
-Roe<crypto::MlDsaKeyPair> keyPairOf(const std::string& seed) {
-  return crypto::MlDsa::GenerateKeyPairFromSeed(crypto::ByteVector(seed.begin(), seed.end()));
+Roe<crypto::MlDsaKeyPair> keyPairOfSeed(const std::string& seed) {
+  crypto::ByteVector bytes(seed.begin(), seed.end());
+  auto pair = crypto::MlDsa::GenerateKeyPairFromSeed(bytes);
+  crypto::WipeWhole(bytes);
+  return pair;
 }
-
-} // namespace
 
 DataFolder::~DataFolder() = default;
 
@@ -175,10 +175,11 @@ std::string DataFolder::journalPath() const {
 }
 
 Roe<std::string> audienceOf(const std::string& transportSeed) {
-  auto pair = keyPairOf(transportSeed);
+  auto pair = keyPairOfSeed(transportSeed);
   if (!pair) {
     return Error("the transport key: " + pair.error().message);
   }
+  crypto::WipeWhole(pair->secret_key);
   return amp::PeerIdFromIdentityKey(pair->public_key);
 }
 
@@ -188,15 +189,20 @@ Roe<std::unique_ptr<engine::Bank>> openBank(const HostConfig& config, const Data
   if (!audience) {
     return audience.error();
   }
-  auto receipt = keyPairOf(seeds.receipt);
+  auto receipt = keyPairOfSeed(seeds.receipt);
   if (!receipt) {
     return Error("the receipt key: " + receipt.error().message);
   }
   const auto& s = config.book;
-  auto account = keyPairOf(contract::accountKeySeed(seeds.account, s.series));
+  std::string accountSeed = contract::accountKeySeed(seeds.account, s.series);
+  auto account = keyPairOfSeed(accountSeed);
+  crypto::WipeWhole(accountSeed);
   if (!account) {
+    crypto::WipeWhole(receipt->secret_key);
     return Error("the bank's account key: " + account.error().message);
   }
+  // The bank needs the account's public key only.
+  crypto::WipeWhole(account->secret_key);
 
   ledger::program::series::Terms terms;
   terms.startSlot = s.startSlot;
@@ -221,6 +227,7 @@ Roe<std::unique_ptr<engine::Bank>> openBank(const HostConfig& config, const Data
   bank.audience = audience.value();
   bank.receiptPublicKey.assign(receipt->public_key.begin(), receipt->public_key.end());
   bank.receiptSecretKey.assign(receipt->secret_key.begin(), receipt->secret_key.end());
+  crypto::WipeWhole(receipt->secret_key);
   bank.network = config.network;
   const auto seconds = [&](uint64_t slots) { return slots * s.clock.slotMs / 1000; };
   bank.periodS = seconds(s.periodSlots);
