@@ -12,6 +12,7 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <filesystem>
 #include <string>
 #include <vector>
@@ -155,6 +156,24 @@ TEST_F(SetupRunTest, AStopEndsItAndSaysWhy) {
   EXPECT_EQ(run(), SetupEnd::Stopped);
   ASSERT_EQ(said.size(), 1u);
   EXPECT_NE(said.front().find("not keyed by the bank's ledger key alone"), std::string::npos) << said.front();
+}
+
+// A refusal carries the node's words: setup says them as one line of valid UTF-8, whatever the node sent.
+TEST_F(SetupRunTest, ANodesWordsAreSaidAsOneCleanLine) {
+  view.accounts[signer.account] = keyedBy(signer.publicKey);
+  view.accounts[signer.account].wallet->mBalances[ledger::AccountIds::ID_GENESIS] = 1'000'000'000'000;
+  view.answer = SendResult{Sent::Refused, "Transaction refused:\nFee below\xFF the minimum\xC3", true};
+  interruptAfter = 1;
+  EXPECT_EQ(run(), SetupEnd::Interrupted);
+  const auto refused = std::find_if(said.begin(), said.end(), [](const std::string& line) {
+    return line.find("the chain refused a record: Transaction refused: Fee below") != std::string::npos;
+  });
+  EXPECT_NE(refused, said.end()) << ::testing::PrintToString(said);
+  for (const std::string& line : said) {
+    EXPECT_EQ(line.find('\n'), std::string::npos) << line;
+    EXPECT_EQ(line.find('\xFF'), std::string::npos) << line;
+    EXPECT_EQ(line.find('\xC3'), std::string::npos) << line;
+  }
 }
 
 TEST_F(SetupRunTest, ARecordPastItsWindowIsNotSentAgain) {
