@@ -51,5 +51,7 @@ like a node for one purpose (BA014): the engine's bank behind CALLS' two binding
 - **`watch`:** a held Amp stream; the bank answers `unsupported` until it has one.
 - **A prompt stop with a read in flight:** pp-ledger's client has no way to drop a read it waits on, so stopping the
   host waits out the read's timeout (at most about 11 s). An ask of pp-ledger if a stop must be quicker.
-- **Secrets in memory:** the four seeds and the receipt secret key stay in plain strings for the process's life; they
-  are not yet held in locked, wiped memory.
+- **Secrets in memory:** the four seeds, the receipt secret key and the ledger secret key stay in plain strings for the
+  process's life; they are not yet held in locked, wiped memory. The copies made on the way to a key are wiped (the
+  seed's bytes, the derived account seed, a key pair's secret once copied or unused), and the mesh's transport key is
+  held by its signer alone.

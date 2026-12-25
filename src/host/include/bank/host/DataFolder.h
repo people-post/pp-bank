@@ -5,6 +5,7 @@
 #include "bank/host/HostConfig.h"
 
 #include "common/Error.h"
+#include "crypto/MlDsa.h"
 
 #include <memory>
 #include <string>
@@ -62,6 +63,11 @@ private:
  */
 Roe<std::string> makeSeedFile(const std::string& file);
 
+/**
+ * The ML-DSA-65 key pair of a 32-byte seed. The copy of the seed it hands the key generation is wiped; the pair's secret
+ * key is the caller's to wipe once it is done with it.
+ */
+Roe<crypto::MlDsaKeyPair> keyPairOfSeed(const std::string& seed);
 /** The transport identity's PeerId from its seed: the bank's audience. */
 Roe<std::string> audienceOf(const std::string& transportSeed);
 
