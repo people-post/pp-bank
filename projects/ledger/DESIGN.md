@@ -426,8 +426,10 @@ above, which run only on the primary.
 - **The slot scale is the chain's** (pp-specs outside-time § 3). The book places its own clock on slots by
   `book.genesis_ms` and `book.slot_ms`; bound to a ledger, they must be the genesis time and slot length of the config
   the checked tip's proof carries (in force, and pending when one is: slot timing is fixed at genesis). The setup
-  checks them before it makes anything, and the link at each step before any piece: a scale not the chain's places
-  every period wrong, so it stops the whole link, naming both. Nothing is taken from the chain into the clock.
+  checks them before it makes anything, and the link at each step before any piece: a config not read is the step's
+  failed read, tried again next step, so no piece (the follower too) reads the ledger on a scale not checked; a scale
+  not the chain's places every period wrong, so it stops the whole link, naming both. Nothing is taken from the chain
+  into the clock.
 - **An account's proof, and the anchors.** `proof` answers from the closed period's tree, rebuilt from the book (the
   same function the anchor and the answers use), once the period's commitment is journaled in a final block: each of
   the caller's leaves (its own, a retired one of its chain, each hold it is party to) opened with its path, and the

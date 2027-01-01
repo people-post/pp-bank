@@ -102,17 +102,24 @@ LedgerState LedgerLink::stepOnce() {
     ledgerLog().error << "the ledger link stops until a restart: " << outsideText(state_.stop);
     return state_;
   }
-  // The book places its own clock on slots by the chain's scale, checked against the proven config: a scale that is
-  // not the chain's places every period wrong, so it stops every piece.
-  if (auto config = chain_.config(); config) {
-    const engine::SlotClock clock =
-        teller_.withBank([](engine::Bank& bank, int64_t) { return bank.book().periods().clock(); });
-    if (auto scale = chain::slotScaleStop(clock, config.value()); !scale.empty()) {
-      std::lock_guard lock(mutex_);
-      state_.stop = std::move(scale);
-      ledgerLog().error << "the ledger link stops until a restart: " << state_.stop;
-      return state_;
-    }
+  // The book places its own clock on slots by the chain's scale, checked against the proven config before any piece
+  // reads: a config not read is the whole step's failed read, tried again next step, so no piece runs on a scale not
+  // checked; a scale that is not the chain's places every period wrong, so it stops every piece.
+  auto config = chain_.config();
+  if (!config) {
+    std::lock_guard lock(mutex_);
+    ++state_.readErrors;
+    state_.lastError = "the chain's config: " + config.error().message;
+    ledgerLog().warning << "the ledger: " << outsideText(state_.lastError);
+    return state_;
+  }
+  const engine::SlotClock clock =
+      teller_.withBank([](engine::Bank& bank, int64_t) { return bank.book().periods().clock(); });
+  if (auto scale = chain::slotScaleStop(clock, config.value()); !scale.empty()) {
+    std::lock_guard lock(mutex_);
+    state_.stop = std::move(scale);
+    ledgerLog().error << "the ledger link stops until a restart: " << state_.stop;
+    return state_;
   }
   const auto stopped = state().stopped;
   const auto isStopped = [&](const char* piece) { return stopped.count(piece) > 0; };

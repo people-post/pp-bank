@@ -353,6 +353,29 @@ TEST_F(LedgerLinkTest, AConfigNotReadRunsNothingAndTheNextStepStillChecksTheScal
   EXPECT_TRUE(view.sent.empty());
 }
 
+TEST_F(LedgerLinkTest, AConfigNotReadLeavesEveryPieceUnreadTheFollowerToo) {
+  // The follower reads final blocks and journals how far it read: with no config read, it waits too, so no piece of
+  // the step reads the ledger on a scale not checked.
+  LedgerKey key = ledgerKey(0x5d);
+  key.genesisHash = testChain.at(0).hash;
+  LedgerLink link(*teller, flaky, RELAY, key);
+  view.accounts[SERIES] = seriesWith(seriesTerms(VAULT), 0, {}, 50);
+  view.accounts[LEDGER_ACCOUNT] = keyedBy(key.publicKey);
+  view.accounts[BOND] = bondWith(50'000);
+  testChain.grow(8);
+  view.state.tip = view.state.finalized = 8;
+  flaky.configDown = true;
+  LedgerState state = link.step();
+  EXPECT_TRUE(state.stop.empty()) << state.stop;
+  EXPECT_EQ(state.readErrors, 1u);
+  EXPECT_NE(state.lastError.find("the chain's config"), std::string::npos) << state.lastError;
+  EXPECT_EQ(state.followed, 0u) << "the follower waits for the check";
+  EXPECT_FALSE(teller->withBank([](Bank& bank, int64_t) { return bank.book().followed().has_value(); }));
+  flaky.configDown = false;
+  state = link.step();
+  EXPECT_EQ(state.followed, 8u) << "checked, it steps on";
+}
+
 TEST_F(LedgerLinkTest, WithItsKeyItWaitsForTheSeries) {
   LedgerLink link(*teller, flaky, RELAY, ledgerKey(0x5d));
   vaultAt(50, {to(400, 10)});
