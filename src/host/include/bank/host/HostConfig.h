@@ -32,6 +32,8 @@ struct BookSettings {
   uint64_t leastDeposit{0};
   /** Deposit references an account may hold open (CALLS `deposit_ref`); above 0. */
   uint64_t openRefs{4};
+  /** The longest a hold lives, in days: 1 to 365 (`describe` states it in slots). */
+  uint64_t holdMaxDays{30};
   std::map<contract::CallName, uint64_t> fees;
   /** The series' periods, in the network's slots, and the slots in time. Phase 3 reads them from the ledger. */
   uint64_t startSlot{0};

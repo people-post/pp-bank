@@ -109,8 +109,8 @@ above, which run only on the primary.
   stop (an equivocation against the generation checked or a later one, a takeover with a cutover, a certificate above
   the generation in force that does not check, a final block rewound; one at or below it is on chain already, as
   `STATUS` shows once a rotation commits, and is skipped), a final deposit read back changed (a final block rewound, the
-  one check a restart keeps, since the held deposit is journaled), a rewind below the follower's block, or a series
-  owned by another key. So does a doubt about the bank's ledger key: a return or a commitment of it the bank did not
+  one check a restart keeps, since the held deposit is journaled), a rewind below the follower's block, a series
+  owned by another key, or a slot scale not the chain's (below). So does a doubt about the bank's ledger key: a return or a commitment of it the bank did not
   make (a return on a deposit it never returned, one with no record of the bank's, a commitment with another root, a
   final one for another period or tree than the close's). Every piece signs with that one key, so another writer under
   it makes each piece's next record a guess. `/status` says why (`stop`), and the operator restarts it. A piece's own
@@ -423,6 +423,11 @@ above, which run only on the primary.
 - **Periods from the chain.** In phase 3 the series' terms (`startSlot`, `periodSlots`, deadline, grace) are read from
   the series on the ledger, not the configuration; the configuration's `book.*` must equal them, and `--check` says
   when they don't.
+- **The slot scale is the chain's** (pp-specs outside-time § 3). The book places its own clock on slots by
+  `book.genesis_ms` and `book.slot_ms`; bound to a ledger, they must be the genesis time and slot length of the config
+  the checked tip's proof carries (in force, and pending when one is: slot timing is fixed at genesis). The setup
+  checks them before it makes anything, and the link at each step before any piece: a scale not the chain's places
+  every period wrong, so it stops the whole link, naming both. Nothing is taken from the chain into the clock.
 - **An account's proof, and the anchors.** `proof` answers from the closed period's tree, rebuilt from the book (the
   same function the anchor and the answers use), once the period's commitment is journaled in a final block: each of
   the caller's leaves (its own, a retired one of its chain, each hold it is party to) opened with its path, and the

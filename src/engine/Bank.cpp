@@ -198,6 +198,7 @@ Answer Bank::describe() const {
   out.set("fees", common::ObjectValue(std::move(fees)));
   out.set("least_deposit", decimal(config_.leastDeposit));
   out.set("open_refs", decimal(book_.config().openRefs));
+  out.set("hold_max_slots", decimal(book_.holdMaxSlots()));
   out.set("provider", config_.provider);
   return ok(out);
 }

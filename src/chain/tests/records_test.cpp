@@ -18,6 +18,8 @@
 
 #include <gtest/gtest.h>
 
+#include <limits>
+
 using namespace pp;
 using namespace pp::bank::chain;
 using namespace pp::bank::chain::programs;
@@ -309,4 +311,35 @@ TEST(StillOpenTest, NeitherOneShownSettledNorOnePastItsWindowIsSent) {
   ASSERT_EQ(open.size(), 1u) << "2 is in a block, waiting to be final; 3's window ended";
   EXPECT_EQ(open.front().id, 1u);
   EXPECT_EQ(stillOpen(pending, {}, 99).size(), 3u) << "the window's last second still sends";
+}
+
+TEST(SlotScaleTest, TheBooksScaleIsTheChainsOrAStopNamingBoth) {
+  ChainConfig config;
+  config.inForce.genesisTime = 1'700'000'000;
+  config.inForce.slotDuration = 5;
+  const engine::SlotClock same{1'700'000'000'000, 5000};
+  EXPECT_EQ(slotScaleStop(same, config), "");
+
+  const std::string other = slotScaleStop(engine::SlotClock{1'700'000'000'001, 5000}, config);
+  EXPECT_NE(other.find("book.genesis_ms 1700000000001"), std::string::npos) << other;
+  EXPECT_NE(other.find("genesis time 1700000000 s"), std::string::npos) << other;
+  EXPECT_NE(slotScaleStop(engine::SlotClock{1'700'000'000'000, 5001}, config), "");
+  EXPECT_NE(slotScaleStop(engine::SlotClock{1'700'000'000'000, 0}, config), "");
+
+  // A config pending must keep the scale too (slot timing is fixed at genesis).
+  config.pending = ledger::PendingChainConfig{9, config.inForce};
+  EXPECT_EQ(slotScaleStop(same, config), "");
+  config.pending->config.slotDuration = 6;
+  EXPECT_NE(slotScaleStop(same, config).find("slot length 6 s"), std::string::npos);
+
+  // At the edges of each number: a time the book's ms cannot hold is never its scale.
+  ChainConfig edge;
+  for (const int64_t t : {std::numeric_limits<int64_t>::min(), int64_t{-1}, std::numeric_limits<int64_t>::max()}) {
+    edge.inForce.genesisTime = t;
+    edge.inForce.slotDuration = 1;
+    EXPECT_NE(slotScaleStop(engine::SlotClock{0, 1000}, edge), "") << t;
+  }
+  edge.inForce.genesisTime = 0;
+  edge.inForce.slotDuration = std::numeric_limits<uint64_t>::max();
+  EXPECT_NE(slotScaleStop(engine::SlotClock{0, 1000}, edge), "");
 }

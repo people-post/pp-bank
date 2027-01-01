@@ -466,6 +466,13 @@ ResultOrError<EntryEffect, Refused> Book::decideEntry(const contract::SignedCall
       if (!releasePeriod || *releasePeriod <= p) {
         return refused(Refusal::InvalidRequest, "expiry_slot: before this period");
       }
+      // Its end no further ahead of the bank's clock than the longest hold it states (pp-specs outside-time, rule
+      // 2b): the payer sets the end, the bank's clock judges it.
+      const auto slot = periods_.clock().slotAt(nowMs);
+      if (!slot || (f.expirySlot > *slot && f.expirySlot - *slot > holdMaxSlots())) {
+        return refused(Refusal::InvalidRequest,
+                       "expiry_slot: past the longest hold, " + std::to_string(holdMaxSlots()) + " slots from now");
+      }
       const auto decrease = sumOf(f.credited, fee);
       if (f.credited == 0 || !decrease) {
         return refused(Refusal::InvalidRequest, "credited: 1 to a ledger amount");
@@ -660,6 +667,10 @@ RefChoice Book::decideRef(const contract::AccountId& id, const std::string& nonc
     return {*oldestOpen, refs_.at(*oldestOpen).nonce, std::nullopt};
   }
   return {reference, nonce, RefEffect{id, nonce, reference}};
+}
+
+uint64_t Book::holdMaxSlots() const {
+  return std::max<uint64_t>(1, config_.holdMaxMs / std::max<uint64_t>(1, periods_.clock().slotMs));
 }
 
 std::optional<uint64_t> Book::bookPeriod(int64_t nowMs) const {

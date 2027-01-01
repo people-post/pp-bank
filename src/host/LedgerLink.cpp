@@ -102,6 +102,18 @@ LedgerState LedgerLink::stepOnce() {
     ledgerLog().error << "the ledger link stops until a restart: " << outsideText(state_.stop);
     return state_;
   }
+  // The book places its own clock on slots by the chain's scale, checked against the proven config: a scale that is
+  // not the chain's places every period wrong, so it stops every piece.
+  if (auto config = chain_.config(); config) {
+    const engine::SlotClock clock =
+        teller_.withBank([](engine::Bank& bank, int64_t) { return bank.book().periods().clock(); });
+    if (auto scale = chain::slotScaleStop(clock, config.value()); !scale.empty()) {
+      std::lock_guard lock(mutex_);
+      state_.stop = std::move(scale);
+      ledgerLog().error << "the ledger link stops until a restart: " << state_.stop;
+      return state_;
+    }
+  }
   const auto stopped = state().stopped;
   const auto isStopped = [&](const char* piece) { return stopped.count(piece) > 0; };
 

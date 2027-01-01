@@ -45,6 +45,8 @@ struct SetupTerms {
   uint64_t deadlineSlots{0};
   uint64_t graceSlots{0};
   uint32_t kept{0};
+  /** The slot scale the book places its clock on: the chain's, or the setup stops. */
+  engine::SlotClock clock;
   /** A day late's cost, in parts in 10 000 of the stake. */
   uint32_t lateFee{0};
   /** The vault's least deposit and rings. */

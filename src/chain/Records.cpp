@@ -115,6 +115,26 @@ Roe<RecordRules> recordRulesOf(const ChainConfig& config) {
   return rules;
 }
 
+std::string slotScaleStop(const engine::SlotClock& clock, const ChainConfig& config) {
+  const auto sameScale = [&](const ledger::BlockChainConfig& c) {
+    constexpr int64_t MOST_S = std::numeric_limits<int64_t>::max() / 1000;
+    return c.genesisTime >= 0 && c.genesisTime <= MOST_S && clock.genesisMs == c.genesisTime * 1000 &&
+           c.slotDuration <= std::numeric_limits<uint64_t>::max() / 1000 && clock.slotMs == c.slotDuration * 1000;
+  };
+  const ledger::BlockChainConfig* other = nullptr;
+  if (!sameScale(config.inForce)) {
+    other = &config.inForce;
+  } else if (config.pending && !sameScale(config.pending->config)) {
+    other = &config.pending->config;
+  }
+  if (other == nullptr) {
+    return {};
+  }
+  return "the book's slot clock (book.genesis_ms " + std::to_string(clock.genesisMs) + ", book.slot_ms " +
+         std::to_string(clock.slotMs) + ") is not the chain's (genesis time " + std::to_string(other->genesisTime) +
+         " s, slot length " + std::to_string(other->slotDuration) + " s): every period would be placed wrong";
+}
+
 Roe<BuiltRecord> buildRecord(const RecordRules& rules, const std::string& genesisHash, const LedgerSigner& signer,
                              const CallRecord& call, int64_t nowS) {
   namespace op = ledger::operation;

@@ -205,11 +205,11 @@ Roe<void> readBook(const Object& file, BookSettings& book) {
     return {};
   }
   const Object& b = *found.value();
-  if (auto known =
-          onlyKnown(b,
-                    {"series", "vault", "bond", "cap", "least_deposit", "open_refs", "fees", "start_slot",
-                     "period_slots", "deadline_slots", "grace_slots", "kept", "genesis_ms", "slot_ms", "provider"},
-                    "book");
+  if (auto known = onlyKnown(
+          b,
+          {"series", "vault", "bond", "cap", "least_deposit", "open_refs", "hold_max_days", "fees", "start_slot",
+           "period_slots", "deadline_slots", "grace_slots", "kept", "genesis_ms", "slot_ms", "provider"},
+          "book");
       !known) {
     return known;
   }
@@ -221,6 +221,7 @@ Roe<void> readBook(const Object& file, BookSettings& book) {
                                                                 {"cap", &book.cap},
                                                                 {"least_deposit", &book.leastDeposit},
                                                                 {"open_refs", &book.openRefs},
+                                                                {"hold_max_days", &book.holdMaxDays},
                                                                 {"start_slot", &book.startSlot},
                                                                 {"period_slots", &book.periodSlots},
                                                                 {"deadline_slots", &book.deadlineSlots},
@@ -522,6 +523,9 @@ Roe<void> checkHostConfig(const HostConfig& config) {
   }
   if (book.openRefs == 0) {
     return Error("config: book.open_refs is above 0");
+  }
+  if (book.holdMaxDays == 0 || book.holdMaxDays > 365) {
+    return Error("config: book.hold_max_days is 1 to 365");
   }
   if (book.kept == 0 || book.kept > ledger::program::series::Params::MAX_KEPT) {
     return Error("config: book.kept is 1 to " + std::to_string(ledger::program::series::Params::MAX_KEPT));

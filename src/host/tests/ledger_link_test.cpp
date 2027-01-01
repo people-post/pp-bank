@@ -305,6 +305,33 @@ TEST_F(LedgerLinkTest, ADoubtAboutTheChainStopsTheWholeLink) {
   EXPECT_EQ(aliceHas(), 0u);
 }
 
+TEST_F(LedgerLinkTest, ASlotScaleNotTheChainsStopsTheWholeLink) {
+  // The book places its clock on 1 s slots from 0 (makeBook); a chain of 2 s slots, or another genesis time, is not
+  // its scale: every period would be wrong, so nothing is read across it.
+  for (const auto& [what, change] :
+       std::vector<std::pair<std::string, std::function<void(pp::bank::chain::ChainConfig&)>>>{
+           {"the slot length", [](pp::bank::chain::ChainConfig& c) { c.inForce.slotDuration = 2; }},
+           {"the genesis time", [](pp::bank::chain::ChainConfig& c) { c.inForce.genesisTime = 1; }},
+           {"a config pending", [](pp::bank::chain::ChainConfig& c) {
+              c.pending = ledger::PendingChainConfig{9, c.inForce};
+              c.pending->config.slotDuration = 2;
+            }}}) {
+    view.chainConfig = chainWith(1, 12);
+    change(view.chainConfig);
+    LedgerLink link(*teller, flaky);
+    vaultAt(50, {to(400, 10)});
+    view.state.finalizedSlot = 40;
+    const LedgerState state = link.step();
+    EXPECT_NE(state.stop.find("is not the chain's"), std::string::npos) << what << ": " << state.stop;
+    EXPECT_EQ(aliceHas(), 0u) << what << ": nothing read across it";
+  }
+  // The chain's own scale: the same deposit is credited.
+  view.chainConfig = chainWith(1, 12);
+  LedgerLink link(*teller, flaky);
+  EXPECT_TRUE(link.step().stop.empty());
+  EXPECT_EQ(aliceHas(), 400u);
+}
+
 TEST_F(LedgerLinkTest, WithItsKeyItWaitsForTheSeries) {
   LedgerLink link(*teller, flaky, RELAY, ledgerKey(0x5d));
   vaultAt(50, {to(400, 10)});
