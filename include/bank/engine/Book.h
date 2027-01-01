@@ -44,6 +44,11 @@ struct BookConfig {
   /** How many deposit references an account may hold open and unused (CALLS `deposit_ref`, `describe`'s). */
   uint64_t openRefs{4};
   /**
+   * The longest a hold lives, in ms of the bank's clock (`describe` states it in slots, `hold_max_slots`): a hold's
+   * `expiry_slot` further ahead of the clock's slot is refused when it is placed (pp-specs outside-time, rule 2b).
+   */
+  uint64_t holdMaxMs{30ULL * 86'400'000};
+  /**
    * Bound to the ledger: a period closes only by a close effect, once its deposits are read (projects/ledger DESIGN
    * § 2); until then the book stays in it and calls that write an entry wait `busy`. Off before the binding: periods
    * follow the clock alone.
@@ -402,6 +407,8 @@ public:
    * chain. None before the series' first.
    */
   std::optional<uint64_t> bookPeriod(int64_t nowMs) const;
+  /** `holdMaxMs` in whole slots, at least 1: how far past the clock's slot a new hold's expiry may be. */
+  uint64_t holdMaxSlots() const;
   /** The clock is past a period the book has not closed: calls that write an entry wait. */
   bool overdue(int64_t nowMs) const;
   /** The first period not closed (by the chain). */

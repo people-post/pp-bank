@@ -325,6 +325,11 @@ Roe<SetupRead> Setup::read(const SetupPlan& plan, int64_t nowS) {
   if (!chainConfig) {
     return chainConfig.error();
   }
+  // Before anything is made: a series whose periods the book places by another scale would be wrong from its start.
+  if (auto scale = slotScaleStop(terms_.clock, chainConfig.value()); !scale.empty()) {
+    out.stop = scale;
+    return out;
+  }
   auto rules = recordRulesOf(chainConfig.value());
   if (!rules) {
     return RoeErrorBase("the chain's config: " + rules.error().message);

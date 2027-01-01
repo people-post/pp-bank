@@ -37,6 +37,7 @@ chain::SetupTerms setupTermsOf(const HostConfig& config, const std::string& rece
   t.deadlineSlots = config.book.deadlineSlots;
   t.graceSlots = config.book.graceSlots;
   t.kept = narrow(config.book.kept);
+  t.clock = config.book.clock;
   t.leastDeposit = config.book.leastDeposit;
   t.lateFee = config.setup.lateFee;
   t.depositsKept = config.setup.depositsKept;

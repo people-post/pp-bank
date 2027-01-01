@@ -4,6 +4,8 @@
 
 #include <gtest/gtest.h>
 
+#include <limits>
+
 using namespace pp;
 using namespace pp::bank::engine;
 using namespace pp::bank::contract;
@@ -253,6 +255,36 @@ TEST_F(BookTest, HoldCaptureAndRelease) {
       late);
   auto gone = call(bob, CaptureFields{"c2", first, 1, filled('\x48'), "x"});
   EXPECT_EQ(refusal(gone, late), Refusal::HoldGone);
+}
+
+TEST_F(BookTest, AHoldLivesNoLongerThanTheBankStates) {
+  // The payer sets the end, the bank's clock judges it (pp-specs outside-time, rule 2b): at most `hold_max_slots`
+  // past the slot the clock is in when the hold is placed. The test book: 30 days of 1 s slots.
+  ASSERT_EQ(book.holdMaxSlots(), 30u * 86'400);
+  const auto holdAt = [&](int64_t now, uint64_t expiry, char state) {
+    return call(
+        alice,
+        HoldFields{std::string("h") + state, bob.id, expiry, 50, filled('\x42'), filled(state), "order",
+                   authorize(alice, leafOf(alice, now), 51,
+                             owned::creditPurposeToHold(alice.id.bytes(), bob.id.bytes(), expiry, 50, filled('\x42'))),
+                   filled('\x43'), ""});
+  };
+  const auto refusedFor = [&](const SignedCall& c, int64_t now) {
+    auto effect = decide(c, now);
+    EXPECT_TRUE(effect.isError());
+    return effect.isError() ? effect.error().message : std::string();
+  };
+  const int64_t now = 20; // slot 0
+  const uint64_t most = book.holdMaxSlots();
+  EXPECT_NE(refusedFor(holdAt(now, most + 1, '\x41'), now).find("past the longest hold"), std::string::npos);
+  EXPECT_NE(refusedFor(holdAt(now, std::numeric_limits<uint64_t>::max(), '\x41'), now).find("past the longest hold"),
+            std::string::npos);
+  run(holdAt(now, most, '\x41'), now);
+
+  // The bound moves with the clock, not with anything the payer says: 10 periods on, 1000 slots further.
+  const int64_t later = 10 * PERIOD_MS + 20; // slot 1000
+  EXPECT_NE(refusedFor(holdAt(later, 1000 + most + 1, '\x44'), later).find("past the longest hold"), std::string::npos);
+  run(holdAt(later, 1000 + most, '\x44'), later);
 }
 
 TEST_F(BookTest, AReleaseSignedAheadIsNeverWrittenPastTheClosingPeriod) {

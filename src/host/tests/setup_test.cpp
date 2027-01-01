@@ -102,6 +102,7 @@ TEST(HostConfigTest, TheFileIsRead) {
   EXPECT_EQ(c.book.fees.at(CallName::Transfer), 2u);
   EXPECT_EQ(c.book.fees.at(CallName::Withdraw), 3u);
   EXPECT_EQ(c.book.clock.slotMs, 1000u);
+  EXPECT_EQ(c.book.holdMaxDays, 30u) << "the default";
   EXPECT_TRUE(checkHostConfig(c));
 }
 
@@ -240,9 +241,10 @@ TEST(HostConfigTest, TheSetupsRowsAreReadAndChecked) {
 // From review: the bounds the setup checked hold at every start, the bank's too, the setting named.
 TEST(HostConfigTest, TheBoundsAreCheckedAtEveryStart) {
   const std::string hash(64, 'a');
-  auto parsed = parseHostConfig(R"({"book": {"series": 7, "vault": 9, "period_slots": 100, "slot_ms": 1000},
-    "ledger": {"relay": ")" + RELAY +
-                                R"(", "genesis_hash": ")" + hash + R"("}})");
+  auto parsed =
+      parseHostConfig(R"({"book": {"series": 7, "vault": 9, "period_slots": 100, "slot_ms": 1000, "hold_max_days": 365},
+    "ledger": {"relay": ")" +
+                      RELAY + R"(", "genesis_hash": ")" + hash + R"("}})");
   ASSERT_TRUE(parsed) << parsed.error().message;
   HostConfig c = parsed.value();
   c.dataDir = "/x";
@@ -250,6 +252,7 @@ TEST(HostConfigTest, TheBoundsAreCheckedAtEveryStart) {
   c.book.startSlot = c.book.periodSlots = c.book.deadlineSlots = c.book.graceSlots = MOST;
   c.book.clock.slotMs = 3'600'000;
   c.ledger->rentWeeks = 520;
+  ASSERT_EQ(c.book.holdMaxDays, 365u);
   ASSERT_TRUE(checkHostConfig(c)) << "at the bounds";
   for (const auto& [setting, change] : std::vector<std::pair<std::string, std::function<void(HostConfig&)>>>{
            {"book.start_slot", [&](HostConfig& h) { h.book.startSlot = MOST + 1; }},
@@ -257,6 +260,8 @@ TEST(HostConfigTest, TheBoundsAreCheckedAtEveryStart) {
            {"book.deadline_slots", [&](HostConfig& h) { h.book.deadlineSlots = MOST + 1; }},
            {"book.grace_slots", [&](HostConfig& h) { h.book.graceSlots = MOST + 1; }},
            {"book.slot_ms", [](HostConfig& h) { h.book.clock.slotMs = 3'600'001; }},
+           {"book.hold_max_days", [](HostConfig& h) { h.book.holdMaxDays = 366; }},
+           {"book.hold_max_days", [](HostConfig& h) { h.book.holdMaxDays = 0; }},
            {"ledger.rent_weeks", [](HostConfig& h) { h.ledger->rentWeeks = 521; }}}) {
     HostConfig h = c;
     change(h);
@@ -372,6 +377,7 @@ TEST(DataFolderTest, TheBankOpensAndKeepsItsJournal) {
     EXPECT_EQ(described.value().getString("audience"), audience);
     EXPECT_EQ(described.value().getString("period_s"), "100");
     EXPECT_EQ(described.value().getString("cap"), "5000");
+    EXPECT_EQ(described.value().getString("hold_max_slots"), "2592000") << "30 days of 1 s slots";
     EXPECT_FALSE(teller.withBank([](pp::bank::engine::Bank& b, int64_t) { return b.book().config().closesByChain; }))
         << "unbound: periods by the clock";
   }

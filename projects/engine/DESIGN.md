@@ -35,6 +35,10 @@ Each is one state, one reason to change, and testable alone. Time is handed in (
 - **The release signed ahead** is applied by `Bank::tick`, which the host calls at each period's start, and before
   any other entry on that hold's leaf in the first period after its expiry, if nothing was captured. After that period
   it is dropped (CALLS § Calls that lower a leaf).
+- **A hold's end** is its payer's, judged by the bank's clock (pp-specs outside-time, rule 2b): when it is placed,
+  its `expiry_slot` is at most `hold_max_slots` past the slot the bank's clock is in (the operator's
+  `book.hold_max_days`, 30 by default), else `invalid_request`. The chain judges the payer's own lowering at its
+  block's slot; the bank's clock decides only what the bank does before.
 - **The bank's own leaf** is a claimable leaf of the bank's own account key, from a state the bank derives from its
   seed. Each call's fee is a credit to it, `0x01 ‖` the authorization's id, so its leg is in the entry (FORMATS § 4).
 - **Idempotency** (BA004): an account's key maps to the hash of the call's name and its own fields, and to its entry.

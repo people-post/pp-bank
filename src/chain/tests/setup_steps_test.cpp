@@ -127,6 +127,7 @@ protected:
     terms.deadlineSlots = 1'000;
     terms.graceSlots = 86'400;
     terms.kept = 16;
+    terms.clock = SlotClock{0, 1000};
     terms.leastDeposit = 100;
     terms.depositsKept = 8;
     terms.payoutsKept = 8;
@@ -214,6 +215,19 @@ TEST_F(SetupStepsTest, TheLedgerAccountComesFirstKeyedByTheLedgerKeyAlone) {
   read = step(setup);
   EXPECT_NE(read.stop.find("not keyed by the bank's ledger key alone"), std::string::npos) << read.stop;
   EXPECT_TRUE(view.sent.empty());
+}
+
+TEST_F(SetupStepsTest, ASlotScaleNotTheChainsStopsTheSetupBeforeAnythingIsMade) {
+  for (const SlotClock other : {SlotClock{0, 2000}, SlotClock{1000, 1000}, SlotClock{0, 0}}) {
+    SetupTerms wrong = terms;
+    wrong.clock = other;
+    ChainSetup setup(view, wrong, signer, chain.at(0).hash);
+    const SetupRead read = step(setup);
+    EXPECT_NE(read.stop.find("is not the chain's"), std::string::npos) << read.stop;
+    EXPECT_FALSE(read.built);
+  }
+  EXPECT_TRUE(view.sent.empty());
+  EXPECT_EQ(pendingSetups(), 0u);
 }
 
 TEST_F(SetupStepsTest, TheSeriesFirstFundedThroughItsRentAndSentUntilItIsFinal) {

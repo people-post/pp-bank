@@ -227,6 +227,7 @@ Roe<std::unique_ptr<engine::Bank>> openBank(const HostConfig& config, const Data
       s.openRefs};
   // Bound to a ledger, a period closes only once its deposits are read (projects/ledger DESIGN § 2).
   book.closesByChain = config.ledger.has_value();
+  book.holdMaxMs = s.holdMaxDays * 86'400'000;
 
   engine::BankConfig bank;
   bank.audience = audience.value();

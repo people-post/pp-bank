@@ -40,6 +40,13 @@ struct RecordRules {
 
 Roe<RecordRules> recordRulesOf(const ChainConfig& config);
 
+/**
+ * Empty when `clock`, the slot scale the book places its own clock on, is the chain's: its genesis time and slot length
+ * in the config in force and in one pending (fixed at genesis, so the same). Else the stop, naming both: a scale not
+ * the chain's places every period wrong (pp-specs outside-time § 3: the scale is checked against the proven config).
+ */
+std::string slotScaleStop(const engine::SlotClock& clock, const ChainConfig& config);
+
 /** The bank's ledger account and its key (raw ML-DSA-65). */
 struct LedgerSigner {
   uint64_t account{0};

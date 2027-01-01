@@ -52,6 +52,8 @@ public:
   bool down{false};
   /** Throws from status(), as a bug below the link would. */
   bool throws{false};
+  /** Refuses the config read alone, the accounts still read. */
+  bool configDown{false};
 
   chain::Roe<chain::ChainStatus> status() override {
     if (throws) {
@@ -61,7 +63,7 @@ public:
   }
   chain::Roe<std::vector<Node>> blocks(uint64_t from, size_t limit) override { return view_.blocks(from, limit); }
   chain::Roe<chain::ChainConfig> config() override {
-    if (down) {
+    if (down || configDown) {
       return pp::RoeErrorBase("the relay is not reached");
     }
     return view_.config();
@@ -303,6 +305,75 @@ TEST_F(LedgerLinkTest, ADoubtAboutTheChainStopsTheWholeLink) {
   view.state.stop.clear();
   EXPECT_FALSE(link.step().stop.empty()) << "the operator restarts it";
   EXPECT_EQ(aliceHas(), 0u);
+}
+
+TEST_F(LedgerLinkTest, ASlotScaleNotTheChainsStopsTheWholeLink) {
+  // The book places its clock on 1 s slots from 0 (makeBook); a chain of 2 s slots, or another genesis time, is not
+  // its scale: every period would be wrong, so nothing is read across it.
+  for (const auto& [what, change] :
+       std::vector<std::pair<std::string, std::function<void(pp::bank::chain::ChainConfig&)>>>{
+           {"the slot length", [](pp::bank::chain::ChainConfig& c) { c.inForce.slotDuration = 2; }},
+           {"the genesis time", [](pp::bank::chain::ChainConfig& c) { c.inForce.genesisTime = 1; }},
+           {"a config pending", [](pp::bank::chain::ChainConfig& c) {
+              c.pending = ledger::PendingChainConfig{9, c.inForce};
+              c.pending->config.slotDuration = 2;
+            }}}) {
+    view.chainConfig = chainWith(1, 12);
+    change(view.chainConfig);
+    LedgerLink link(*teller, flaky);
+    vaultAt(50, {to(400, 10)});
+    view.state.finalizedSlot = 40;
+    const LedgerState state = link.step();
+    EXPECT_NE(state.stop.find("is not the chain's"), std::string::npos) << what << ": " << state.stop;
+    EXPECT_EQ(aliceHas(), 0u) << what << ": nothing read across it";
+  }
+  // The chain's own scale: the same deposit is credited.
+  view.chainConfig = chainWith(1, 12);
+  LedgerLink link(*teller, flaky);
+  EXPECT_TRUE(link.step().stop.empty());
+  EXPECT_EQ(aliceHas(), 400u);
+}
+
+TEST_F(LedgerLinkTest, AConfigNotReadRunsNothingAndTheNextStepStillChecksTheScale) {
+  // The scale is checked only against a config read; with none, every piece asks for it itself and stops there, so
+  // nothing is credited or sent on a scale not checked. The next step that reads a config not the book's stops.
+  view.chainConfig = chainWith(2, 12);
+  LedgerLink link(*teller, flaky);
+  vaultAt(50, {to(400, 10)});
+  view.state.finalizedSlot = 40;
+  flaky.configDown = true;
+  LedgerState state = link.step();
+  EXPECT_TRUE(state.stop.empty()) << "a read that fails is no stop: " << state.stop;
+  EXPECT_EQ(aliceHas(), 0u) << "nothing credited on a scale not checked";
+  EXPECT_TRUE(view.sent.empty());
+  flaky.configDown = false;
+  state = link.step();
+  EXPECT_NE(state.stop.find("is not the chain's"), std::string::npos) << state.stop;
+  EXPECT_EQ(aliceHas(), 0u);
+  EXPECT_TRUE(view.sent.empty());
+}
+
+TEST_F(LedgerLinkTest, AConfigNotReadLeavesEveryPieceUnreadTheFollowerToo) {
+  // The follower reads final blocks and journals how far it read: with no config read, it waits too, so no piece of
+  // the step reads the ledger on a scale not checked.
+  LedgerKey key = ledgerKey(0x5d);
+  key.genesisHash = testChain.at(0).hash;
+  LedgerLink link(*teller, flaky, RELAY, key);
+  view.accounts[SERIES] = seriesWith(seriesTerms(VAULT), 0, {}, 50);
+  view.accounts[LEDGER_ACCOUNT] = keyedBy(key.publicKey);
+  view.accounts[BOND] = bondWith(50'000);
+  testChain.grow(8);
+  view.state.tip = view.state.finalized = 8;
+  flaky.configDown = true;
+  LedgerState state = link.step();
+  EXPECT_TRUE(state.stop.empty()) << state.stop;
+  EXPECT_EQ(state.readErrors, 1u);
+  EXPECT_NE(state.lastError.find("the chain's config"), std::string::npos) << state.lastError;
+  EXPECT_EQ(state.followed, 0u) << "the follower waits for the check";
+  EXPECT_FALSE(teller->withBank([](Bank& bank, int64_t) { return bank.book().followed().has_value(); }));
+  flaky.configDown = false;
+  state = link.step();
+  EXPECT_EQ(state.followed, 8u) << "checked, it steps on";
 }
 
 TEST_F(LedgerLinkTest, WithItsKeyItWaitsForTheSeries) {

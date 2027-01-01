@@ -21,7 +21,7 @@ phase 3 reads the periods from the ledger instead.
   "mesh": { "udp_port": 443, "bootstrap_peers": [], "advertise_multiaddrs": [], "router_mapping": false },
   "tick_ms": 1000,
   "book": {
-    "series": 7, "vault": 9, "cap": "500000", "least_deposit": "100",
+    "series": 7, "vault": 9, "cap": "500000", "least_deposit": "100", "hold_max_days": 30,
     "fees": { "transfer": 2, "hold": 1, "capture": 1, "release": 1, "refund": 1, "withdraw": 3, "move": 1 },
     "start_slot": 0, "period_slots": 3600, "deadline_slots": 600, "grace_slots": 600,
     "genesis_ms": 0, "slot_ms": 1000, "provider": ""
@@ -41,9 +41,10 @@ phase 3 reads the periods from the ledger instead.
 | `book.bond` | The bond's ledger account number, which `pp-bank setup` makes; set it with the series and the vault, as their terms name it. | 0 |
 | `book.cap`, `book.least_deposit`, `book.fees` | The limits `describe` states (policy, not API); amounts as numbers or decimal text. A call not in `fees` takes none. | 0 |
 | `book.open_refs` | The deposit references an account may hold handed out and not yet credited; at it, `deposit_ref` hands back the oldest open one (`describe` states it). Above 0. | 4 |
+| `book.hold_max_days` | The longest a hold lives: a `hold` whose `expiry_slot` is further than this past the bank's clock is refused when it is placed (`describe` states it in slots, `hold_max_slots`). 1 to 365. | 30 |
 | `book.start_slot`, `book.period_slots`, `book.deadline_slots`, `book.grace_slots` | The series' terms, in the network's slots; `period_slots` above 0, each at most 2^40 (the series program's own bound). They must equal the series' terms on the ledger exactly: nothing checks them until phase 3 reads them from there, and a difference makes every period wrong. | 0 |
 | `book.kept` | How many commitments the series keeps (its `kept` term, 1 to 1024): a leaf emptied, or moved away from, stays in the period's tree that many periods after its last change, so a challenge of its last statement can still be answered. It must equal the series' on the ledger; the anchor stops when it doesn't. | 30 |
-| `book.genesis_ms`, `book.slot_ms` | Where slot 0 starts (Unix ms) and each slot's length; `slot_ms` above 0 and at most 3 600 000 (an hour). | 0 |
+| `book.genesis_ms`, `book.slot_ms` | Where slot 0 starts (Unix ms) and each slot's length; `slot_ms` above 0 and at most 3 600 000 (an hour). Bound to a ledger, they must be the chain's genesis time and slot length: `pp-bank setup` and the ledger link stop when the proven config says otherwise. | 0 |
 | `book.provider` | The bank's provider, or empty. | empty |
 | `ledger` | The chain the bank is bound to (absent: unbound, periods by the clock and no deposits, for tests and conformance runs). `relay`: the operator's own relay's Amp multiaddr with its PeerId (`/ip4/<ip>/udp/<port>/adp/<wire>/p2p/<PeerId>`), the one peer the bank reads the chain from; `genesis_hash`: the network's, 64 hex digits, checked against block 0 before anything else; `step_ms`: how often it reads. Bound, a period closes only once the deposits due in it are read, and entries wait `busy` until then. | absent; `step_ms` 2000 |
 | `ledger.account` | The bank's ledger account, which the operator makes with pp-ledger's tools before `pp-bank setup`: keyed by the bank's ledger key alone (the setup prints it), it pays for the series, the vault and the bond, their rent and the bank's records. | 0 |

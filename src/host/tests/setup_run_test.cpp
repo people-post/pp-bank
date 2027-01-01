@@ -88,6 +88,7 @@ protected:
     config.book.graceSlots = 86'400;
     config.book.kept = 16;
     config.book.leastDeposit = 100;
+    config.book.clock = SlotClock{0, 1000};
     config.ledger = LedgerSettings{};
     config.ledger->account = signer.account;
     config.setup.stake = 50'000;

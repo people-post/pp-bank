@@ -107,6 +107,7 @@ TEST_F(BankTest, DescribeAndOpen) {
   EXPECT_EQ(d.getString("audience"), AUDIENCE);
   EXPECT_EQ(d.getString("series"), "7");
   EXPECT_EQ(d.getObject("fees")->getString("transfer"), "2");
+  EXPECT_EQ(d.getString("hold_max_slots"), "2592000") << "30 days of 1 s slots";
   const auto again = json(send(alice, OpenFields{typed(alice), filled('\x31'), ""}));
   EXPECT_EQ(again.getString("account"), alice.id.text());
   EXPECT_EQ(again.getString("period"), "0");
