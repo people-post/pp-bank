@@ -342,4 +342,11 @@ TEST(SlotScaleTest, TheBooksScaleIsTheChainsOrAStopNamingBoth) {
   edge.inForce.genesisTime = 0;
   edge.inForce.slotDuration = std::numeric_limits<uint64_t>::max();
   EXPECT_NE(slotScaleStop(engine::SlotClock{0, 1000}, edge), "");
+
+  // From review: numbers whose product in ms wraps onto the book's own: refused by the guards, not by the wrap.
+  edge.inForce.slotDuration = (uint64_t{1} << 61) + 1; // × 1000 ≡ 1000 mod 2^64
+  EXPECT_NE(slotScaleStop(engine::SlotClock{0, 1000}, edge), "");
+  edge.inForce.slotDuration = 1;
+  edge.inForce.genesisTime = int64_t{1} << 61; // × 1000 ≡ 0 mod 2^64
+  EXPECT_NE(slotScaleStop(engine::SlotClock{0, 1000}, edge), "");
 }
