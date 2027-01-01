@@ -467,7 +467,8 @@ ResultOrError<EntryEffect, Refused> Book::decideEntry(const contract::SignedCall
         return refused(Refusal::InvalidRequest, "expiry_slot: before this period");
       }
       // Its end no further ahead of the bank's clock than the longest hold it states (pp-specs outside-time, rule
-      // 2b): the payer sets the end, the bank's clock judges it.
+      // 2b): the payer sets the end, the bank's clock judges it. The clock has a slot here: `bookPeriod` found a period
+      // for it above, which it cannot before genesis.
       const auto slot = periods_.clock().slotAt(nowMs);
       if (!slot || (f.expirySlot > *slot && f.expirySlot - *slot > holdMaxSlots())) {
         return refused(Refusal::InvalidRequest,

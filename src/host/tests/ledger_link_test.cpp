@@ -52,6 +52,8 @@ public:
   bool down{false};
   /** Throws from status(), as a bug below the link would. */
   bool throws{false};
+  /** Refuses the config read alone, the accounts still read. */
+  bool configDown{false};
 
   chain::Roe<chain::ChainStatus> status() override {
     if (throws) {
@@ -61,7 +63,7 @@ public:
   }
   chain::Roe<std::vector<Node>> blocks(uint64_t from, size_t limit) override { return view_.blocks(from, limit); }
   chain::Roe<chain::ChainConfig> config() override {
-    if (down) {
+    if (down || configDown) {
       return pp::RoeErrorBase("the relay is not reached");
     }
     return view_.config();
@@ -330,6 +332,25 @@ TEST_F(LedgerLinkTest, ASlotScaleNotTheChainsStopsTheWholeLink) {
   LedgerLink link(*teller, flaky);
   EXPECT_TRUE(link.step().stop.empty());
   EXPECT_EQ(aliceHas(), 400u);
+}
+
+TEST_F(LedgerLinkTest, AConfigNotReadRunsNothingAndTheNextStepStillChecksTheScale) {
+  // The scale is checked only against a config read; with none, every piece asks for it itself and stops there, so
+  // nothing is credited or sent on a scale not checked. The next step that reads a config not the book's stops.
+  view.chainConfig = chainWith(2, 12);
+  LedgerLink link(*teller, flaky);
+  vaultAt(50, {to(400, 10)});
+  view.state.finalizedSlot = 40;
+  flaky.configDown = true;
+  LedgerState state = link.step();
+  EXPECT_TRUE(state.stop.empty()) << "a read that fails is no stop: " << state.stop;
+  EXPECT_EQ(aliceHas(), 0u) << "nothing credited on a scale not checked";
+  EXPECT_TRUE(view.sent.empty());
+  flaky.configDown = false;
+  state = link.step();
+  EXPECT_NE(state.stop.find("is not the chain's"), std::string::npos) << state.stop;
+  EXPECT_EQ(aliceHas(), 0u);
+  EXPECT_TRUE(view.sent.empty());
 }
 
 TEST_F(LedgerLinkTest, WithItsKeyItWaitsForTheSeries) {
